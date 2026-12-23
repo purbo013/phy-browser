@@ -1,0 +1,444 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PhyBrowser</title>
+  <link rel="icon" type="image/png" href="__PHY_ICON_URI__" />
+  <style>/*__PHY_CSS__*/</style>
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Far-Left Profile/Workspace Rail (Shift-style) -->
+    <aside class="profile-rail" id="profile-rail">
+      <div class="brand-logo" title="PhyBrowser — Multi-Account Rust Browser" id="btn-home-logo">
+        <img src="__PHY_ICON_URI__" alt="PhyBrowser" class="brand-logo-img" />
+      </div>
+      <div class="rail-divider"></div>
+      <div class="profile-list" id="profile-list"></div>
+      <button class="rail-btn rail-add" id="btn-add-profile" title="Tambah Profil / Akun Baru">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+
+      <div class="rail-spacer"></div>
+
+      <button class="rail-btn" id="btn-open-vault" title="Password Vault (AES-256)">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="M10.85 12.15 19 4"/><path d="m18 5 2 2"/><path d="m15 8 2 2"/></svg>
+      </button>
+      <button class="rail-btn" id="btn-open-bookmarks" title="Bookmarks">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+      </button>
+      <button class="rail-btn" id="btn-open-history" title="Riwayat Browsing">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg>
+      </button>
+      <button class="rail-btn" id="btn-sleep-all" title="Tidurkan Tab Tidak Aktif (Hemat RAM)">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+      </button>
+      <button class="rail-btn" id="btn-open-settings" title="Pengaturan">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      </button>
+    </aside>
+
+    <!-- Collapsible Tab & Pinned Apps Sidebar (Arc-style) -->
+    <aside class="tab-sidebar" id="tab-sidebar">
+      <div class="sidebar-header">
+        <div class="active-profile-info" id="active-profile-header">
+          <span class="profile-dot" id="sidebar-profile-dot"></span>
+          <div class="profile-meta">
+            <div class="profile-title" id="sidebar-profile-name">Personal</div>
+            <div class="profile-sub" id="sidebar-profile-sub">Isolasi Per-Profil Aktif</div>
+          </div>
+        </div>
+        <button class="icon-btn-sm" id="btn-edit-profile" title="Edit Profil Ini">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+        </button>
+      </div>
+
+      <!-- Pinned Web Apps (Shift-style Quick Dock) -->
+      <div class="sidebar-section">
+        <div class="section-label">
+          <span>PINNED APPS</span>
+          <button class="mini-action" id="btn-add-pinned" title="Pin URL Saat Ini / Tambah App">+ Pin</button>
+        </div>
+        <div class="pinned-grid" id="pinned-grid"></div>
+      </div>
+
+      <!-- Open Tabs -->
+      <div class="sidebar-section tabs-section">
+        <div class="section-label">
+          <span id="tabs-count-label">TABS</span>
+        </div>
+        <div class="tab-list" id="tab-list"></div>
+      </div>
+
+      <div class="sidebar-footer">
+        <div class="footer-tab-grid">
+          <button class="new-tab-btn" id="btn-new-tab" title="Tab Baru — Berbagi Sesi Profil (Ctrl+T)">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+            <span>New Tab</span>
+          </button>
+          <button class="new-tab-btn isolated-btn" id="btn-new-isolated-tab" title="Tab Baru Terisolasi — Beda Akun (Ctrl+Shift+T)">
+            <span>🔒</span>
+            <span>Terisolasi</span>
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Column: Optional Horizontal Tabbar + Top Bar + Optional Banner + Viewport -->
+    <main class="main-area">
+      <div class="horizontal-tabbar hidden" id="horizontal-tabbar">
+        <div class="htab-profile-chip" id="htab-profile-chip" title="Edit Profil Aktif">
+          <span class="profile-dot" id="htab-profile-dot"></span>
+          <span id="htab-profile-name">Personal</span>
+        </div>
+        <div class="htab-list" id="htab-list"></div>
+        <div class="htab-add-group">
+          <button class="htab-add-btn" id="btn-h-new-tab" title="Tab Baru (Ctrl+T)">+</button>
+          <button class="htab-add-btn isolated" id="btn-h-new-isolated" title="Tab Baru Terisolasi (Ctrl+Shift+T)">🔒</button>
+        </div>
+      </div>
+
+      <header class="topbar" id="topbar">
+        <div class="nav-group">
+          <button class="nav-btn" id="btn-toggle-sidebar" title="Sembunyikan/Tampilkan Sidebar (Ctrl+B)">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="3" width="18" height="18" rx="3"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
+          </button>
+          <button class="nav-btn" id="btn-back" title="Kembali">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+          </button>
+          <button class="nav-btn" id="btn-forward" title="Maju">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+          </button>
+          <button class="nav-btn" id="btn-reload" title="Muat Ulang (Ctrl+R)">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+          </button>
+        </div>
+
+        <!-- Smart Omnibox -->
+        <div class="omnibox-wrap" id="omnibox-wrap">
+          <div class="omnibox-profile-pill" id="omnibox-profile-pill" title="Container / Akun Aktif">
+            <span id="omnibox-profile-icon">🏠</span>
+            <span id="omnibox-profile-name">Personal</span>
+          </div>
+          <span class="omnibox-sec" id="omnibox-sec" title="Koneksi Aman">🔒</span>
+          <input
+            type="text"
+            id="url-input"
+            class="omnibox-input"
+            placeholder="Cari di Google atau masukkan alamat web... (Ctrl+L)"
+            autocomplete="off"
+            spellcheck="false"
+          />
+          <div class="omnibox-actions">
+            <button class="omni-icon-btn hidden" id="btn-autofill-quick" title="Autofill Password Tersimpan">
+              🔑 <span id="autofill-count">1</span>
+            </button>
+            <button class="omni-icon-btn" id="btn-bookmark" title="Simpan Bookmark">☆</button>
+          </div>
+        </div>
+
+        <div class="tools-group">
+          <button class="nav-btn" id="btn-cmd-palette" title="Command Palette (Ctrl+K)">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          </button>
+          <button class="nav-btn" id="btn-adblock-toggle" title="Ad-Blocker Aktif">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          </button>
+          <button class="nav-btn" id="btn-zoom-out" title="Perkecil">−</button>
+          <button class="nav-btn zoom-label" id="btn-zoom-reset" title="Reset Zoom">100%</button>
+          <button class="nav-btn" id="btn-zoom-in" title="Perbesar">+</button>
+          <button class="nav-btn" id="btn-devtools" title="Developer Tools (F12)">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- Save Password Prompt Banner (Chrome-style, shifts content viewport down cleanly) -->
+      <div class="save-pw-banner hidden" id="save-pw-banner">
+        <div class="save-pw-left">
+          <span class="save-pw-icon">🔐</span>
+          <div class="save-pw-text">
+            <strong>Simpan password untuk <span id="sp-domain"></span>?</strong>
+            <span class="sp-sub">Disimpan terenkripsi AES-256 untuk profil <span id="sp-profile"></span></span>
+          </div>
+        </div>
+        <div class="save-pw-inputs">
+          <input type="text" id="sp-username" placeholder="Username / Email" />
+          <input type="password" id="sp-password" placeholder="Password" />
+          <button class="btn-ghost-sm" id="sp-toggle-vis" title="Lihat Password">👁️</button>
+        </div>
+        <div class="save-pw-actions">
+          <button class="btn-primary-sm" id="sp-save">Simpan</button>
+          <button class="btn-ghost-sm" id="sp-dismiss">Nanti</button>
+        </div>
+      </div>
+
+      <!-- Content Viewport Container (Native WebView2 child occupies this exact rect when browsing web) -->
+      <div class="viewport-host" id="viewport-host">
+        <!-- 1. Modern New Tab Page -->
+        <section class="internal-view hidden" id="view-newtab">
+          <div class="ntp-container">
+            <div class="ntp-hero">
+              <img src="__PHY_ICON_URI__" alt="PhyBrowser" class="ntp-brand-icon" />
+              <div class="ntp-clock" id="ntp-clock">00:00</div>
+              <div class="ntp-date" id="ntp-date">PhyBrowser</div>
+              <div class="ntp-profile-badge" id="ntp-profile-badge">
+                <span id="ntp-badge-icon">🏠</span>
+                <span>Profil Aktif: <strong id="ntp-badge-name">Personal</strong> — Sesi & Cookie 100% Terisolasi</span>
+              </div>
+            </div>
+
+            <div class="ntp-search-box">
+              <span class="ntp-search-icon">🔍</span>
+              <input type="text" id="ntp-search-input" placeholder="Cari di web atau ketik URL (misal: gmail.com, web.whatsapp.com)..." autocomplete="off" />
+              <button class="btn-primary-sm" id="ntp-search-go">Buka</button>
+            </div>
+
+            <div class="ntp-quick-actions">
+              <button class="quick-pill" id="ntp-btn-vault">🔑 Buka Password Vault</button>
+              <button class="quick-pill" id="ntp-btn-profile">➕ Tambah Profil Akun</button>
+            </div>
+
+            <div class="ntp-section">
+              <div class="ntp-section-title">Aplikasi Cepat — <span id="ntp-apps-profile">Personal</span></div>
+              <div class="ntp-apps-grid" id="ntp-apps-grid"></div>
+            </div>
+
+            <div class="ntp-stats" id="ntp-stats">
+              <div class="stat-card"><div class="stat-val" id="stat-profiles">3</div><div class="stat-lbl">Profil Akun</div></div>
+              <div class="stat-card"><div class="stat-val" id="stat-tabs">1</div><div class="stat-lbl">Tab Terbuka</div></div>
+              <div class="stat-card"><div class="stat-val" id="stat-sleeping">0</div><div class="stat-lbl">Tab Tidur (Hemat RAM)</div></div>
+              <div class="stat-card"><div class="stat-val" id="stat-passwords">0</div><div class="stat-lbl">Password Tersimpan</div></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2. Password Vault View -->
+        <section class="internal-view hidden" id="view-vault">
+          <div class="panel-container">
+            <div class="panel-header">
+              <div>
+                <h2>🔑 Password Vault</h2>
+                <p class="panel-sub">Terenkripsi lokal dengan AES-256-GCM • Autofill & Generator Password</p>
+              </div>
+              <div class="panel-header-actions">
+                <button class="btn-ghost" id="btn-gen-pw">⚡ Generate Password</button>
+                <button class="btn-primary" id="btn-add-pw">+ Tambah Password</button>
+                <button class="btn-close-panel" data-close-overlay>✕</button>
+              </div>
+            </div>
+
+            <div class="gen-banner hidden" id="gen-banner">
+              <code id="gen-pw-output"></code>
+              <button class="btn-ghost-sm" id="btn-copy-gen">📋 Salin</button>
+              <button class="btn-ghost-sm" id="btn-regen-pw">🔄 Acak Lagi</button>
+            </div>
+
+            <div class="panel-toolbar">
+              <input type="text" id="vault-search" class="panel-search" placeholder="Cari domain, username, atau profil..." />
+              <select id="vault-profile-filter" class="panel-select">
+                <option value="all">Semua Profil</option>
+              </select>
+            </div>
+
+            <div class="add-pw-form hidden" id="add-pw-form">
+              <div class="form-grid">
+                <input type="text" id="pw-form-domain" placeholder="Domain (misal: github.com)" />
+                <input type="text" id="pw-form-username" placeholder="Username / Email" />
+                <input type="text" id="pw-form-password" placeholder="Password" />
+                <select id="pw-form-profile"></select>
+              </div>
+              <div class="form-actions">
+                <button class="btn-ghost-sm" id="pw-form-gen">⚡ Buat Password Kuat</button>
+                <button class="btn-ghost-sm" id="pw-form-cancel">Batal</button>
+                <button class="btn-primary-sm" id="pw-form-save">Simpan ke Vault</button>
+              </div>
+            </div>
+
+            <div class="cards-list" id="vault-list"></div>
+          </div>
+        </section>
+
+        <!-- 3. Bookmarks View -->
+        <section class="internal-view hidden" id="view-bookmarks">
+          <div class="panel-container">
+            <div class="panel-header">
+              <div>
+                <h2>⭐ Bookmarks</h2>
+                <p class="panel-sub">Situs favorit tersimpan per profil akun</p>
+              </div>
+              <div class="panel-header-actions">
+                <button class="btn-primary" id="btn-add-bm">+ Tambah Bookmark</button>
+                <button class="btn-close-panel" data-close-overlay>✕</button>
+              </div>
+            </div>
+            <div class="panel-toolbar">
+              <input type="text" id="bm-search" class="panel-search" placeholder="Cari bookmark..." />
+              <select id="bm-profile-filter" class="panel-select">
+                <option value="all">Semua Profil</option>
+              </select>
+            </div>
+            <div class="add-pw-form hidden" id="add-bm-form">
+              <div class="form-grid">
+                <input type="text" id="bm-form-title" placeholder="Judul (misal: Dashboard Kerja)" />
+                <input type="text" id="bm-form-url" placeholder="URL (misal: https://github.com)" />
+                <select id="bm-form-profile"></select>
+              </div>
+              <div class="form-actions">
+                <button class="btn-ghost-sm" id="bm-form-cancel">Batal</button>
+                <button class="btn-primary-sm" id="bm-form-save">Simpan Bookmark</button>
+              </div>
+            </div>
+            <div class="cards-list" id="bookmarks-list"></div>
+          </div>
+        </section>
+
+        <!-- 4. History View -->
+        <section class="internal-view hidden" id="view-history">
+          <div class="panel-container">
+            <div class="panel-header">
+              <div>
+                <h2>🕘 Riwayat Browsing</h2>
+                <p class="panel-sub">Jejak kunjungan halaman di semua profil</p>
+              </div>
+              <div class="panel-header-actions">
+                <button class="btn-danger-sm" id="btn-clear-history">Hapus Semua Riwayat</button>
+                <button class="btn-close-panel" data-close-overlay>✕</button>
+              </div>
+            </div>
+            <div class="panel-toolbar">
+              <input type="text" id="hist-search" class="panel-search" placeholder="Cari riwayat..." />
+              <select id="hist-profile-filter" class="panel-select">
+                <option value="all">Semua Profil</option>
+              </select>
+            </div>
+            <div class="cards-list" id="history-list"></div>
+          </div>
+        </section>
+
+        <!-- 5. Settings View -->
+        <section class="internal-view hidden" id="view-settings">
+          <div class="panel-container">
+            <div class="panel-header">
+              <div>
+                <h2>⚙️ Pengaturan PhyBrowser</h2>
+                <p class="panel-sub">Kustomisasi tampilan, privasi, mesin pencari, dan manajemen memori</p>
+              </div>
+              <button class="btn-close-panel" data-close-overlay>✕</button>
+            </div>
+            <div class="settings-grid">
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Tema Tampilan</div>
+                  <div class="setting-desc">Pilih mode gelap obsidian atau mode terang modern</div>
+                </div>
+                <select id="set-theme" class="panel-select">
+                  <option value="dark">Dark (Obsidian Glass)</option>
+                  <option value="light">Light (Clean Frost)</option>
+                </select>
+              </div>
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Tata Letak Tab (Tab Layout)</div>
+                  <div class="setting-desc">Pilih tampilan tab vertikal di sidebar kiri (ala Arc) atau horisontal di atas (ala Chrome)</div>
+                </div>
+                <select id="set-tab-layout" class="panel-select">
+                  <option value="vertical">Vertikal (Sidebar Kiri)</option>
+                  <option value="horizontal">Horisontal (Bar Atas)</option>
+                </select>
+              </div>
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Mesin Pencari Default</div>
+                  <div class="setting-desc">Digunakan saat mengetik kata kunci di omnibox</div>
+                </div>
+                <select id="set-search-engine" class="panel-select">
+                  <option value="google">Google</option>
+                  <option value="duckduckgo">DuckDuckGo (Privasi)</option>
+                  <option value="bing">Bing</option>
+                  <option value="brave">Brave Search</option>
+                </select>
+              </div>
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Ad-Blocker & Tracker Shield</div>
+                  <div class="setting-desc">Blokir elemen iklan & banner pengganggu secara ringan</div>
+                </div>
+                <label class="switch"><input type="checkbox" id="set-adblock" /><span class="slider"></span></label>
+              </div>
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Tawarkan Simpan Password</div>
+                  <div class="setting-desc">Deteksi form login dan tawarkan simpan ke Password Vault</div>
+                </div>
+                <label class="switch"><input type="checkbox" id="set-save-pw" /><span class="slider"></span></label>
+              </div>
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Pulihkan Sesi Terakhir (Session Restore)</div>
+                  <div class="setting-desc">Buka kembali tab & profil terakhir (tab latar belakang otomatis sleep agar ringan)</div>
+                </div>
+                <label class="switch"><input type="checkbox" id="set-restore" /><span class="slider"></span></label>
+              </div>
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Auto-Sleep Tab Tidak Aktif (Menit)</div>
+                  <div class="setting-desc">Bebaskan RAM WebView2 secara otomatis (0 = nonaktif)</div>
+                </div>
+                <input type="number" id="set-autosleep" class="panel-select" min="0" max="240" style="width:90px" />
+              </div>
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Bersihkan Data Sesi Profil Aktif</div>
+                  <div class="setting-desc">Hapus cookie, login, dan cache untuk profil yang sedang dipilih</div>
+                </div>
+                <button class="btn-danger-sm" id="btn-clear-profile-data">Reset Sesi Profil Aktif</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 6. Profile Create/Edit Modal -->
+        <section class="internal-view modal-backdrop hidden" id="view-profile-modal">
+          <div class="modal-card">
+            <div class="panel-header">
+              <h3 id="pm-title">Tambah Profil Akun Baru</h3>
+              <button class="btn-close-panel" data-close-overlay>✕</button>
+            </div>
+            <div class="modal-body">
+              <label class="field-label">Nama Profil / Workspace</label>
+              <input type="text" id="pm-name" class="panel-search" placeholder="Contoh: Klien A, Bisnis, Gaming..." />
+
+              <label class="field-label">Pilih Ikon</label>
+              <div class="emoji-picker" id="pm-emojis"></div>
+
+              <label class="field-label">Warna Aksen</label>
+              <div class="color-picker" id="pm-colors"></div>
+            </div>
+            <div class="modal-footer">
+              <button class="btn-danger-sm hidden" id="pm-delete">Hapus Profil</button>
+              <div style="flex:1"></div>
+              <button class="btn-ghost" data-close-overlay>Batal</button>
+              <button class="btn-primary" id="pm-save">Simpan Profil</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 7. Command Palette (Ctrl+K) -->
+        <section class="internal-view modal-backdrop hidden" id="view-cmd-palette">
+          <div class="cmd-card">
+            <input type="text" id="cmd-input" class="cmd-input" placeholder="Ketik nama tab, profil, bookmark, atau perintah... (Esc untuk tutup)" autocomplete="off" />
+            <div class="cmd-results" id="cmd-results"></div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <!-- Toast notification -->
+  <div class="toast hidden" id="toast"></div>
+
+  <script>/*__PHY_JS__*/</script>
+</body>
+</html>

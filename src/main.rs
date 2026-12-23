@@ -1,0 +1,1093 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod crypto;
+mod models;
+mod scripts;
+mod storage;
+
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+use base64::{engine::general_purpose::STANDARD as B64, Engine};
+use chrono::Utc;
+use serde_json::{json, Value};
+use tao::{
+    dpi::LogicalSize,
+    event::{Event, StartCause, WindowEvent},
+    event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy},
+    window::{Icon, Window, WindowBuilder},
+};
+use uuid::Uuid;
+use wry::{
+    dpi::{LogicalPosition, LogicalSize as WryLogicalSize},
+    Rect, WebContext, WebView, WebViewBuilder,
+};
+
+use crate::crypto::generate_strong_password;
+use crate::models::{
+    Bookmark, HistoryItem, PasswordEntry, PendingPasswordPrompt, PersistedState, PinnedApp,
+    Profile, ShellCommand, TabInfo, ViewportLayout,
+};
+use crate::scripts::{build_autofill_script, tab_init_script};
+use crate::storage::Storage;
+
+#[derive(Debug)]
+enum UserEvent {
+    ShellIpc(String),
+    TabIpc(String),
+    TabTitleChanged { tab_id: String, title: String },
+    TabNewWindow { tab_id: String, url: String },
+}
+
+struct BrowserApp {
+    storage: Storage,
+    state: PersistedState,
+    passwords: Vec<PasswordEntry>,
+    pending_password: Option<PendingPasswordPrompt>,
+    layout: ViewportLayout,
+    // Isolated WebView2 environments keyed by profile_id (or isolated tab's own profile_id)
+    web_contexts: HashMap<String, WebContext>,
+    // Active (non-sleeping) child WebViews keyed by tab_id
+    tab_webviews: HashMap<String, WebView>,
+    last_sleep_check: Instant,
+}
+
+impl BrowserApp {
+    fn new() -> Self {
+        let storage = Storage::new();
+        let state = storage.load_state();
+        let passwords = storage.load_passwords();
+        Self {
+            storage,
+            state,
+            passwords,
+            pending_password: None,
+            layout: ViewportLayout {
+                x: 288.0,
+                y: 50.0,
+                width: 992.0,
+                height: 750.0,
+                content_visible: false,
+            },
+            web_contexts: HashMap::new(),
+            tab_webviews: HashMap::new(),
+            last_sleep_check: Instant::now(),
+        }
+    }
+
+    fn save_all(&self) {
+        self.storage.save_state(&self.state);
+    }
+
+    fn push_state(&self, shell_wv: &WebView) {
+        let payload = json!({
+            "type": "state_sync",
+            "profiles": self.state.profiles,
+            "tabs": self.state.tabs,
+            "active_profile_id": self.state.active_profile_id,
+            "active_tab_id": self.state.active_tab_id,
+            "bookmarks": self.state.bookmarks,
+            "history": self.state.history,
+            "passwords": self.passwords,
+            "settings": self.state.settings,
+            "pending_password": self.pending_password,
+        });
+        let js = format!("window.__PHY_RECEIVE__ && window.__PHY_RECEIVE__({payload});");
+        let _ = shell_wv.evaluate_script(&js);
+    }
+
+    fn push_event(&self, shell_wv: &WebView, payload: Value) {
+        let js = format!("window.__PHY_RECEIVE__ && window.__PHY_RECEIVE__({payload});");
+        let _ = shell_wv.evaluate_script(&js);
+    }
+
+    fn resolve_url(&self, raw: &str) -> String {
+        let s = raw.trim();
+        if s.is_empty() || s.starts_with("phy://") {
+            return if s.is_empty() {
+                "phy://newtab".to_string()
+            } else {
+                s.to_string()
+            };
+        }
+        if s.starts_with("http://") || s.starts_with("https://") {
+            return s.to_string();
+        }
+        // Check if it looks like a domain or localhost
+        let looks_like_host = !s.contains(' ')
+            && (s.contains('.')
+                || s.starts_with("localhost")
+                || s.starts_with("127.0.0.1"));
+        if looks_like_host {
+            let scheme = if s.starts_with("localhost") || s.starts_with("127.0.0.1") {
+                "http"
+            } else {
+                "https"
+            };
+            return format!("{scheme}://{s}");
+        }
+        // Otherwise use configured search engine
+        let encoded: String = url::form_urlencoded::byte_serialize(s.as_bytes()).collect();
+        match self.state.settings.search_engine.as_str() {
+            "duckduckgo" => format!("https://duckduckgo.com/?q={encoded}"),
+            "bing" => format!("https://www.bing.com/search?q={encoded}"),
+            "brave" => format!("https://search.brave.com/search?q={encoded}"),
+            _ => format!("https://www.google.com/search?q={encoded}"),
+        }
+    }
+
+    fn content_rect(&self) -> Rect {
+        Rect {
+            position: LogicalPosition::new(self.layout.x, self.layout.y).into(),
+            size: WryLogicalSize::new(
+                self.layout.width.max(1.0),
+                self.layout.height.max(1.0),
+            )
+            .into(),
+        }
+    }
+
+    fn ensure_tab_webview(
+        &mut self,
+        window: &Window,
+        proxy: &EventLoopProxy<UserEvent>,
+        tab_id: &str,
+    ) {
+        let tab_opt = self.state.tabs.iter().find(|t| t.id == tab_id).cloned();
+        let Some(tab) = tab_opt else { return };
+        if tab.url.starts_with("phy://") {
+            return;
+        }
+        if self.tab_webviews.contains_key(tab_id) {
+            return;
+        }
+
+        let session_key = if tab.session_id.is_empty() {
+            format!("tab_{}", tab.id)
+        } else {
+            tab.session_id.clone()
+        };
+        let session_dir = self.storage.session_data_dir(&session_key);
+        let init_js = tab_init_script(&tab.id, self.state.settings.adblock_enabled);
+        let rect = self.content_rect();
+
+        let web_context = self
+            .web_contexts
+            .entry(session_key)
+            .or_insert_with(|| WebContext::new(Some(session_dir)));
+
+        let p_ipc = proxy.clone();
+        let p_title = proxy.clone();
+        let p_newwin = proxy.clone();
+        let tid_title = tab.id.clone();
+        let tid_newwin = tab.id.clone();
+
+        let builder = WebViewBuilder::with_web_context(web_context)
+            .with_bounds(rect)
+            .with_visible(false)
+            .with_url(&tab.url)
+            .with_devtools(true)
+            .with_initialization_script(&init_js)
+            .with_ipc_handler(move |req| {
+                let _ = p_ipc.send_event(UserEvent::TabIpc(req.body().to_string()));
+            })
+            .with_document_title_changed_handler(move |title| {
+                let _ = p_title.send_event(UserEvent::TabTitleChanged {
+                    tab_id: tid_title.clone(),
+                    title,
+                });
+            })
+            .with_new_window_req_handler(move |url| {
+                let _ = p_newwin.send_event(UserEvent::TabNewWindow {
+                    tab_id: tid_newwin.clone(),
+                    url,
+                });
+                false // Handled inside PhyBrowser as a new tab in the same isolated profile!
+            });
+
+        if let Ok(wv) = builder.build_as_child(window) {
+            let _ = wv.zoom(tab.zoom_level);
+            self.tab_webviews.insert(tab.id.clone(), wv);
+            if let Some(t) = self.state.tabs.iter_mut().find(|x| x.id == tab_id) {
+                t.is_sleeping = false;
+                t.last_active_at = Utc::now().timestamp();
+            }
+        }
+    }
+
+    fn sync_webview_visibility_and_bounds(&mut self, window: &Window, proxy: &EventLoopProxy<UserEvent>) {
+        let active_id = self.state.active_tab_id.clone();
+        let rect = self.content_rect();
+
+        if self.layout.content_visible {
+            if let Some(ref aid) = active_id {
+                self.ensure_tab_webview(window, proxy, aid);
+            }
+        }
+
+        for (tid, wv) in &self.tab_webviews {
+            let show = self.layout.content_visible && Some(tid.as_str()) == active_id.as_deref();
+            if show {
+                let _ = wv.set_bounds(rect);
+                let _ = wv.set_visible(true);
+            } else {
+                let _ = wv.set_visible(false);
+            }
+        }
+    }
+
+    fn create_tab(
+        &mut self,
+        window: &Window,
+        proxy: &EventLoopProxy<UserEvent>,
+        profile_id: Option<String>,
+        url: Option<String>,
+        isolated: Option<bool>,
+        explicit_session_id: Option<String>,
+    ) -> String {
+        let target_profile_id = profile_id.unwrap_or_else(|| self.state.active_profile_id.clone());
+        let is_isolated = isolated.unwrap_or(self.state.settings.isolate_per_tab);
+
+        // If a PinnedApp already has an open tab with this session_id, focus it (Shift-style)
+        if let Some(ref sid) = explicit_session_id {
+            if sid.starts_with("app_") {
+                if let Some(existing) = self.state.tabs.iter().find(|t| t.session_id == *sid) {
+                    let existing_id = existing.id.clone();
+                    self.state.active_tab_id = Some(existing_id.clone());
+                    self.state.active_profile_id = existing.profile_id.clone();
+                    self.layout.content_visible = !existing.url.starts_with("phy://");
+                    self.sync_webview_visibility_and_bounds(window, proxy);
+                    self.save_all();
+                    return existing_id;
+                }
+            }
+        }
+
+        let session_id = if let Some(sid) = explicit_session_id {
+            sid
+        } else if is_isolated {
+            format!("tab_{}", Uuid::new_v4().simple())
+        } else {
+            format!("prof_{target_profile_id}")
+        };
+
+        let resolved = url
+            .map(|u| self.resolve_url(&u))
+            .unwrap_or_else(|| "phy://newtab".to_string());
+        let title = if resolved == "phy://newtab" {
+            "New Tab".to_string()
+        } else {
+            resolved.clone()
+        };
+
+        let tab_id = Uuid::new_v4().to_string();
+        self.state.tabs.push(TabInfo {
+            id: tab_id.clone(),
+            profile_id: target_profile_id.clone(),
+            session_id: session_id.clone(),
+            title,
+            url: resolved.clone(),
+            favicon: String::new(),
+            is_loading: !resolved.starts_with("phy://"),
+            is_sleeping: false,
+            is_isolated: !session_id.starts_with("prof_"),
+            zoom_level: 1.0,
+            last_active_at: Utc::now().timestamp(),
+            created_at: Utc::now().to_rfc3339(),
+        });
+
+        self.state.active_profile_id = target_profile_id;
+        self.state.active_tab_id = Some(tab_id.clone());
+        self.layout.content_visible = !resolved.starts_with("phy://");
+        self.sync_webview_visibility_and_bounds(window, proxy);
+        self.save_all();
+        tab_id
+    }
+
+    fn close_tab(&mut self, window: &Window, proxy: &EventLoopProxy<UserEvent>, tab_id: &str) {
+        self.tab_webviews.remove(tab_id);
+        let removed = self.state.tabs.iter().find(|t| t.id == tab_id).cloned();
+        self.state.tabs.retain(|t| t.id != tab_id);
+
+        if let Some(tab) = removed {
+            // Only remove per-tab session directory if no other tab or pinned app uses it
+            if tab.session_id.starts_with("tab_") {
+                let still_used = self.state.tabs.iter().any(|t| t.session_id == tab.session_id)
+                    || self.state.profiles.iter().any(|p| {
+                        p.pinned_apps.iter().any(|a| a.session_id == tab.session_id)
+                    });
+                if !still_used {
+                    self.web_contexts.remove(&tab.session_id);
+                    self.storage.delete_session_data_dir(&tab.session_id);
+                }
+            }
+        }
+
+        if self.state.active_tab_id.as_deref() == Some(tab_id) {
+            let next_tab = self
+                .state
+                .tabs
+                .iter()
+                .rev()
+                .find(|t| t.profile_id == self.state.active_profile_id)
+                .or_else(|| self.state.tabs.last())
+                .map(|t| t.id.clone());
+
+            if let Some(nid) = next_tab {
+                self.state.active_tab_id = Some(nid);
+            } else {
+                let _ = self.create_tab(window, proxy, None, None, None, None);
+                return;
+            }
+        }
+
+        self.sync_webview_visibility_and_bounds(window, proxy);
+        self.save_all();
+    }
+
+    fn sleep_tab(&mut self, tab_id: &str) {
+        if self.state.active_tab_id.as_deref() == Some(tab_id) {
+            return;
+        }
+        if self.tab_webviews.remove(tab_id).is_some() {
+            if let Some(t) = self.state.tabs.iter_mut().find(|x| x.id == tab_id) {
+                t.is_sleeping = true;
+            }
+        }
+    }
+
+    fn sleep_inactive_tabs(&mut self) -> usize {
+        let active = self.state.active_tab_id.clone();
+        let ids: Vec<String> = self
+            .tab_webviews
+            .keys()
+            .filter(|id| Some(id.as_str()) != active.as_deref())
+            .cloned()
+            .collect();
+        let count = ids.len();
+        for id in ids {
+            self.sleep_tab(&id);
+        }
+        count
+    }
+
+    fn check_auto_sleep(&mut self, shell_wv: &WebView) {
+        let mins = self.state.settings.auto_sleep_minutes;
+        if mins == 0 || self.last_sleep_check.elapsed() < Duration::from_secs(60) {
+            return;
+        }
+        self.last_sleep_check = Instant::now();
+        let cutoff = Utc::now().timestamp() - (mins as i64 * 60);
+        let active = self.state.active_tab_id.clone();
+        let to_sleep: Vec<String> = self
+            .state
+            .tabs
+            .iter()
+            .filter(|t| {
+                Some(t.id.as_str()) != active.as_deref()
+                    && !t.is_sleeping
+                    && !t.url.starts_with("phy://")
+                    && t.last_active_at < cutoff
+                    && self.tab_webviews.contains_key(&t.id)
+            })
+            .map(|t| t.id.clone())
+            .collect();
+        if !to_sleep.is_empty() {
+            for id in to_sleep {
+                self.sleep_tab(&id);
+            }
+            self.push_state(shell_wv);
+        }
+    }
+
+    fn record_history(&mut self, profile_id: &str, title: &str, url: &str) {
+        if url.starts_with("phy://") || url.is_empty() {
+            return;
+        }
+        if let Some(existing) = self
+            .state
+            .history
+            .iter_mut()
+            .find(|h| h.url == url && h.profile_id == profile_id)
+        {
+            existing.title = title.to_string();
+            existing.visited_at = Utc::now().to_rfc3339();
+            existing.visit_count += 1;
+        } else {
+            self.state.history.insert(
+                0,
+                HistoryItem {
+                    id: Uuid::new_v4().to_string(),
+                    profile_id: profile_id.to_string(),
+                    title: title.to_string(),
+                    url: url.to_string(),
+                    visited_at: Utc::now().to_rfc3339(),
+                    visit_count: 1,
+                },
+            );
+            if self.state.history.len() > 500 {
+                self.state.history.truncate(500);
+            }
+        }
+    }
+
+    fn handle_shell_command(
+        &mut self,
+        cmd: ShellCommand,
+        window: &Window,
+        shell_wv: &WebView,
+        proxy: &EventLoopProxy<UserEvent>,
+    ) {
+        match cmd {
+            ShellCommand::Init => {
+                self.push_state(shell_wv);
+                self.sync_webview_visibility_and_bounds(window, proxy);
+            }
+            ShellCommand::UpdateLayout {
+                x,
+                y,
+                width,
+                height,
+                content_visible,
+            } => {
+                self.layout = ViewportLayout {
+                    x,
+                    y,
+                    width,
+                    height,
+                    content_visible,
+                };
+                self.sync_webview_visibility_and_bounds(window, proxy);
+            }
+            ShellCommand::SwitchProfile { profile_id } => {
+                if self.state.profiles.iter().any(|p| p.id == profile_id) {
+                    self.state.active_profile_id = profile_id.clone();
+                    let tab_in_profile = self
+                        .state
+                        .tabs
+                        .iter()
+                        .rev()
+                        .find(|t| t.profile_id == profile_id)
+                        .map(|t| t.id.clone());
+                    if let Some(tid) = tab_in_profile {
+                        self.state.active_tab_id = Some(tid);
+                    } else {
+                        let _ = self.create_tab(window, proxy, Some(profile_id), None, None, None);
+                    }
+                    self.sync_webview_visibility_and_bounds(window, proxy);
+                    self.save_all();
+                    self.push_state(shell_wv);
+                }
+            }
+            ShellCommand::CreateProfile { name, icon, color } => {
+                let id = format!("profile_{}", Uuid::new_v4().simple());
+                self.state.profiles.push(Profile {
+                    id: id.clone(),
+                    name,
+                    icon,
+                    color,
+                    is_ephemeral: false,
+                    pinned_apps: vec![
+                        PinnedApp {
+                            id: Uuid::new_v4().to_string(),
+                            title: "Google".to_string(),
+                            url: "https://www.google.com".to_string(),
+                            icon: "🔍".to_string(),
+                            session_id: format!("app_{}", Uuid::new_v4().simple()),
+                        },
+                        PinnedApp {
+                            id: Uuid::new_v4().to_string(),
+                            title: "Gmail".to_string(),
+                            url: "https://mail.google.com".to_string(),
+                            icon: "✉️".to_string(),
+                            session_id: format!("app_{}", Uuid::new_v4().simple()),
+                        },
+                    ],
+                    created_at: Utc::now().to_rfc3339(),
+                });
+                self.state.active_profile_id = id.clone();
+                let _ = self.create_tab(window, proxy, Some(id), None, None, None);
+                self.save_all();
+                self.push_state(shell_wv);
+            }
+            ShellCommand::UpdateProfile {
+                profile_id,
+                name,
+                icon,
+                color,
+            } => {
+                if let Some(p) = self.state.profiles.iter_mut().find(|x| x.id == profile_id) {
+                    p.name = name;
+                    p.icon = icon;
+                    p.color = color;
+                }
+                self.save_all();
+                self.push_state(shell_wv);
+            }
+            ShellCommand::DeleteProfile { profile_id } => {
+                let non_ephemeral = self
+                    .state
+                    .profiles
+                    .iter()
+                    .filter(|p| !p.is_ephemeral)
+                    .count();
+                if non_ephemeral <= 1 {
+                    return;
+                }
+                let tab_sessions: Vec<(String, String)> = self
+                    .state
+                    .tabs
+                    .iter()
+                    .filter(|t| t.profile_id == profile_id)
+                    .map(|t| (t.id.clone(), t.session_id.clone()))
+                    .collect();
+                for (tid, sid) in tab_sessions {
+                    self.tab_webviews.remove(&tid);
+                    self.web_contexts.remove(&sid);
+                    self.storage.delete_session_data_dir(&sid);
+                }
+                if let Some(prof) = self.state.profiles.iter().find(|p| p.id == profile_id) {
+                    for app in &prof.pinned_apps {
+                        self.web_contexts.remove(&app.session_id);
+                        self.storage.delete_session_data_dir(&app.session_id);
+                    }
+                }
+                self.state.tabs.retain(|t| t.profile_id != profile_id);
+                self.web_contexts.remove(&format!("prof_{profile_id}"));
+                self.state.profiles.retain(|p| p.id != profile_id);
+                self.storage.delete_profile_data_dir(&profile_id);
+
+                if self.state.active_profile_id == profile_id {
+                    self.state.active_profile_id = self.state.profiles[0].id.clone();
+                }
+                if self.state.tabs.is_empty() {
+                    let _ = self.create_tab(window, proxy, None, None, None, None);
+                } else {
+                    self.state.active_tab_id = self
+                        .state
+                        .tabs
+                        .iter()
+                        .find(|t| t.profile_id == self.state.active_profile_id)
+                        .or_else(|| self.state.tabs.first())
+                        .map(|t| t.id.clone());
+                }
+                self.sync_webview_visibility_and_bounds(window, proxy);
+                self.save_all();
+                self.push_state(shell_wv);
+            }
+            ShellCommand::ClearProfileData { profile_id } => {
+                let tab_sessions: Vec<(String, String)> = self
+                    .state
+                    .tabs
+                    .iter()
+                    .filter(|t| t.profile_id == profile_id)
+                    .map(|t| (t.id.clone(), t.session_id.clone()))
+                    .collect();
+                for (tid, sid) in &tab_sessions {
+                    self.tab_webviews.remove(tid);
+                    self.web_contexts.remove(sid);
+                    self.storage.delete_session_data_dir(sid);
+                }
+                if let Some(prof) = self.state.profiles.iter().find(|p| p.id == profile_id) {
+                    for app in &prof.pinned_apps {
+                        self.web_contexts.remove(&app.session_id);
+                        self.storage.delete_session_data_dir(&app.session_id);
+                    }
+                }
+                self.web_contexts.remove(&format!("prof_{profile_id}"));
+                self.storage.delete_profile_data_dir(&profile_id);
+                self.sync_webview_visibility_and_bounds(window, proxy);
+                self.push_state(shell_wv);
+            }
+            ShellCommand::AddPinnedApp {
+                profile_id,
+                title,
+                url,
+                icon,
+            } => {
+                // If pinning the active tab, adopt its session_id so the current login stays attached!
+                let active_sid = self
+                    .state
+                    .active_tab_id
+                    .as_ref()
+                    .and_then(|aid| self.state.tabs.iter().find(|t| &t.id == aid))
+                    .map(|t| t.session_id.clone())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| format!("app_{}", Uuid::new_v4().simple()));
+                if let Some(p) = self.state.profiles.iter_mut().find(|x| x.id == profile_id) {
+                    p.pinned_apps.push(PinnedApp {
+                        id: Uuid::new_v4().to_string(),
+                        title,
+                        url,
+                        icon,
+                        session_id: active_sid,
+                    });
+                }
+                self.save_all();
+                self.push_state(shell_wv);
+            }
+            ShellCommand::RemovePinnedApp { profile_id, app_id } => {
+                if let Some(p) = self.state.profiles.iter_mut().find(|x| x.id == profile_id) {
+                    p.pinned_apps.retain(|a| a.id != app_id);
+                }
+                self.save_all();
+                self.push_state(shell_wv);
+            }
+            ShellCommand::NewTab {
+                profile_id,
+                url,
+                isolated,
+                session_id,
+            } => {
+                let _ = self.create_tab(window, proxy, profile_id, url, isolated, session_id);
+                self.push_state(shell_wv);
+            }
+            ShellCommand::ActivateTab { tab_id } => {
+                if let Some(tab) = self.state.tabs.iter_mut().find(|t| t.id == tab_id) {
+                    tab.last_active_at = Utc::now().timestamp();
+                    let pid = tab.profile_id.clone();
+                    self.state.active_tab_id = Some(tab_id);
+                    self.state.active_profile_id = pid;
+                    self.sync_webview_visibility_and_bounds(window, proxy);
+                    self.save_all();
+                    self.push_state(shell_wv);
+                }
+            }
+            ShellCommand::CloseTab { tab_id } => {
+                self.close_tab(window, proxy, &tab_id);
+                self.push_state(shell_wv);
+            }
+            ShellCommand::SleepTab { tab_id } => {
+                self.sleep_tab(&tab_id);
+                self.save_all();
+                self.push_state(shell_wv);
+            }
+            ShellCommand::SleepInactiveTabs => {
+                let count = self.sleep_inactive_tabs();
+                self.save_all();
+                self.push_state(shell_wv);
+                let msg = if count > 0 {
+                    format!("{count} tab latar belakang ditidurkan — RAM dibebaskan")
+                } else {
+                    "Tidak ada tab latar belakang aktif yang perlu ditidurkan".to_string()
+                };
+                self.push_event(shell_wv, json!({ "type": "toast", "message": msg }));
+            }
+            ShellCommand::Navigate { tab_id, input } => {
+                let resolved = self.resolve_url(&input);
+                let target_id = tab_id.or_else(|| self.state.active_tab_id.clone());
+                let Some(tid) = target_id else { return };
+
+                let mut nav_profile_id = None;
+                if let Some(t) = self.state.tabs.iter_mut().find(|x| x.id == tid) {
+                    t.url = resolved.clone();
+                    if resolved == "phy://newtab" {
+                        t.title = "New Tab".to_string();
+                        t.favicon.clear();
+                    } else {
+                        nav_profile_id = Some(t.profile_id.clone());
+                    }
+                    t.last_active_at = Utc::now().timestamp();
+                }
+                if let Some(pid) = nav_profile_id {
+                    self.record_history(&pid, &resolved, &resolved);
+                }
+
+                if resolved.starts_with("phy://") {
+                    self.tab_webviews.remove(&tid);
+                    self.layout.content_visible = false;
+                } else {
+                    self.layout.content_visible = true;
+                    if let Some(wv) = self.tab_webviews.get(&tid) {
+                        let _ = wv.load_url(&resolved);
+                    } else {
+                        self.ensure_tab_webview(window, proxy, &tid);
+                    }
+                }
+                self.sync_webview_visibility_and_bounds(window, proxy);
+                self.save_all();
+                self.push_state(shell_wv);
+            }
+            ShellCommand::GoBack => {
+                if let Some(ref tid) = self.state.active_tab_id {
+                    if let Some(wv) = self.tab_webviews.get(tid) {
+                        let _ = wv.evaluate_script("window.history.back();");
+                    }
+                }
+            }
+            ShellCommand::GoForward => {
+                if let Some(ref tid) = self.state.active_tab_id {
+                    if let Some(wv) = self.tab_webviews.get(tid) {
+                        let _ = wv.evaluate_script("window.history.forward();");
+                    }
+                }
+            }
+            ShellCommand::Reload => {
+                if let Some(ref tid) = self.state.active_tab_id {
+                    if let Some(wv) = self.tab_webviews.get(tid) {
+                        let _ = wv.evaluate_script("window.location.reload();");
+                    }
+                }
+            }
+            ShellCommand::Zoom { delta, reset } => {
+                if let Some(ref tid) = self.state.active_tab_id {
+                    if let Some(t) = self.state.tabs.iter_mut().find(|x| x.id == *tid) {
+                        if reset.unwrap_or(false) {
+                            t.zoom_level = 1.0;
+                        } else {
+                            t.zoom_level = (t.zoom_level + delta).clamp(0.5, 2.5);
+                        }
+                        if let Some(wv) = self.tab_webviews.get(tid) {
+                            let _ = wv.zoom(t.zoom_level);
+                        }
+                    }
+                    self.push_state(shell_wv);
+                }
+            }
+            ShellCommand::ToggleDevtools => {
+                if let Some(ref tid) = self.state.active_tab_id {
+                    if let Some(wv) = self.tab_webviews.get(tid) {
+                        if wv.is_devtools_open() {
+                            wv.close_devtools();
+                        } else {
+                            wv.open_devtools();
+                        }
+                    }
+                }
+            }
+            ShellCommand::ToggleBookmark {
+                title,
+                url,
+                profile_id,
+            } => {
+                if let Some(pos) = self
+                    .state
+                    .bookmarks
+                    .iter()
+                    .position(|b| b.url == url && b.profile_id == profile_id)
+                {
+                    self.state.bookmarks.remove(pos);
+                } else {
+                    self.state.bookmarks.insert(
+                        0,
+                        Bookmark {
+                            id: Uuid::new_v4().to_string(),
+                            profile_id,
+                            title,
+                            url,
+                            folder: "General".to_string(),
+                            created_at: Utc::now().to_rfc3339(),
+                        },
+                    );
+                }
+                self.save_all();
+                self.push_state(shell_wv);
+            }
+            ShellCommand::DeleteBookmark { bookmark_id } => {
+                self.state.bookmarks.retain(|b| b.id != bookmark_id);
+                self.save_all();
+                self.push_state(shell_wv);
+            }
+            ShellCommand::DeleteHistoryItem { history_id } => {
+                self.state.history.retain(|h| h.id != history_id);
+                self.save_all();
+                self.push_state(shell_wv);
+            }
+            ShellCommand::ClearHistory => {
+                self.state.history.clear();
+                self.save_all();
+                self.push_state(shell_wv);
+            }
+            ShellCommand::SavePassword {
+                id,
+                profile_id,
+                domain,
+                url,
+                username,
+                password,
+                notes,
+            } => {
+                let now = Utc::now().to_rfc3339();
+                if let Some(existing_id) = id {
+                    if let Some(e) = self.passwords.iter_mut().find(|p| p.id == existing_id) {
+                        e.username = username;
+                        e.password = password;
+                        e.notes = notes.unwrap_or_default();
+                        e.updated_at = now;
+                    }
+                } else if let Some(e) = self.passwords.iter_mut().find(|p| {
+                    p.domain == domain && p.username == username && p.profile_id == profile_id
+                }) {
+                    e.password = password;
+                    e.url = url;
+                    e.updated_at = now;
+                } else {
+                    self.passwords.insert(
+                        0,
+                        PasswordEntry {
+                            id: Uuid::new_v4().to_string(),
+                            profile_id,
+                            domain,
+                            url,
+                            username,
+                            password,
+                            notes: notes.unwrap_or_default(),
+                            created_at: now.clone(),
+                            updated_at: now,
+                        },
+                    );
+                }
+                self.pending_password = None;
+                self.storage.save_passwords(&self.passwords);
+                self.push_state(shell_wv);
+            }
+            ShellCommand::DeletePassword { password_id } => {
+                self.passwords.retain(|p| p.id != password_id);
+                self.storage.save_passwords(&self.passwords);
+                self.push_state(shell_wv);
+            }
+            ShellCommand::AutofillPassword { password_id } => {
+                if let Some(entry) = self.passwords.iter().find(|p| p.id == password_id) {
+                    if let Some(ref tid) = self.state.active_tab_id {
+                        if let Some(wv) = self.tab_webviews.get(tid) {
+                            let js = build_autofill_script(&entry.username, &entry.password);
+                            let _ = wv.evaluate_script(&js);
+                        }
+                    }
+                }
+            }
+            ShellCommand::GeneratePassword { length } => {
+                let pw = generate_strong_password(length.unwrap_or(20));
+                self.push_event(
+                    shell_wv,
+                    json!({ "type": "generated_password", "password": pw }),
+                );
+            }
+            ShellCommand::DismissPasswordPrompt => {
+                self.pending_password = None;
+                self.push_state(shell_wv);
+            }
+            ShellCommand::UpdateSettings { settings } => {
+                self.state.settings = settings;
+                self.save_all();
+                self.push_state(shell_wv);
+            }
+            ShellCommand::OpenExternalUrl { url } => {
+                let _ = self.create_tab(window, proxy, None, Some(url), None, None);
+                self.push_state(shell_wv);
+            }
+        }
+    }
+
+    fn handle_tab_ipc(
+        &mut self,
+        raw: &str,
+        window: &Window,
+        shell_wv: &WebView,
+        proxy: &EventLoopProxy<UserEvent>,
+    ) {
+        let Ok(val) = serde_json::from_str::<Value>(raw) else {
+            return;
+        };
+        let msg_type = val.get("type").and_then(|v| v.as_str()).unwrap_or("");
+        let tab_id = val.get("tab_id").and_then(|v| v.as_str()).unwrap_or("");
+
+        match msg_type {
+            "meta" => {
+                let title = val.get("title").and_then(|v| v.as_str()).unwrap_or("");
+                let url = val.get("url").and_then(|v| v.as_str()).unwrap_or("");
+                let favicon = val.get("favicon").and_then(|v| v.as_str()).unwrap_or("");
+                let mut profile_id_for_hist = None;
+                let mut changed = false;
+
+                if let Some(tab) = self.state.tabs.iter_mut().find(|t| t.id == tab_id) {
+                    if !title.is_empty() && tab.title != title {
+                        tab.title = title.to_string();
+                        changed = true;
+                    }
+                    if !url.is_empty() && tab.url != url {
+                        tab.url = url.to_string();
+                        profile_id_for_hist = Some(tab.profile_id.clone());
+                        changed = true;
+                    }
+                    if !favicon.is_empty() && tab.favicon != favicon {
+                        tab.favicon = favicon.to_string();
+                        changed = true;
+                    }
+                    tab.is_loading = false;
+                }
+                if let Some(pid) = profile_id_for_hist {
+                    self.record_history(&pid, title, url);
+                    self.save_all();
+                }
+                if changed {
+                    self.push_state(shell_wv);
+                }
+            }
+            "password_capture" => {
+                if !self.state.settings.ask_save_password {
+                    return;
+                }
+                let domain = val.get("domain").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let url = val.get("url").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let username = val.get("username").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let password = val.get("password").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                if domain.is_empty() || password.is_empty() {
+                    return;
+                }
+                let profile_id = self
+                    .state
+                    .tabs
+                    .iter()
+                    .find(|t| t.id == tab_id)
+                    .map(|t| t.profile_id.clone())
+                    .unwrap_or_else(|| self.state.active_profile_id.clone());
+
+                // Don't prompt if exact credential is already saved
+                let already_saved = self.passwords.iter().any(|p| {
+                    p.domain == domain
+                        && p.username == username
+                        && p.password == password
+                        && p.profile_id == profile_id
+                });
+                if !already_saved {
+                    self.pending_password = Some(PendingPasswordPrompt {
+                        tab_id: tab_id.to_string(),
+                        profile_id,
+                        domain,
+                        url,
+                        username,
+                        password,
+                    });
+                    self.push_state(shell_wv);
+                }
+            }
+            "shortcut" => {
+                let action = val.get("action").and_then(|v| v.as_str()).unwrap_or("");
+                match action {
+                    "new_tab" => {
+                        let _ = self.create_tab(window, proxy, None, None, None, None);
+                        self.push_state(shell_wv);
+                    }
+                    "new_isolated_tab" => {
+                        let _ = self.create_tab(window, proxy, None, None, Some(true), None);
+                        self.push_state(shell_wv);
+                    }
+                    "close_tab" => {
+                        if let Some(aid) = self.state.active_tab_id.clone() {
+                            self.close_tab(window, proxy, &aid);
+                            self.push_state(shell_wv);
+                        }
+                    }
+                    other => {
+                        self.push_event(
+                            shell_wv,
+                            json!({ "type": "shortcut", "action": other }),
+                        );
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn build_shell_html() -> String {
+    let html = include_str!("ui/index.html");
+    let css = include_str!("ui/styles.css");
+    let js = include_str!("ui/app.js");
+    let icon_png = include_bytes!("../assets/icon_64.png");
+    let icon_uri = format!("data:image/png;base64,{}", B64.encode(icon_png));
+
+    html.replace("/*__PHY_CSS__*/", css)
+        .replace("/*__PHY_JS__*/", js)
+        .replace("__PHY_ICON_URI__", &icon_uri)
+}
+
+fn load_window_icon() -> Option<Icon> {
+    let rgba = include_bytes!("../assets/icon_64.rgba").to_vec();
+    Icon::from_rgba(rgba, 64, 64).ok()
+}
+
+fn main() -> wry::Result<()> {
+    let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
+    let proxy = event_loop.create_proxy();
+
+    let mut win_builder = WindowBuilder::new()
+        .with_title("PhyBrowser — Multi-Account Rust Browser")
+        .with_inner_size(LogicalSize::new(1340.0, 840.0))
+        .with_min_inner_size(LogicalSize::new(780.0, 520.0));
+    if let Some(icon) = load_window_icon() {
+        win_builder = win_builder.with_window_icon(Some(icon));
+    }
+    let window = win_builder
+        .build(&event_loop)
+        .expect("Failed to create PhyBrowser window");
+
+    let mut app = BrowserApp::new();
+    let mut shell_context = WebContext::new(Some(app.storage.shell_data_dir()));
+
+    let shell_html = build_shell_html();
+    let shell_proxy = proxy.clone();
+    let shell_wv = WebViewBuilder::with_web_context(&mut shell_context)
+        .with_html(&shell_html)
+        .with_devtools(true)
+        .with_ipc_handler(move |req| {
+            let _ = shell_proxy.send_event(UserEvent::ShellIpc(req.body().to_string()));
+        })
+        .build(&window)?;
+
+    event_loop.run(move |event, _, control_flow| {
+        *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_secs(15));
+
+        match event {
+            Event::NewEvents(StartCause::ResumeTimeReached { .. }) => {
+                app.check_auto_sleep(&shell_wv);
+            }
+            Event::UserEvent(user_ev) => match user_ev {
+                UserEvent::ShellIpc(body) => {
+                    if let Ok(cmd) = serde_json::from_str::<ShellCommand>(&body) {
+                        app.handle_shell_command(cmd, &window, &shell_wv, &proxy);
+                    }
+                }
+                UserEvent::TabIpc(body) => {
+                    app.handle_tab_ipc(&body, &window, &shell_wv, &proxy);
+                }
+                UserEvent::TabTitleChanged { tab_id, title } => {
+                    if let Some(tab) = app.state.tabs.iter_mut().find(|t| t.id == tab_id) {
+                        if !title.is_empty() && tab.title != title {
+                            tab.title = title;
+                            app.push_state(&shell_wv);
+                        }
+                    }
+                }
+                UserEvent::TabNewWindow { tab_id, url } => {
+                    // Links/OAuth popups opened from inside a tab inherit that tab's session_id
+                    let (pid, sid) = app
+                        .state
+                        .tabs
+                        .iter()
+                        .find(|t| t.id == tab_id)
+                        .map(|t| (Some(t.profile_id.clone()), Some(t.session_id.clone())))
+                        .unwrap_or((None, None));
+                    let _ = app.create_tab(&window, &proxy, pid, Some(url), None, sid);
+                    app.push_state(&shell_wv);
+                }
+            },
+            Event::WindowEvent {
+                event: WindowEvent::CloseRequested,
+                ..
+            } => {
+                app.save_all();
+                *control_flow = ControlFlow::Exit;
+            }
+            Event::WindowEvent {
+                event: WindowEvent::Resized(_),
+                ..
+            } => {
+                // ResizeObserver in shell UI will send updated exact viewport bounds
+            }
+            _ => {}
+        }
+    });
+}

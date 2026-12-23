@@ -1,0 +1,291 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PinnedApp {
+    pub id: String,
+    pub title: String,
+    pub url: String,
+    pub icon: String,
+    #[serde(default)]
+    pub session_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Profile {
+    pub id: String,
+    pub name: String,
+    pub icon: String,
+    pub color: String,
+    #[serde(default)]
+    pub is_ephemeral: bool,
+    #[serde(default)]
+    pub pinned_apps: Vec<PinnedApp>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TabInfo {
+    pub id: String,
+    pub profile_id: String,
+    #[serde(default)]
+    pub session_id: String,
+    pub title: String,
+    pub url: String,
+    pub favicon: String,
+    #[serde(default)]
+    pub is_loading: bool,
+    #[serde(default)]
+    pub is_sleeping: bool,
+    #[serde(default)]
+    pub is_isolated: bool,
+    #[serde(default = "default_zoom")]
+    pub zoom_level: f64,
+    pub last_active_at: i64,
+    pub created_at: String,
+}
+
+fn default_zoom() -> f64 {
+    1.0
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PasswordEntry {
+    pub id: String,
+    pub profile_id: String,
+    pub domain: String,
+    pub url: String,
+    pub username: String,
+    pub password: String,
+    #[serde(default)]
+    pub notes: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Bookmark {
+    pub id: String,
+    pub profile_id: String,
+    pub title: String,
+    pub url: String,
+    #[serde(default)]
+    pub folder: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HistoryItem {
+    pub id: String,
+    pub profile_id: String,
+    pub title: String,
+    pub url: String,
+    pub visited_at: String,
+    #[serde(default = "default_visit_count")]
+    pub visit_count: u32,
+}
+
+fn default_visit_count() -> u32 {
+    1
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BrowserSettings {
+    #[serde(default = "default_theme")]
+    pub theme: String,
+    #[serde(default = "default_tab_layout")]
+    pub tab_layout: String,
+    #[serde(default = "default_search_engine")]
+    pub search_engine: String,
+    #[serde(default = "default_true")]
+    pub adblock_enabled: bool,
+    #[serde(default = "default_auto_sleep")]
+    pub auto_sleep_minutes: u32,
+    #[serde(default)]
+    pub sidebar_collapsed: bool,
+    #[serde(default = "default_true")]
+    pub restore_session: bool,
+    #[serde(default = "default_true")]
+    pub ask_save_password: bool,
+    #[serde(default)]
+    pub isolate_per_tab: bool,
+    #[serde(default)]
+    pub dnt_enabled: bool,
+}
+
+fn default_theme() -> String {
+    "dark".to_string()
+}
+fn default_tab_layout() -> String {
+    "vertical".to_string()
+}
+fn default_search_engine() -> String {
+    "google".to_string()
+}
+fn default_true() -> bool {
+    true
+}
+fn default_auto_sleep() -> u32 {
+    30
+}
+
+impl Default for BrowserSettings {
+    fn default() -> Self {
+        Self {
+            theme: default_theme(),
+            tab_layout: default_tab_layout(),
+            search_engine: default_search_engine(),
+            adblock_enabled: true,
+            auto_sleep_minutes: 30,
+            sidebar_collapsed: false,
+            restore_session: true,
+            ask_save_password: true,
+            isolate_per_tab: false,
+            dnt_enabled: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PersistedState {
+    pub profiles: Vec<Profile>,
+    pub tabs: Vec<TabInfo>,
+    pub active_profile_id: String,
+    pub active_tab_id: Option<String>,
+    pub bookmarks: Vec<Bookmark>,
+    pub history: Vec<HistoryItem>,
+    pub settings: BrowserSettings,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PendingPasswordPrompt {
+    pub tab_id: String,
+    pub profile_id: String,
+    pub domain: String,
+    pub url: String,
+    pub username: String,
+    pub password: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ViewportLayout {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub content_visible: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "cmd", rename_all = "snake_case")]
+pub enum ShellCommand {
+    Init,
+    UpdateLayout {
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+        content_visible: bool,
+    },
+    // Profiles
+    SwitchProfile {
+        profile_id: String,
+    },
+    CreateProfile {
+        name: String,
+        icon: String,
+        color: String,
+    },
+    UpdateProfile {
+        profile_id: String,
+        name: String,
+        icon: String,
+        color: String,
+    },
+    DeleteProfile {
+        profile_id: String,
+    },
+    ClearProfileData {
+        profile_id: String,
+    },
+    AddPinnedApp {
+        profile_id: String,
+        title: String,
+        url: String,
+        icon: String,
+    },
+    RemovePinnedApp {
+        profile_id: String,
+        app_id: String,
+    },
+    // Tabs
+    NewTab {
+        profile_id: Option<String>,
+        url: Option<String>,
+        isolated: Option<bool>,
+        session_id: Option<String>,
+    },
+    ActivateTab {
+        tab_id: String,
+    },
+    CloseTab {
+        tab_id: String,
+    },
+    SleepTab {
+        tab_id: String,
+    },
+    SleepInactiveTabs,
+    Navigate {
+        tab_id: Option<String>,
+        input: String,
+    },
+    GoBack,
+    GoForward,
+    Reload,
+    Zoom {
+        delta: f64,
+        reset: Option<bool>,
+    },
+    ToggleDevtools,
+    // Bookmarks
+    ToggleBookmark {
+        title: String,
+        url: String,
+        profile_id: String,
+    },
+    DeleteBookmark {
+        bookmark_id: String,
+    },
+    // History
+    DeleteHistoryItem {
+        history_id: String,
+    },
+    ClearHistory,
+    // Passwords
+    SavePassword {
+        id: Option<String>,
+        profile_id: String,
+        domain: String,
+        url: String,
+        username: String,
+        password: String,
+        notes: Option<String>,
+    },
+    DeletePassword {
+        password_id: String,
+    },
+    AutofillPassword {
+        password_id: String,
+    },
+    GeneratePassword {
+        length: Option<usize>,
+    },
+    DismissPasswordPrompt,
+    // Settings
+    UpdateSettings {
+        settings: BrowserSettings,
+    },
+    // Window controls (if needed)
+    OpenExternalUrl {
+        url: String,
+    },
+}

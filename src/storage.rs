@@ -1,0 +1,282 @@
+use std::fs;
+use std::path::PathBuf;
+
+use chrono::Utc;
+use rand::Rng;
+use uuid::Uuid;
+
+use crate::crypto::{decrypt_json, derive_key, encrypt_json};
+use crate::models::{
+    BrowserSettings, PasswordEntry, PersistedState, PinnedApp, Profile, TabInfo,
+};
+
+pub struct Storage {
+    base_dir: PathBuf,
+    vault_key: [u8; 32],
+}
+
+impl Storage {
+    pub fn new() -> Self {
+        let base_dir = dirs::data_local_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("PhyBrowser");
+        let _ = fs::create_dir_all(&base_dir);
+        let _ = fs::create_dir_all(base_dir.join("profiles"));
+        let _ = fs::create_dir_all(base_dir.join("sessions"));
+
+        let key_path = base_dir.join(".vault.key");
+        let secret = if let Ok(existing) = fs::read_to_string(&key_path) {
+            existing.trim().to_string()
+        } else {
+            let mut bytes = [0u8; 32];
+            rand::thread_rng().fill(&mut bytes);
+            let generated: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+            let _ = fs::write(&key_path, &generated);
+            generated
+        };
+
+        let vault_key = derive_key(&secret);
+
+        Self {
+            base_dir,
+            vault_key,
+        }
+    }
+
+    pub fn shell_data_dir(&self) -> PathBuf {
+        let dir = self.base_dir.join("shell_ui");
+        let _ = fs::create_dir_all(&dir);
+        dir
+    }
+
+    pub fn session_data_dir(&self, session_id: &str) -> PathBuf {
+        let safe_id: String = session_id
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+            .collect();
+        let dir = self.base_dir.join("sessions").join(safe_id);
+        let _ = fs::create_dir_all(&dir);
+        dir
+    }
+
+    pub fn delete_session_data_dir(&self, session_id: &str) {
+        let dir = self.session_data_dir(session_id);
+        if dir.exists() {
+            let _ = fs::remove_dir_all(&dir);
+        }
+    }
+
+    pub fn delete_profile_data_dir(&self, profile_id: &str) {
+        let dir = self.base_dir.join("profiles").join(profile_id);
+        if dir.exists() {
+            let _ = fs::remove_dir_all(&dir);
+        }
+        self.delete_session_data_dir(&format!("prof_{profile_id}"));
+    }
+
+    pub fn load_state(&self) -> PersistedState {
+        let path = self.base_dir.join("state.json");
+        if let Ok(raw) = fs::read_to_string(&path) {
+            if let Ok(mut state) = serde_json::from_str::<PersistedState>(&raw) {
+                if state.profiles.is_empty() {
+                    return Self::default_state();
+                }
+                // Strip ephemeral profiles on cold start
+                state.profiles.retain(|p| !p.is_ephemeral);
+                if state.profiles.is_empty() {
+                    return Self::default_state();
+                }
+                // Ensure every pinned app has its own persistent session_id
+                for p in &mut state.profiles {
+                    for app in &mut p.pinned_apps {
+                        if app.session_id.is_empty() {
+                            app.session_id = format!("app_{}", Uuid::new_v4().simple());
+                        }
+                    }
+                }
+                let valid_ids: std::collections::HashSet<String> =
+                    state.profiles.iter().map(|p| p.id.clone()).collect();
+                if !state.settings.restore_session {
+                    state.tabs.clear();
+                } else {
+                    state.tabs.retain(|t| valid_ids.contains(&t.profile_id));
+                    // Migrate any legacy tabs without session_id and mark background tabs sleeping
+                    for t in &mut state.tabs {
+                        if t.session_id.is_empty() {
+                            t.session_id = if t.is_isolated || state.settings.isolate_per_tab {
+                                t.is_isolated = true;
+                                format!("tab_{}", Uuid::new_v4().simple())
+                            } else {
+                                format!("prof_{}", t.profile_id)
+                            };
+                        }
+                        t.is_loading = false;
+                        if Some(t.id.as_str()) != state.active_tab_id.as_deref()
+                            && !t.url.starts_with("phy://")
+                        {
+                            t.is_sleeping = true;
+                        }
+                    }
+                }
+                if !valid_ids.contains(&state.active_profile_id) {
+                    state.active_profile_id = state.profiles[0].id.clone();
+                }
+                return state;
+            }
+        }
+        Self::default_state()
+    }
+
+    pub fn save_state(&self, state: &PersistedState) {
+        let path = self.base_dir.join("state.json");
+        if let Ok(json) = serde_json::to_string_pretty(state) {
+            let _ = fs::write(path, json);
+        }
+    }
+
+    pub fn load_passwords(&self) -> Vec<PasswordEntry> {
+        let path = self.base_dir.join("vault.enc");
+        if let Ok(raw) = fs::read_to_string(&path) {
+            if let Ok(entries) = decrypt_json::<Vec<PasswordEntry>>(&raw, &self.vault_key) {
+                return entries;
+            }
+        }
+        Vec::new()
+    }
+
+    pub fn save_passwords(&self, entries: &[PasswordEntry]) {
+        let path = self.base_dir.join("vault.enc");
+        if let Ok(encrypted) = encrypt_json(&entries, &self.vault_key) {
+            let _ = fs::write(path, encrypted);
+        }
+    }
+
+    fn default_state() -> PersistedState {
+        let now = Utc::now().to_rfc3339();
+        let personal_id = "profile_personal".to_string();
+        let work_id = "profile_work".to_string();
+        let social_id = "profile_social".to_string();
+
+        let profiles = vec![
+            Profile {
+                id: personal_id.clone(),
+                name: "Personal".to_string(),
+                icon: "🏠".to_string(),
+                color: "#6366f1".to_string(),
+                is_ephemeral: false,
+                pinned_apps: vec![
+                    PinnedApp {
+                        id: Uuid::new_v4().to_string(),
+                        title: "Google".to_string(),
+                        url: "https://www.google.com".to_string(),
+                        icon: "🔍".to_string(),
+                        session_id: format!("app_{}", Uuid::new_v4().simple()),
+                    },
+                    PinnedApp {
+                        id: Uuid::new_v4().to_string(),
+                        title: "Gmail".to_string(),
+                        url: "https://mail.google.com".to_string(),
+                        icon: "✉️".to_string(),
+                        session_id: format!("app_{}", Uuid::new_v4().simple()),
+                    },
+                    PinnedApp {
+                        id: Uuid::new_v4().to_string(),
+                        title: "YouTube".to_string(),
+                        url: "https://www.youtube.com".to_string(),
+                        icon: "▶️".to_string(),
+                        session_id: format!("app_{}", Uuid::new_v4().simple()),
+                    },
+                ],
+                created_at: now.clone(),
+            },
+            Profile {
+                id: work_id,
+                name: "Work".to_string(),
+                icon: "💼".to_string(),
+                color: "#10b981".to_string(),
+                is_ephemeral: false,
+                pinned_apps: vec![
+                    PinnedApp {
+                        id: Uuid::new_v4().to_string(),
+                        title: "Gmail Work".to_string(),
+                        url: "https://mail.google.com".to_string(),
+                        icon: "📧".to_string(),
+                        session_id: format!("app_{}", Uuid::new_v4().simple()),
+                    },
+                    PinnedApp {
+                        id: Uuid::new_v4().to_string(),
+                        title: "GitHub".to_string(),
+                        url: "https://github.com".to_string(),
+                        icon: "🐙".to_string(),
+                        session_id: format!("app_{}", Uuid::new_v4().simple()),
+                    },
+                    PinnedApp {
+                        id: Uuid::new_v4().to_string(),
+                        title: "Notion".to_string(),
+                        url: "https://www.notion.so".to_string(),
+                        icon: "📝".to_string(),
+                        session_id: format!("app_{}", Uuid::new_v4().simple()),
+                    },
+                ],
+                created_at: now.clone(),
+            },
+            Profile {
+                id: social_id,
+                name: "Social / WA".to_string(),
+                icon: "💬".to_string(),
+                color: "#ec4899".to_string(),
+                is_ephemeral: false,
+                pinned_apps: vec![
+                    PinnedApp {
+                        id: Uuid::new_v4().to_string(),
+                        title: "WhatsApp".to_string(),
+                        url: "https://web.whatsapp.com".to_string(),
+                        icon: "💚".to_string(),
+                        session_id: format!("app_{}", Uuid::new_v4().simple()),
+                    },
+                    PinnedApp {
+                        id: Uuid::new_v4().to_string(),
+                        title: "Instagram".to_string(),
+                        url: "https://www.instagram.com".to_string(),
+                        icon: "📸".to_string(),
+                        session_id: format!("app_{}", Uuid::new_v4().simple()),
+                    },
+                    PinnedApp {
+                        id: Uuid::new_v4().to_string(),
+                        title: "X".to_string(),
+                        url: "https://x.com".to_string(),
+                        icon: "𝕏".to_string(),
+                        session_id: format!("app_{}", Uuid::new_v4().simple()),
+                    },
+                ],
+                created_at: now.clone(),
+            },
+        ];
+
+        let initial_tab_id = Uuid::new_v4().to_string();
+        let tabs = vec![TabInfo {
+            id: initial_tab_id.clone(),
+            profile_id: personal_id.clone(),
+            session_id: format!("prof_{personal_id}"),
+            title: "New Tab".to_string(),
+            url: "phy://newtab".to_string(),
+            favicon: String::new(),
+            is_loading: false,
+            is_sleeping: false,
+            is_isolated: false,
+            zoom_level: 1.0,
+            last_active_at: Utc::now().timestamp(),
+            created_at: now,
+        }];
+
+        PersistedState {
+            profiles,
+            tabs,
+            active_profile_id: personal_id,
+            active_tab_id: Some(initial_tab_id),
+            bookmarks: Vec::new(),
+            history: Vec::new(),
+            settings: BrowserSettings::default(),
+        }
+    }
+}
