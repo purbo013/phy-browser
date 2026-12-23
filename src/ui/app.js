@@ -598,7 +598,6 @@
     // Bookmark star
     const bmBtn = $('btn-bookmark');
     const isBookmarked = tab && state.bookmarks.some((b) => b.url === tab.url && b.profile_id === tab.profile_id);
-    bmBtn.textContent = isBookmarked ? '★' : '☆';
     bmBtn.classList.toggle('starred', !!isBookmarked);
 
     // Matching saved passwords for current domain
