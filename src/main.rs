@@ -16,6 +16,7 @@ use tao::{
     dpi::LogicalSize,
     event::{Event, StartCause, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy},
+    platform::windows::WindowExtWindows,
     window::{Icon, Window, WindowBuilder},
 };
 use uuid::Uuid;
@@ -866,6 +867,7 @@ impl BrowserApp {
                 title,
                 url,
                 profile_id,
+                favicon,
             } => {
                 if let Some(pos) = self
                     .state
@@ -882,6 +884,7 @@ impl BrowserApp {
                             profile_id,
                             title,
                             url,
+                            favicon,
                             folder: "General".to_string(),
                             created_at: Utc::now().to_rfc3339(),
                         },
@@ -890,10 +893,50 @@ impl BrowserApp {
                 self.save_all();
                 self.push_state(shell_wv);
             }
+            ShellCommand::UpdateBookmark {
+                bookmark_id,
+                title,
+                url,
+            } => {
+                if let Some(bm) = self.state.bookmarks.iter_mut().find(|b| b.id == bookmark_id) {
+                    bm.title = title;
+                    bm.url = url;
+                }
+                self.save_all();
+                self.push_state(shell_wv);
+            }
             ShellCommand::DeleteBookmark { bookmark_id } => {
                 self.state.bookmarks.retain(|b| b.id != bookmark_id);
                 self.save_all();
                 self.push_state(shell_wv);
+            }
+            ShellCommand::ShowBookmarkMenu { bookmark_id } => {
+                let Some(bm) = self.state.bookmarks.iter().find(|b| b.id == bookmark_id).cloned() else {
+                    return;
+                };
+                let choice = show_native_bookmark_menu(window.hwnd());
+                match choice {
+                    1 => {
+                        let _ = self.create_tab(window, proxy, Some(bm.profile_id), Some(bm.url), None, None);
+                        self.push_state(shell_wv);
+                    }
+                    2 => {
+                        self.push_event(
+                            shell_wv,
+                            json!({ "type": "edit_bookmark", "bookmark": bm }),
+                        );
+                    }
+                    3 => {
+                        self.state.bookmarks.retain(|b| b.id != bookmark_id);
+                        self.save_all();
+                        self.push_state(shell_wv);
+                        self.push_event(
+                            shell_wv,
+                            json!({ "type": "toast", "message": "Bookmark dihapus" }),
+                        );
+                    }
+                    _ => {}
+                }
             }
             ShellCommand::DeleteHistoryItem { history_id } => {
                 self.state.history.retain(|h| h.id != history_id);
@@ -1114,6 +1157,42 @@ fn build_shell_html() -> String {
 fn load_window_icon() -> Option<Icon> {
     let rgba = include_bytes!("../assets/icon_64.rgba").to_vec();
     Icon::from_rgba(rgba, 64, 64).ok()
+}
+
+fn show_native_bookmark_menu(hwnd_raw: isize) -> u32 {
+    use windows::core::w;
+    use windows::Win32::Foundation::{HWND, POINT};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, SetForegroundWindow,
+        TrackPopupMenu, MF_SEPARATOR, MF_STRING, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+        TPM_TOPALIGN,
+    };
+
+    unsafe {
+        let Ok(hmenu) = CreatePopupMenu() else {
+            return 0;
+        };
+        let _ = AppendMenuW(hmenu, MF_STRING, 1, w!("Buka di Tab Baru"));
+        let _ = AppendMenuW(hmenu, MF_STRING, 2, w!("Edit Bookmark..."));
+        let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
+        let _ = AppendMenuW(hmenu, MF_STRING, 3, w!("Hapus Bookmark"));
+
+        let mut pt = POINT::default();
+        let _ = GetCursorPos(&mut pt);
+        let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
+        let _ = SetForegroundWindow(hwnd);
+        let cmd = TrackPopupMenu(
+            hmenu,
+            TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_RIGHTBUTTON,
+            pt.x,
+            pt.y,
+            0,
+            hwnd,
+            None,
+        );
+        let _ = DestroyMenu(hmenu);
+        cmd.0 as u32
+    }
 }
 
 fn main() -> wry::Result<()> {

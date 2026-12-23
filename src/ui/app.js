@@ -16,6 +16,7 @@
       max_active_tabs: 5,
       max_active_profiles: 2,
       sidebar_collapsed: false,
+      show_bookmarks_bar: true,
       restore_session: true,
       ask_save_password: true,
       isolate_per_tab: false,
@@ -25,6 +26,8 @@
     overlay: null, // null | 'vault' | 'bookmarks' | 'history' | 'settings' | 'profile-modal' | 'cmd-palette'
     editingProfileId: null,
     editingPasswordId: null,
+    editingBookmarkId: null,
+    ctxBookmark: null,
     selectedEmoji: '🚀',
     selectedColor: '#6366f1',
     revealedPwIds: new Set(),
@@ -90,6 +93,27 @@
     }
   }
 
+  function getMonogramParts(name) {
+    const clean = (name || 'P').trim();
+    const first = (clean.charAt(0) || 'P').toUpperCase();
+    const second = clean.length >= 2 ? clean.charAt(1).toLowerCase() : '';
+    return { first, second };
+  }
+
+  function getProfileDisplayIcon(prof) {
+    if (!prof) return 'P';
+    if (prof.icon && prof.icon.trim() !== '') return prof.icon;
+    const { first, second } = getMonogramParts(prof.name);
+    return first + second;
+  }
+
+  function getProfileIconHtml(prof) {
+    if (!prof) return 'P';
+    if (prof.icon && prof.icon.trim() !== '') return escapeHtml(prof.icon);
+    const { first, second } = getMonogramParts(prof.name);
+    return `<span class="mono-badge"><span class="mono-first">${escapeHtml(first)}</span>${second ? `<span class="mono-second">${escapeHtml(second)}</span>` : ''}</span>`;
+  }
+
   function getActiveProfile() {
     return state.profiles.find((p) => p.id === state.active_profile_id) || state.profiles[0] || null;
   }
@@ -149,6 +173,11 @@
     $('tab-sidebar').classList.toggle('collapsed', isHorizontal || !!state.settings.sidebar_collapsed);
     $('btn-toggle-sidebar').classList.toggle('hidden', isHorizontal);
 
+    // Bookmarks bar toggle
+    const showBmBar = state.settings.show_bookmarks_bar !== false;
+    $('bookmarks-bar').classList.toggle('hidden', !showBmBar);
+    $('btn-toggle-bmbar').classList.toggle('active', showBmBar);
+
     // Adblock toggle active state
     $('btn-adblock-toggle').classList.toggle('active', !!state.settings.adblock_enabled);
     $('btn-adblock-toggle').title = state.settings.adblock_enabled
@@ -158,6 +187,7 @@
     renderProfiles();
     renderSidebar(prof, tab);
     if (isHorizontal) renderHorizontalTabbar(prof, tab);
+    if (showBmBar) renderBookmarksBar(prof);
     renderTopbar(prof, tab);
     renderSavePasswordBanner();
     renderOverlays();
@@ -180,11 +210,12 @@
 
     for (const p of visibleProfiles) {
       const count = state.tabs.filter((t) => t.profile_id === p.id).length;
+      const isInitial = !p.icon || p.icon.trim() === '';
       const btn = document.createElement('button');
-      btn.className = 'profile-pill' + (p.id === state.active_profile_id ? ' active' : '');
+      btn.className = 'profile-pill' + (p.id === state.active_profile_id ? ' active' : '') + (isInitial ? ' is-initial' : '');
       btn.style.setProperty('--p-color', p.color);
       btn.title = `${p.name} (${count} tab) — Sesi Terisolasi`;
-      btn.innerHTML = `<span>${escapeHtml(p.icon)}</span>${count > 0 ? `<span class="profile-count-dot">${count}</span>` : ''}`;
+      btn.innerHTML = `${getProfileIconHtml(p)}${count > 0 ? `<span class="profile-count-dot">${count}</span>` : ''}`;
       btn.onclick = () => {
         if (state.overlay) state.overlay = null;
         send({ cmd: 'switch_profile', profile_id: p.id });
@@ -317,10 +348,10 @@
     const pillIcon = $('omnibox-profile-icon');
     const pillName = $('omnibox-profile-name');
     if (tab && tab.is_isolated && prof) {
-      pillIcon.textContent = prof.icon;
+      pillIcon.innerHTML = getProfileIconHtml(prof);
       pillName.textContent = `${prof.name} • 🔒 Tab Unik`;
     } else if (prof) {
-      pillIcon.textContent = prof.icon;
+      pillIcon.innerHTML = getProfileIconHtml(prof);
       pillName.textContent = prof.name;
     }
 
@@ -373,13 +404,13 @@
     banner.classList.remove('hidden');
     $('sp-domain').textContent = p.domain || 'situs ini';
     const prof = state.profiles.find((pr) => pr.id === p.profile_id);
-    $('sp-profile').textContent = prof ? `${prof.icon} ${prof.name}` : 'Terisolasi';
+    $('sp-profile').textContent = prof ? `${getProfileDisplayIcon(prof)} ${prof.name}` : 'Terisolasi';
     $('sp-username').value = p.username || '';
     $('sp-password').value = p.password || '';
   }
 
   function renderOverlays() {
-    const views = ['view-newtab', 'view-vault', 'view-bookmarks', 'view-history', 'view-settings', 'view-profile-modal', 'view-cmd-palette'];
+    const views = ['view-newtab', 'view-vault', 'view-bookmarks', 'view-history', 'view-settings', 'view-profile-modal', 'view-cmd-palette', 'view-bookmark-modal'];
     for (const v of views) $(v).classList.add('hidden');
 
     // Rail active states
@@ -407,6 +438,9 @@
       $('view-cmd-palette').classList.remove('hidden');
       renderCmdPalette();
       setTimeout(() => $('cmd-input').focus(), 20);
+    } else if (state.overlay === 'bookmark-modal') {
+      $('view-bookmark-modal').classList.remove('hidden');
+      setTimeout(() => $('bmm-title').focus(), 20);
     } else {
       const tab = getActiveTab();
       if (!tab || !tab.url || tab.url.startsWith('phy://')) {
@@ -420,7 +454,7 @@
     const prof = getActiveProfile();
     updateClock();
     if (prof) {
-      $('ntp-badge-icon').textContent = prof.icon;
+      $('ntp-badge-icon').textContent = getProfileDisplayIcon(prof);
       $('ntp-badge-name').textContent = prof.name;
       $('ntp-apps-profile').textContent = prof.name;
 
@@ -457,14 +491,14 @@
     const currentFilter = filterSel.value || 'all';
     filterSel.innerHTML = '<option value="all">Semua Profil</option>' +
       state.profiles.filter((p) => !p.is_ephemeral)
-        .map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.icon)} ${escapeHtml(p.name)}</option>`)
+        .map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(getProfileDisplayIcon(p))} ${escapeHtml(p.name)}</option>`)
         .join('');
     filterSel.value = currentFilter;
 
     // Also populate add-password profile dropdown
     const formProf = $('pw-form-profile');
     formProf.innerHTML = state.profiles.filter((p) => !p.is_ephemeral)
-      .map((p) => `<option value="${escapeHtml(p.id)}" ${p.id === state.active_profile_id ? 'selected' : ''}>${escapeHtml(p.icon)} ${escapeHtml(p.name)}</option>`)
+      .map((p) => `<option value="${escapeHtml(p.id)}" ${p.id === state.active_profile_id ? 'selected' : ''}>${escapeHtml(getProfileDisplayIcon(p))} ${escapeHtml(p.name)}</option>`)
       .join('');
 
     const list = $('vault-list');
@@ -489,7 +523,7 @@
         <div class="item-main">
           <div class="item-title">
             <span>🔐 ${escapeHtml(pw.domain)}</span>
-            ${prof ? `<span class="item-tag">${escapeHtml(prof.icon)} ${escapeHtml(prof.name)}</span>` : ''}
+            ${prof ? `<span class="item-tag">${escapeHtml(getProfileDisplayIcon(prof))} ${escapeHtml(prof.name)}</span>` : ''}
           </div>
           <div class="item-sub">User: <strong>${escapeHtml(pw.username)}</strong> • Pass: <code>${revealed ? escapeHtml(pw.password) : '••••••••••••'}</code></div>
         </div>
@@ -532,18 +566,84 @@
     }
   }
 
+  function getBookmarkFavicon(bm) {
+    if (bm && bm.favicon && bm.favicon.trim() !== '') return bm.favicon;
+    try {
+      const u = new URL(bm.url);
+      return `${u.origin}/favicon.ico`;
+    } catch (_) {
+      return APP_ICON_URI;
+    }
+  }
+
+  function renderBookmarksBar(prof) {
+    const list = $('bm-bar-list');
+    list.innerHTML = '';
+    const profileId = prof ? prof.id : state.active_profile_id;
+    const bms = state.bookmarks.filter((b) => b.profile_id === profileId);
+
+    if (!bms.length) {
+      const empty = document.createElement('span');
+      empty.className = 'bm-bar-empty';
+      empty.textContent = 'Klik ☆ atau seret 🔒 dari address bar ke sini untuk tambah bookmark';
+      list.appendChild(empty);
+      return;
+    }
+
+    for (const bm of bms) {
+      const chip = document.createElement('button');
+      chip.className = 'bm-chip';
+      chip.title = `${bm.title}\n${bm.url}\n(Klik kanan untuk Edit / Hapus)`;
+      const favSrc = getBookmarkFavicon(bm);
+      chip.innerHTML = `<img class="bm-favicon" src="${escapeHtml(favSrc)}" onerror="this.onerror=null;this.src='${APP_ICON_URI}'" /><span class="bm-chip-title">${escapeHtml(bm.title)}</span>`;
+      chip.onclick = () => {
+        hideBmContextMenu();
+        closeOverlay();
+        send({ cmd: 'navigate', input: bm.url });
+      };
+      chip.oncontextmenu = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        send({ cmd: 'show_bookmark_menu', bookmark_id: bm.id });
+      };
+      list.appendChild(chip);
+    }
+  }
+
+  function showBmContextMenu(x, y, bm) {
+    state.ctxBookmark = bm;
+    const menu = $('bm-ctx-menu');
+    menu.classList.remove('hidden');
+    const maxX = window.innerWidth - 195;
+    const maxY = window.innerHeight - 130;
+    menu.style.left = Math.max(8, Math.min(x, maxX)) + 'px';
+    menu.style.top = Math.max(8, Math.min(y, maxY)) + 'px';
+  }
+
+  function hideBmContextMenu() {
+    $('bm-ctx-menu').classList.add('hidden');
+  }
+
+  function openEditBookmarkModal(bm) {
+    if (!bm) return;
+    state.editingBookmarkId = bm.id;
+    $('bmm-title').value = bm.title || '';
+    $('bmm-url').value = bm.url || '';
+    openOverlay('bookmark-modal');
+  }
+
   function renderBookmarks() {
     const q = ($('bm-search').value || '').toLowerCase();
     const filterSel = $('bm-profile-filter');
     const currentFilter = filterSel.value || 'all';
     const visibleProfiles = state.profiles.filter((p) => !p.is_ephemeral);
     filterSel.innerHTML = '<option value="all">Semua Profil</option>' +
-      visibleProfiles.map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.icon)} ${escapeHtml(p.name)}</option>`).join('');
+      visibleProfiles.map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(getProfileDisplayIcon(p))} ${escapeHtml(p.name)}</option>`).join('');
     filterSel.value = currentFilter;
 
     const formProf = $('bm-form-profile');
     formProf.innerHTML = visibleProfiles
-      .map((p) => `<option value="${escapeHtml(p.id)}" ${p.id === state.active_profile_id ? 'selected' : ''}>${escapeHtml(p.icon)} ${escapeHtml(p.name)}</option>`)
+      .map((p) => `<option value="${escapeHtml(p.id)}" ${p.id === state.active_profile_id ? 'selected' : ''}>${escapeHtml(getProfileDisplayIcon(p))} ${escapeHtml(p.name)}</option>`)
       .join('');
 
     const items = state.bookmarks.filter((b) => {
@@ -559,18 +659,21 @@
     list.innerHTML = '';
     for (const bm of items) {
       const prof = state.profiles.find((p) => p.id === bm.profile_id);
+      const favSrc = getBookmarkFavicon(bm);
       const card = document.createElement('div');
       card.className = 'item-card';
       card.innerHTML = `
         <div class="item-main">
           <div class="item-title">
-            <span>⭐ ${escapeHtml(bm.title)}</span>
-            ${prof ? `<span class="item-tag">${escapeHtml(prof.icon)} ${escapeHtml(prof.name)}</span>` : ''}
+            <img class="bm-favicon" src="${escapeHtml(favSrc)}" onerror="this.onerror=null;this.src='${APP_ICON_URI}'" />
+            <span>${escapeHtml(bm.title)}</span>
+            ${prof ? `<span class="item-tag">${getProfileIconHtml(prof)} ${escapeHtml(prof.name)}</span>` : ''}
           </div>
           <div class="item-sub">${escapeHtml(bm.url)}</div>
         </div>
         <div class="item-actions">
           <button class="btn-primary-sm act-open">Buka</button>
+          <button class="btn-ghost-sm act-edit">✏️</button>
           <button class="btn-danger-sm act-del">Hapus</button>
         </div>
       `;
@@ -578,6 +681,7 @@
         closeOverlay();
         send({ cmd: 'new_tab', profile_id: bm.profile_id, url: bm.url, isolated: false });
       };
+      card.querySelector('.act-edit').onclick = () => openEditBookmarkModal(bm);
       card.querySelector('.act-del').onclick = () => {
         send({ cmd: 'delete_bookmark', bookmark_id: bm.id });
         showToast('Bookmark dihapus');
@@ -592,7 +696,7 @@
     const currentFilter = filterSel.value || 'all';
     const visibleProfiles = state.profiles.filter((p) => !p.is_ephemeral);
     filterSel.innerHTML = '<option value="all">Semua Profil</option>' +
-      visibleProfiles.map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.icon)} ${escapeHtml(p.name)}</option>`).join('');
+      visibleProfiles.map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(getProfileDisplayIcon(p))} ${escapeHtml(p.name)}</option>`).join('');
     filterSel.value = currentFilter;
 
     const items = state.history.filter((h) => {
@@ -618,7 +722,7 @@
         <div class="item-main">
           <div class="item-title">
             <span>🌐 ${escapeHtml(h.title || h.url)}</span>
-            ${prof ? `<span class="item-tag">${escapeHtml(prof.icon)} ${escapeHtml(prof.name)}</span>` : ''}
+            ${prof ? `<span class="item-tag">${escapeHtml(getProfileDisplayIcon(prof))} ${escapeHtml(prof.name)}</span>` : ''}
           </div>
           <div class="item-sub">${escapeHtml(h.url)}${timeStr ? ` • ${timeStr}` : ''}${h.visit_count > 1 ? ` (${h.visit_count}x)` : ''}</div>
         </div>
@@ -641,6 +745,7 @@
   function renderSettings() {
     $('set-theme').value = state.settings.theme || 'dark';
     $('set-tab-layout').value = state.settings.tab_layout || 'vertical';
+    $('set-bookmarks-bar').checked = state.settings.show_bookmarks_bar !== false;
     $('set-search-engine').value = state.settings.search_engine || 'google';
     $('set-adblock').checked = !!state.settings.adblock_enabled;
     $('set-save-pw').checked = !!state.settings.ask_save_password;
@@ -655,6 +760,7 @@
       ...state.settings,
       theme: $('set-theme').value,
       tab_layout: $('set-tab-layout').value,
+      show_bookmarks_bar: $('set-bookmarks-bar').checked,
       search_engine: $('set-search-engine').value,
       isolate_per_tab: false,
       adblock_enabled: $('set-adblock').checked,
@@ -676,6 +782,17 @@
 
     const emojiWrap = $('pm-emojis');
     emojiWrap.innerHTML = '';
+
+    // Option: Tanpa Ikon (auto first 2 letters of profile name: e.g. Asuna -> As)
+    const { first: pFirst, second: pSecond } = getMonogramParts($('pm-name').value);
+    const noIconBtn = document.createElement('button');
+    noIconBtn.className = 'emoji-opt no-icon' + (state.selectedEmoji === '' ? ' selected' : '');
+    noIconBtn.id = 'pm-no-icon-btn';
+    noIconBtn.title = 'Tanpa ikon — otomatis ambil 2 huruf depan (contoh: Asuna → As)';
+    noIconBtn.innerHTML = `<span id="pm-no-icon-letter" class="mono-badge"><span class="mono-first">${escapeHtml(pFirst)}</span>${pSecond ? `<span class="mono-second">${escapeHtml(pSecond)}</span>` : ''}</span><span>Tanpa Ikon</span>`;
+    noIconBtn.onclick = () => { state.selectedEmoji = ''; renderProfileModal(); };
+    emojiWrap.appendChild(noIconBtn);
+
     for (const em of EMOJIS) {
       const b = document.createElement('button');
       b.className = 'emoji-opt' + (state.selectedEmoji === em ? ' selected' : '');
@@ -701,13 +818,14 @@
     const actions = [];
 
     actions.push({ icon: '➕', title: 'New Tab (Profil Aktif)', sub: 'Ctrl+T', run: () => { closeOverlay(); send({ cmd: 'new_tab', isolated: false }); } });
+    actions.push({ icon: '⭐', title: 'Tampilkan / Sembunyikan Bookmark Bar', sub: 'Ctrl+Shift+B', run: () => { closeOverlay(); $('btn-toggle-bmbar').click(); } });
     actions.push({ icon: '🔑', title: 'Buka Password Vault', sub: `${state.passwords.length} tersimpan`, run: () => openOverlay('vault') });
     actions.push({ icon: '💤', title: 'Tidurkan Semua Tab Tidak Aktif', sub: 'Hemat RAM', run: () => { closeOverlay(); send({ cmd: 'sleep_inactive_tabs' }); showToast('Tab tidak aktif ditidurkan'); } });
     actions.push({ icon: '⚙️', title: 'Buka Pengaturan', sub: 'Settings', run: () => openOverlay('settings') });
 
     for (const p of state.profiles.filter((pr) => !pr.is_ephemeral)) {
       actions.push({
-        icon: p.icon,
+        icon: getProfileDisplayIcon(p),
         title: `Pindah ke Profil: ${p.name}`,
         sub: 'Workspace',
         run: () => { closeOverlay(); send({ cmd: 'switch_profile', profile_id: p.id }); },
@@ -746,11 +864,18 @@
     openOverlay('profile-modal');
     setTimeout(() => $('pm-name').focus(), 20);
   };
+  $('pm-name').oninput = () => {
+    const letterEl = $('pm-no-icon-letter');
+    if (letterEl) {
+      const { first, second } = getMonogramParts($('pm-name').value);
+      letterEl.innerHTML = `<span class="mono-first">${escapeHtml(first)}</span>${second ? `<span class="mono-second">${escapeHtml(second)}</span>` : ''}`;
+    }
+  };
   $('btn-edit-profile').onclick = () => {
     const prof = getActiveProfile();
     if (!prof) return;
     state.editingProfileId = prof.id;
-    state.selectedEmoji = prof.icon;
+    state.selectedEmoji = prof.icon ?? '';
     state.selectedColor = prof.color;
     $('pm-name').value = prof.name;
     openOverlay('profile-modal');
@@ -803,6 +928,117 @@
   $('btn-toggle-sidebar').onclick = () => {
     send({ cmd: 'update_settings', settings: { ...state.settings, sidebar_collapsed: !state.settings.sidebar_collapsed } });
   };
+  $('btn-toggle-bmbar').onclick = () => {
+    const next = !(state.settings.show_bookmarks_bar !== false);
+    send({ cmd: 'update_settings', settings: { ...state.settings, show_bookmarks_bar: next } });
+    showToast(next ? 'Bookmark Bar ditampilkan' : 'Bookmark Bar disembunyikan');
+  };
+  $('btn-bmbar-hide').onclick = () => $('btn-toggle-bmbar').click();
+
+  // Bookmark context menu & edit modal listeners
+  window.addEventListener('click', () => hideBmContextMenu());
+  window.addEventListener('blur', () => hideBmContextMenu());
+  $('bm-ctx-open').onclick = () => {
+    const bm = state.ctxBookmark;
+    hideBmContextMenu();
+    if (!bm) return;
+    closeOverlay();
+    send({ cmd: 'new_tab', profile_id: bm.profile_id, url: bm.url, isolated: false });
+  };
+  $('bm-ctx-edit').onclick = () => {
+    const bm = state.ctxBookmark;
+    hideBmContextMenu();
+    openEditBookmarkModal(bm);
+  };
+  $('bm-ctx-delete').onclick = () => {
+    const bm = state.ctxBookmark;
+    hideBmContextMenu();
+    if (!bm) return;
+    send({ cmd: 'delete_bookmark', bookmark_id: bm.id });
+    showToast('Bookmark dihapus');
+  };
+  $('bmm-save').onclick = () => {
+    if (!state.editingBookmarkId) return;
+    const title = ($('bmm-title').value || '').trim();
+    let url = ($('bmm-url').value || '').trim();
+    if (!url) {
+      showToast('URL tidak boleh kosong');
+      return;
+    }
+    if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
+    send({ cmd: 'update_bookmark', bookmark_id: state.editingBookmarkId, title: title || url, url });
+    state.editingBookmarkId = null;
+    closeOverlay();
+    showToast('Bookmark diperbarui');
+  };
+  $('bmm-title').onkeydown = (e) => { if (e.key === 'Enter') $('bmm-save').click(); };
+  $('bmm-url').onkeydown = (e) => { if (e.key === 'Enter') $('bmm-save').click(); };
+  $('bmm-delete').onclick = () => {
+    if (!state.editingBookmarkId) return;
+    send({ cmd: 'delete_bookmark', bookmark_id: state.editingBookmarkId });
+    state.editingBookmarkId = null;
+    closeOverlay();
+    showToast('Bookmark dihapus');
+  };
+
+  // Drag & drop URL from Omnibox (or external) onto Bookmark Bar
+  $('omnibox-sec').addEventListener('dragstart', (e) => {
+    const tab = getActiveTab();
+    const rawUrl = (tab && tab.url && !tab.url.startsWith('phy://')) ? tab.url : ($('url-input').value || '').trim();
+    if (!rawUrl) {
+      e.preventDefault();
+      return;
+    }
+    const title = (tab && tab.title) ? tab.title : rawUrl;
+    e.dataTransfer.effectAllowed = 'copy';
+    e.dataTransfer.setData('text/uri-list', rawUrl);
+    e.dataTransfer.setData('text/plain', rawUrl);
+    e.dataTransfer.setData('application/x-phy-bookmark', JSON.stringify({ title, url: rawUrl }));
+  });
+
+  const bmBarEl = $('bookmarks-bar');
+  bmBarEl.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+    bmBarEl.classList.add('drag-over');
+  });
+  bmBarEl.addEventListener('dragleave', (e) => {
+    if (!bmBarEl.contains(e.relatedTarget)) {
+      bmBarEl.classList.remove('drag-over');
+    }
+  });
+  bmBarEl.addEventListener('drop', (e) => {
+    e.preventDefault();
+    bmBarEl.classList.remove('drag-over');
+    let title = '';
+    let url = '';
+    const phyRaw = e.dataTransfer.getData('application/x-phy-bookmark');
+    if (phyRaw) {
+      try {
+        const parsed = JSON.parse(phyRaw);
+        title = parsed.title || '';
+        url = parsed.url || '';
+      } catch (_) {}
+    }
+    if (!url) {
+      url = (e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text/plain') || '').trim().split(/\r?\n/)[0];
+    }
+    if (!url || url.startsWith('phy://')) {
+      showToast('Tidak ada alamat web valid untuk disimpan');
+      return;
+    }
+    if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
+    const profId = state.active_profile_id;
+    const already = state.bookmarks.some((b) => b.url === url && b.profile_id === profId);
+    if (already) {
+      showToast('Bookmark sudah ada di profil ini');
+      return;
+    }
+    const tab = getActiveTab();
+    const fav = (tab && tab.url === url && tab.favicon) ? tab.favicon : '';
+    send({ cmd: 'toggle_bookmark', title: title || extractDomain(url) || url, url, profile_id: profId, favicon: fav });
+    showToast('Bookmark ditambahkan ke Bookmark Bar!');
+  });
   $('btn-back').onclick = () => send({ cmd: 'go_back' });
   $('btn-forward').onclick = () => send({ cmd: 'go_forward' });
   $('btn-reload').onclick = () => send({ cmd: 'reload' });
@@ -820,7 +1056,7 @@
   $('btn-bookmark').onclick = () => {
     const tab = getActiveTab();
     if (!tab || !tab.url || tab.url.startsWith('phy://')) return;
-    send({ cmd: 'toggle_bookmark', title: tab.title || tab.url, url: tab.url, profile_id: tab.profile_id });
+    send({ cmd: 'toggle_bookmark', title: tab.title || tab.url, url: tab.url, profile_id: tab.profile_id, favicon: tab.favicon || '' });
   };
 
   $('url-input').addEventListener('keydown', (e) => {
@@ -955,7 +1191,7 @@
   $('hist-search').oninput = renderHistory;
   $('hist-profile-filter').onchange = renderHistory;
   $('btn-clear-history').onclick = () => { send({ cmd: 'clear_history' }); showToast('Riwayat dihapus'); };
-  ['set-theme', 'set-tab-layout', 'set-search-engine', 'set-adblock', 'set-save-pw', 'set-restore', 'set-autosleep', 'set-max-tabs', 'set-max-profiles'].forEach((id) => {
+  ['set-theme', 'set-tab-layout', 'set-bookmarks-bar', 'set-search-engine', 'set-adblock', 'set-save-pw', 'set-restore', 'set-autosleep', 'set-max-tabs', 'set-max-profiles'].forEach((id) => {
     $(id).onchange = pushSettingsUpdate;
   });
   $('btn-clear-profile-data').onclick = () => {
@@ -980,7 +1216,8 @@
       else if (k === 'w') { e.preventDefault(); if (state.active_tab_id) send({ cmd: 'close_tab', tab_id: state.active_tab_id }); }
       else if (k === 'l') { e.preventDefault(); $('url-input').focus(); $('url-input').select(); }
       else if (k === 'k') { e.preventDefault(); state.overlay === 'cmd-palette' ? closeOverlay() : openOverlay('cmd-palette'); }
-      else if (k === 'b') { e.preventDefault(); $('btn-toggle-sidebar').click(); }
+      else if (k === 'b' && !e.shiftKey) { e.preventDefault(); $('btn-toggle-sidebar').click(); }
+      else if (k === 'b' && e.shiftKey) { e.preventDefault(); $('btn-toggle-bmbar').click(); }
       else if (k === 'r') { e.preventDefault(); send({ cmd: 'reload' }); }
     }
   });
@@ -1014,6 +1251,7 @@
       if (event.action === 'focus_url') { $('url-input').focus(); $('url-input').select(); }
       else if (event.action === 'command_palette') { openOverlay('cmd-palette'); }
       else if (event.action === 'toggle_sidebar') { $('btn-toggle-sidebar').click(); }
+      else if (event.action === 'toggle_bmbar') { $('btn-toggle-bmbar').click(); }
     } else if (event.type === 'ram_stats') {
       const mb = event.total_mb || 0;
       const pill = $('btn-ram-monitor');
@@ -1025,6 +1263,8 @@
         else if (mb >= 500) pill.classList.add('warn');
         pill.title = `Total RAM: ${mb} MB (Shell: ${event.shell_mb || 0} MB • WebView2: ${event.webview_mb || 0} MB • ${event.process_count || 1} proses)\nKlik untuk tidurkan tab latar belakang`;
       }
+    } else if (event.type === 'edit_bookmark') {
+      openEditBookmarkModal(event.bookmark);
     } else if (event.type === 'toast') {
       showToast(event.message || '');
     }

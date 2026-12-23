@@ -69,6 +69,7 @@ pub fn tab_init_script(tab_id: &str, adblock_enabled: bool) -> String {
       new MutationObserver(() => reportMeta(false)).observe(titleEl, {{ childList: true, characterData: true, subtree: true }});
     }}
     if (ADBLOCK) applyAdblock();
+    applyModernScrollbar();
   }});
   window.addEventListener('load', () => reportMeta(true));
   setInterval(() => reportMeta(false), 1800);
@@ -137,7 +138,8 @@ pub fn tab_init_script(tab_id: &str, adblock_enabled: bool) -> String {
       else if (k === 'w') {{ e.preventDefault(); post({{ type: 'shortcut', action: 'close_tab' }}); }}
       else if (k === 'l') {{ e.preventDefault(); post({{ type: 'shortcut', action: 'focus_url' }}); }}
       else if (k === 'k') {{ e.preventDefault(); post({{ type: 'shortcut', action: 'command_palette' }}); }}
-      else if (k === 'b') {{ e.preventDefault(); post({{ type: 'shortcut', action: 'toggle_sidebar' }}); }}
+      else if (k === 'b' && !e.shiftKey) {{ e.preventDefault(); post({{ type: 'shortcut', action: 'toggle_sidebar' }}); }}
+      else if (k === 'b' && e.shiftKey) {{ e.preventDefault(); post({{ type: 'shortcut', action: 'toggle_bmbar' }}); }}
     }}
   }}, true);
 
@@ -159,6 +161,44 @@ pub fn tab_init_script(tab_id: &str, adblock_enabled: bool) -> String {
           visibility: hidden !important;
           height: 0 !important;
           min-height: 0 !important;
+        }}
+      `;
+      (document.head || document.documentElement).appendChild(style);
+    }} catch (_) {{}}
+  }}
+
+  // ---- Sleek Modern Scrollbar for Web Pages ----
+  function applyModernScrollbar() {{
+    try {{
+      if (document.getElementById('__phy_scrollbar_css')) return;
+      const style = document.createElement('style');
+      style.id = '__phy_scrollbar_css';
+      style.textContent = `
+        ::-webkit-scrollbar {{
+          width: 8px;
+          height: 8px;
+        }}
+        ::-webkit-scrollbar-track {{
+          background: transparent;
+        }}
+        ::-webkit-scrollbar-thumb {{
+          background: rgba(130, 140, 160, 0.35);
+          border-radius: 99px;
+          border: 2px solid transparent;
+          background-clip: content-box;
+        }}
+        ::-webkit-scrollbar-thumb:hover {{
+          background: rgba(130, 140, 160, 0.65);
+          border: 1px solid transparent;
+          background-clip: content-box;
+        }}
+        ::-webkit-scrollbar-corner {{
+          background: transparent;
+        }}
+        ::-webkit-scrollbar-button {{
+          display: none;
+          width: 0;
+          height: 0;
         }}
       `;
       (document.head || document.documentElement).appendChild(style);

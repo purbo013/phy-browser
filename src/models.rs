@@ -69,6 +69,8 @@ pub struct Bookmark {
     pub title: String,
     pub url: String,
     #[serde(default)]
+    pub favicon: String,
+    #[serde(default)]
     pub folder: String,
     pub created_at: String,
 }
@@ -106,6 +108,8 @@ pub struct BrowserSettings {
     pub max_active_profiles: u32,
     #[serde(default)]
     pub sidebar_collapsed: bool,
+    #[serde(default = "default_true")]
+    pub show_bookmarks_bar: bool,
     #[serde(default = "default_true")]
     pub restore_session: bool,
     #[serde(default = "default_true")]
@@ -149,6 +153,7 @@ impl Default for BrowserSettings {
             max_active_tabs: 5,
             max_active_profiles: 2,
             sidebar_collapsed: false,
+            show_bookmarks_bar: true,
             restore_session: true,
             ask_save_password: true,
             isolate_per_tab: false,
@@ -159,12 +164,19 @@ impl Default for BrowserSettings {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PersistedState {
+    #[serde(default)]
     pub profiles: Vec<Profile>,
+    #[serde(default)]
     pub tabs: Vec<TabInfo>,
+    #[serde(default)]
     pub active_profile_id: String,
+    #[serde(default)]
     pub active_tab_id: Option<String>,
+    #[serde(default)]
     pub bookmarks: Vec<Bookmark>,
+    #[serde(default)]
     pub history: Vec<HistoryItem>,
+    #[serde(default)]
     pub settings: BrowserSettings,
 }
 
@@ -263,8 +275,18 @@ pub enum ShellCommand {
         title: String,
         url: String,
         profile_id: String,
+        #[serde(default)]
+        favicon: String,
+    },
+    UpdateBookmark {
+        bookmark_id: String,
+        title: String,
+        url: String,
     },
     DeleteBookmark {
+        bookmark_id: String,
+    },
+    ShowBookmarkMenu {
         bookmark_id: String,
     },
     // History

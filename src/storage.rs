@@ -74,54 +74,72 @@ impl Storage {
         self.delete_session_data_dir(&format!("prof_{profile_id}"));
     }
 
+    fn atomic_write_with_backup(path: &PathBuf, content: &str) {
+        let tmp = path.with_extension("tmp");
+        let bak = path.with_extension("bak");
+        if fs::write(&tmp, content).is_ok() {
+            if path.exists() {
+                let _ = fs::copy(path, &bak);
+            }
+            if fs::rename(&tmp, path).is_err() {
+                let _ = fs::write(path, content);
+                let _ = fs::remove_file(&tmp);
+            }
+        }
+    }
+
     pub fn load_state(&self) -> PersistedState {
         let path = self.base_dir.join("state.json");
-        if let Ok(raw) = fs::read_to_string(&path) {
-            if let Ok(mut state) = serde_json::from_str::<PersistedState>(&raw) {
-                if state.profiles.is_empty() {
-                    return Self::default_state();
-                }
-                // Strip ephemeral profiles on cold start
-                state.profiles.retain(|p| !p.is_ephemeral);
-                if state.profiles.is_empty() {
-                    return Self::default_state();
-                }
-                // Ensure every pinned app has its own persistent session_id
-                for p in &mut state.profiles {
-                    for app in &mut p.pinned_apps {
-                        if app.session_id.is_empty() {
-                            app.session_id = format!("app_{}", Uuid::new_v4().simple());
+        let bak = path.with_extension("bak");
+        let candidates = [path, bak];
+        for p in &candidates {
+            if let Ok(raw) = fs::read_to_string(p) {
+                if let Ok(mut state) = serde_json::from_str::<PersistedState>(&raw) {
+                    if state.profiles.is_empty() {
+                        continue;
+                    }
+                    // Strip ephemeral profiles on cold start
+                    state.profiles.retain(|pr| !pr.is_ephemeral);
+                    if state.profiles.is_empty() {
+                        continue;
+                    }
+                    // Ensure every pinned app has its own persistent session_id
+                    for pr in &mut state.profiles {
+                        for app in &mut pr.pinned_apps {
+                            if app.session_id.is_empty() {
+                                app.session_id = format!("app_{}", Uuid::new_v4().simple());
+                            }
                         }
                     }
-                }
-                let valid_ids: std::collections::HashSet<String> =
-                    state.profiles.iter().map(|p| p.id.clone()).collect();
-                if !state.settings.restore_session {
-                    state.tabs.clear();
-                } else {
-                    state.tabs.retain(|t| valid_ids.contains(&t.profile_id));
-                    // Migrate any legacy tabs without session_id and mark background tabs sleeping
-                    for t in &mut state.tabs {
-                        if t.session_id.is_empty() {
-                            t.session_id = if t.is_isolated || state.settings.isolate_per_tab {
-                                t.is_isolated = true;
-                                format!("tab_{}", Uuid::new_v4().simple())
-                            } else {
-                                format!("prof_{}", t.profile_id)
-                            };
-                        }
-                        t.is_loading = false;
-                        if Some(t.id.as_str()) != state.active_tab_id.as_deref()
-                            && !t.url.starts_with("phy://")
-                        {
-                            t.is_sleeping = true;
+                    let valid_ids: std::collections::HashSet<String> =
+                        state.profiles.iter().map(|pr| pr.id.clone()).collect();
+                    if !state.settings.restore_session {
+                        state.tabs.clear();
+                    } else {
+                        state.tabs.retain(|t| valid_ids.contains(&t.profile_id));
+                        // Migrate any legacy tabs without session_id and mark background tabs sleeping
+                        for t in &mut state.tabs {
+                            if t.session_id.is_empty() {
+                                t.session_id = if t.is_isolated || state.settings.isolate_per_tab {
+                                    t.is_isolated = true;
+                                    format!("tab_{}", Uuid::new_v4().simple())
+                                } else {
+                                    format!("prof_{}", t.profile_id)
+                                };
+                            }
+                            t.is_loading = false;
+                            if Some(t.id.as_str()) != state.active_tab_id.as_deref()
+                                && !t.url.starts_with("phy://")
+                            {
+                                t.is_sleeping = true;
+                            }
                         }
                     }
+                    if !valid_ids.contains(&state.active_profile_id) {
+                        state.active_profile_id = state.profiles[0].id.clone();
+                    }
+                    return state;
                 }
-                if !valid_ids.contains(&state.active_profile_id) {
-                    state.active_profile_id = state.profiles[0].id.clone();
-                }
-                return state;
             }
         }
         Self::default_state()
@@ -130,15 +148,18 @@ impl Storage {
     pub fn save_state(&self, state: &PersistedState) {
         let path = self.base_dir.join("state.json");
         if let Ok(json) = serde_json::to_string_pretty(state) {
-            let _ = fs::write(path, json);
+            Self::atomic_write_with_backup(&path, &json);
         }
     }
 
     pub fn load_passwords(&self) -> Vec<PasswordEntry> {
         let path = self.base_dir.join("vault.enc");
-        if let Ok(raw) = fs::read_to_string(&path) {
-            if let Ok(entries) = decrypt_json::<Vec<PasswordEntry>>(&raw, &self.vault_key) {
-                return entries;
+        let bak = path.with_extension("bak");
+        for p in [&path, &bak] {
+            if let Ok(raw) = fs::read_to_string(p) {
+                if let Ok(entries) = decrypt_json::<Vec<PasswordEntry>>(&raw, &self.vault_key) {
+                    return entries;
+                }
             }
         }
         Vec::new()
@@ -147,7 +168,7 @@ impl Storage {
     pub fn save_passwords(&self, entries: &[PasswordEntry]) {
         let path = self.base_dir.join("vault.enc");
         if let Ok(encrypted) = encrypt_json(&entries, &self.vault_key) {
-            let _ = fs::write(path, encrypted);
+            Self::atomic_write_with_backup(&path, &encrypted);
         }
     }
 
