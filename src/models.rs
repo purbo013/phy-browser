@@ -118,6 +118,12 @@ pub struct BrowserSettings {
     pub isolate_per_tab: bool,
     #[serde(default)]
     pub dnt_enabled: bool,
+    #[serde(default = "default_region")]
+    pub region: String,
+    #[serde(default)]
+    pub proxy_server: String,
+    #[serde(default)]
+    pub vpn_adapter: String,
 }
 
 fn default_theme() -> String {
@@ -141,6 +147,9 @@ fn default_max_active_tabs() -> u32 {
 fn default_max_active_profiles() -> u32 {
     2
 }
+fn default_region() -> String {
+    "auto".to_string()
+}
 
 impl Default for BrowserSettings {
     fn default() -> Self {
@@ -158,6 +167,9 @@ impl Default for BrowserSettings {
             ask_save_password: true,
             isolate_per_tab: false,
             dnt_enabled: true,
+            region: default_region(),
+            proxy_server: String::new(),
+            vpn_adapter: String::new(),
         }
     }
 }
@@ -286,6 +298,11 @@ pub enum ShellCommand {
     DeleteBookmark {
         bookmark_id: String,
     },
+    ReorderBookmark {
+        bookmark_id: String,
+        target_bookmark_id: String,
+        insert_after: bool,
+    },
     ShowBookmarkMenu {
         bookmark_id: String,
     },
@@ -321,5 +338,9 @@ pub enum ShellCommand {
     // Window controls (if needed)
     OpenExternalUrl {
         url: String,
+    },
+    ListNetworkAdapters,
+    SetVpnAdapterMetric {
+        adapter_name: String,
     },
 }

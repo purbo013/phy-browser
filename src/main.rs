@@ -5,8 +5,10 @@ mod models;
 mod ram;
 mod scripts;
 mod storage;
+mod vpn_proxy;
 
 use std::collections::HashMap;
+use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
@@ -56,6 +58,8 @@ struct BrowserApp {
     tab_webviews: HashMap<String, WebView>,
     last_sleep_check: Instant,
     last_ram_check: Instant,
+    vpn_adapter_shared: Arc<RwLock<String>>,
+    local_proxy_port: Option<u16>,
 }
 
 impl BrowserApp {
@@ -63,6 +67,8 @@ impl BrowserApp {
         let storage = Storage::new();
         let state = storage.load_state();
         let passwords = storage.load_passwords();
+        let vpn_adapter_shared = Arc::new(RwLock::new(state.settings.vpn_adapter.clone()));
+        let local_proxy_port = vpn_proxy::start_local_proxy(Arc::clone(&vpn_adapter_shared)).ok();
         Self {
             storage,
             state,
@@ -80,6 +86,22 @@ impl BrowserApp {
             tab_webviews: HashMap::new(),
             last_sleep_check: Instant::now(),
             last_ram_check: Instant::now() - Duration::from_secs(10),
+            vpn_adapter_shared,
+            local_proxy_port,
+        }
+    }
+
+    fn effective_proxy_server(&self) -> Option<String> {
+        if !self.state.settings.vpn_adapter.trim().is_empty() {
+            return self
+                .local_proxy_port
+                .map(|port| format!("http://127.0.0.1:{port}"));
+        }
+        let p = self.state.settings.proxy_server.trim();
+        if !p.is_empty() {
+            Some(p.to_string())
+        } else {
+            None
         }
     }
 
@@ -270,9 +292,14 @@ impl BrowserApp {
         }
 
         let session_dir = self.storage.session_data_dir(&session_key);
-        let init_js = tab_init_script(&tab.id, self.state.settings.adblock_enabled);
+        let init_js = tab_init_script(
+            &tab.id,
+            self.state.settings.adblock_enabled,
+            &self.state.settings.region,
+        );
         let rect = self.content_rect();
 
+        let effective_proxy = self.effective_proxy_server();
         let web_context = self
             .web_contexts
             .entry(session_key)
@@ -284,12 +311,18 @@ impl BrowserApp {
         let tid_title = tab.id.clone();
         let tid_newwin = tab.id.clone();
 
+        let mut browser_args =
+            String::from("--disable-gpu-shader-disk-cache --renderer-process-limit=4");
+        if let Some(proxy_val) = effective_proxy {
+            browser_args.push_str(&format!(" --proxy-server={proxy_val}"));
+        }
+
         let builder = WebViewBuilder::with_web_context(web_context)
             .with_bounds(rect)
             .with_visible(false)
             .with_url(&tab.url)
             .with_devtools(true)
-            .with_additional_browser_args("--disable-gpu-shader-disk-cache --renderer-process-limit=4")
+            .with_additional_browser_args(&browser_args)
             .with_initialization_script(&init_js)
             .with_ipc_handler(move |req| {
                 let _ = p_ipc.send_event(UserEvent::TabIpc(req.body().to_string()));
@@ -910,6 +943,36 @@ impl BrowserApp {
                 self.save_all();
                 self.push_state(shell_wv);
             }
+            ShellCommand::ReorderBookmark {
+                bookmark_id,
+                target_bookmark_id,
+                insert_after,
+            } => {
+                if bookmark_id != target_bookmark_id {
+                    if let Some(from_idx) = self
+                        .state
+                        .bookmarks
+                        .iter()
+                        .position(|b| b.id == bookmark_id)
+                    {
+                        let bm = self.state.bookmarks.remove(from_idx);
+                        if let Some(to_idx) = self
+                            .state
+                            .bookmarks
+                            .iter()
+                            .position(|b| b.id == target_bookmark_id)
+                        {
+                            let insert_idx = if insert_after { to_idx + 1 } else { to_idx };
+                            self.state.bookmarks.insert(insert_idx, bm);
+                        } else {
+                            let fallback = from_idx.min(self.state.bookmarks.len());
+                            self.state.bookmarks.insert(fallback, bm);
+                        }
+                        self.save_all();
+                        self.push_state(shell_wv);
+                    }
+                }
+            }
             ShellCommand::ShowBookmarkMenu { bookmark_id } => {
                 let Some(bm) = self.state.bookmarks.iter().find(|b| b.id == bookmark_id).cloned() else {
                     return;
@@ -1018,13 +1081,42 @@ impl BrowserApp {
                 self.push_state(shell_wv);
             }
             ShellCommand::UpdateSettings { settings } => {
+                let region_changed = self.state.settings.region != settings.region;
+                let new_region = settings.region.clone();
+                if let Ok(mut g) = self.vpn_adapter_shared.write() {
+                    *g = settings.vpn_adapter.clone();
+                }
+                vpn_proxy::clear_adapter_cache();
                 self.state.settings = settings;
                 self.save_all();
                 self.push_state(shell_wv);
+                if region_changed {
+                    let region_js = format!(
+                        "if(window.__PHY_APPLY_REGION__) window.__PHY_APPLY_REGION__({});",
+                        serde_json::to_string(&new_region).unwrap_or_else(|_| "\"auto\"".to_string())
+                    );
+                    for wv in self.tab_webviews.values() {
+                        let _ = wv.evaluate_script(&region_js);
+                    }
+                }
             }
             ShellCommand::OpenExternalUrl { url } => {
                 let _ = self.create_tab(window, proxy, None, Some(url), None, None);
                 self.push_state(shell_wv);
+            }
+            ShellCommand::ListNetworkAdapters => {
+                let adapters = vpn_proxy::list_adapters();
+                self.push_event(
+                    shell_wv,
+                    json!({ "type": "network_adapters", "adapters": adapters }),
+                );
+            }
+            ShellCommand::SetVpnAdapterMetric { adapter_name } => {
+                let msg = match vpn_proxy::set_adapter_metric_high(&adapter_name) {
+                    Ok(()) => format!("Metric '{adapter_name}' diatur ke 500! Aplikasi Windows lain tetap memakai internet normal."),
+                    Err(e) => e,
+                };
+                self.push_event(shell_wv, json!({ "type": "toast", "message": msg }));
             }
         }
     }
@@ -1215,10 +1307,15 @@ fn main() -> wry::Result<()> {
 
     let shell_html = build_shell_html();
     let shell_proxy = proxy.clone();
+    let mut shell_args =
+        String::from("--disable-gpu-shader-disk-cache --renderer-process-limit=2");
+    if let Some(proxy_val) = app.effective_proxy_server() {
+        shell_args.push_str(&format!(" --proxy-server={proxy_val}"));
+    }
     let shell_wv = WebViewBuilder::with_web_context(&mut shell_context)
         .with_html(&shell_html)
         .with_devtools(true)
-        .with_additional_browser_args("--disable-gpu-shader-disk-cache --renderer-process-limit=2")
+        .with_additional_browser_args(&shell_args)
         .with_ipc_handler(move |req| {
             let _ = shell_proxy.send_event(UserEvent::ShellIpc(req.body().to_string()));
         })

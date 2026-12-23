@@ -21,6 +21,9 @@
       ask_save_password: true,
       isolate_per_tab: false,
       dnt_enabled: true,
+      region: 'auto',
+      proxy_server: '',
+      vpn_adapter: '',
     },
     pending_password: null,
     overlay: null, // null | 'vault' | 'bookmarks' | 'history' | 'settings' | 'profile-modal' | 'cmd-palette'
@@ -183,6 +186,11 @@
     $('btn-adblock-toggle').title = state.settings.adblock_enabled
       ? 'Ad-Blocker Aktif (Klik untuk nonaktifkan)'
       : 'Ad-Blocker Nonaktif (Klik untuk aktifkan)';
+
+    // Region selector
+    const activeRegion = state.settings.region || 'auto';
+    $('region-select').value = activeRegion;
+    $('region-select').classList.toggle('spoofed', activeRegion !== 'auto');
 
     renderProfiles();
     renderSidebar(prof, tab);
@@ -431,6 +439,7 @@
     } else if (state.overlay === 'settings') {
       $('view-settings').classList.remove('hidden');
       renderSettings();
+      send({ cmd: 'list_network_adapters' });
     } else if (state.overlay === 'profile-modal') {
       $('view-profile-modal').classList.remove('hidden');
       renderProfileModal();
@@ -576,6 +585,21 @@
     }
   }
 
+  let draggingBmId = null;
+
+  function reorderLocalBookmark(sourceId, targetId, insertAfter) {
+    if (!sourceId || !targetId || sourceId === targetId) return;
+    const fromIdx = state.bookmarks.findIndex((b) => b.id === sourceId);
+    if (fromIdx === -1) return;
+    const [moved] = state.bookmarks.splice(fromIdx, 1);
+    const toIdx = state.bookmarks.findIndex((b) => b.id === targetId);
+    if (toIdx === -1) {
+      state.bookmarks.splice(fromIdx, 0, moved);
+      return;
+    }
+    state.bookmarks.splice(insertAfter ? toIdx + 1 : toIdx, 0, moved);
+  }
+
   function renderBookmarksBar(prof) {
     const list = $('bm-bar-list');
     list.innerHTML = '';
@@ -593,19 +617,64 @@
     for (const bm of bms) {
       const chip = document.createElement('button');
       chip.className = 'bm-chip';
-      chip.title = `${bm.title}\n${bm.url}\n(Klik kanan untuk Edit / Hapus)`;
+      chip.draggable = true;
+      chip.dataset.bmId = bm.id;
+      chip.title = `${bm.title}\n${bm.url}\n(Klik untuk buka di tab baru • Seret untuk geser • Klik kanan untuk Edit / Hapus)`;
       const favSrc = getBookmarkFavicon(bm);
-      chip.innerHTML = `<img class="bm-favicon" src="${escapeHtml(favSrc)}" onerror="this.onerror=null;this.src='${APP_ICON_URI}'" /><span class="bm-chip-title">${escapeHtml(bm.title)}</span>`;
+      chip.innerHTML = `<img class="bm-favicon" src="${escapeHtml(favSrc)}" draggable="false" onerror="this.onerror=null;this.src='${APP_ICON_URI}'" /><span class="bm-chip-title">${escapeHtml(bm.title)}</span>`;
       chip.onclick = () => {
         hideBmContextMenu();
         closeOverlay();
-        send({ cmd: 'navigate', input: bm.url });
+        send({ cmd: 'new_tab', profile_id: bm.profile_id, url: bm.url, isolated: false });
       };
       chip.oncontextmenu = (e) => {
         e.preventDefault();
         e.stopPropagation();
         send({ cmd: 'show_bookmark_menu', bookmark_id: bm.id });
       };
+      chip.addEventListener('dragstart', (e) => {
+        draggingBmId = bm.id;
+        chip.classList.add('dragging');
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('application/x-phy-bm-reorder', bm.id);
+      });
+      chip.addEventListener('dragend', () => {
+        draggingBmId = null;
+        chip.classList.remove('dragging');
+        list.querySelectorAll('.bm-chip').forEach((el) => el.classList.remove('drag-before', 'drag-after'));
+      });
+      chip.addEventListener('dragover', (e) => {
+        if (!draggingBmId || draggingBmId === bm.id) return;
+        e.preventDefault();
+        e.stopPropagation();
+        e.dataTransfer.dropEffect = 'move';
+        const rect = chip.getBoundingClientRect();
+        const after = e.clientX > rect.left + rect.width / 2;
+        chip.classList.toggle('drag-before', !after);
+        chip.classList.toggle('drag-after', after);
+      });
+      chip.addEventListener('dragleave', () => {
+        chip.classList.remove('drag-before', 'drag-after');
+      });
+      chip.addEventListener('drop', (e) => {
+        if (!draggingBmId) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const sourceId = draggingBmId;
+        const rect = chip.getBoundingClientRect();
+        const insertAfter = e.clientX > rect.left + rect.width / 2;
+        chip.classList.remove('drag-before', 'drag-after');
+        draggingBmId = null;
+        if (sourceId === bm.id) return;
+        reorderLocalBookmark(sourceId, bm.id, insertAfter);
+        renderBookmarksBar(prof);
+        send({
+          cmd: 'reorder_bookmark',
+          bookmark_id: sourceId,
+          target_bookmark_id: bm.id,
+          insert_after: insertAfter,
+        });
+      });
       list.appendChild(chip);
     }
   }
@@ -662,10 +731,12 @@
       const favSrc = getBookmarkFavicon(bm);
       const card = document.createElement('div');
       card.className = 'item-card';
+      card.draggable = true;
+      card.dataset.bmId = bm.id;
       card.innerHTML = `
         <div class="item-main">
           <div class="item-title">
-            <img class="bm-favicon" src="${escapeHtml(favSrc)}" onerror="this.onerror=null;this.src='${APP_ICON_URI}'" />
+            <img class="bm-favicon" src="${escapeHtml(favSrc)}" draggable="false" onerror="this.onerror=null;this.src='${APP_ICON_URI}'" />
             <span>${escapeHtml(bm.title)}</span>
             ${prof ? `<span class="item-tag">${getProfileIconHtml(prof)} ${escapeHtml(prof.name)}</span>` : ''}
           </div>
@@ -686,6 +757,47 @@
         send({ cmd: 'delete_bookmark', bookmark_id: bm.id });
         showToast('Bookmark dihapus');
       };
+      card.addEventListener('dragstart', (e) => {
+        draggingBmId = bm.id;
+        card.classList.add('dragging');
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('application/x-phy-bm-reorder', bm.id);
+      });
+      card.addEventListener('dragend', () => {
+        draggingBmId = null;
+        card.classList.remove('dragging');
+        list.querySelectorAll('.item-card').forEach((el) => el.classList.remove('drag-before', 'drag-after'));
+      });
+      card.addEventListener('dragover', (e) => {
+        if (!draggingBmId || draggingBmId === bm.id) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        const rect = card.getBoundingClientRect();
+        const after = e.clientY > rect.top + rect.height / 2;
+        card.classList.toggle('drag-before', !after);
+        card.classList.toggle('drag-after', after);
+      });
+      card.addEventListener('dragleave', () => {
+        card.classList.remove('drag-before', 'drag-after');
+      });
+      card.addEventListener('drop', (e) => {
+        if (!draggingBmId) return;
+        e.preventDefault();
+        const sourceId = draggingBmId;
+        const rect = card.getBoundingClientRect();
+        const insertAfter = e.clientY > rect.top + rect.height / 2;
+        card.classList.remove('drag-before', 'drag-after');
+        draggingBmId = null;
+        if (sourceId === bm.id) return;
+        reorderLocalBookmark(sourceId, bm.id, insertAfter);
+        renderBookmarks();
+        send({
+          cmd: 'reorder_bookmark',
+          bookmark_id: sourceId,
+          target_bookmark_id: bm.id,
+          insert_after: insertAfter,
+        });
+      });
       list.appendChild(card);
     }
   }
@@ -746,6 +858,9 @@
     $('set-theme').value = state.settings.theme || 'dark';
     $('set-tab-layout').value = state.settings.tab_layout || 'vertical';
     $('set-bookmarks-bar').checked = state.settings.show_bookmarks_bar !== false;
+    $('set-region').value = state.settings.region || 'auto';
+    $('set-vpn-adapter').value = state.settings.vpn_adapter || '';
+    $('set-proxy').value = state.settings.proxy_server || '';
     $('set-search-engine').value = state.settings.search_engine || 'google';
     $('set-adblock').checked = !!state.settings.adblock_enabled;
     $('set-save-pw').checked = !!state.settings.ask_save_password;
@@ -761,6 +876,9 @@
       theme: $('set-theme').value,
       tab_layout: $('set-tab-layout').value,
       show_bookmarks_bar: $('set-bookmarks-bar').checked,
+      region: $('set-region').value || 'auto',
+      vpn_adapter: $('set-vpn-adapter').value || '',
+      proxy_server: ($('set-proxy').value || '').trim(),
       search_engine: $('set-search-engine').value,
       isolate_per_tab: false,
       adblock_enabled: $('set-adblock').checked,
@@ -999,6 +1117,10 @@
   const bmBarEl = $('bookmarks-bar');
   bmBarEl.addEventListener('dragover', (e) => {
     e.preventDefault();
+    if (draggingBmId) {
+      e.dataTransfer.dropEffect = 'move';
+      return;
+    }
     e.dataTransfer.dropEffect = 'copy';
     bmBarEl.classList.add('drag-over');
   });
@@ -1010,6 +1132,23 @@
   bmBarEl.addEventListener('drop', (e) => {
     e.preventDefault();
     bmBarEl.classList.remove('drag-over');
+    if (draggingBmId) {
+      const sourceId = draggingBmId;
+      draggingBmId = null;
+      const profBms = state.bookmarks.filter((b) => b.profile_id === state.active_profile_id);
+      const lastBm = profBms[profBms.length - 1];
+      if (lastBm && lastBm.id !== sourceId) {
+        reorderLocalBookmark(sourceId, lastBm.id, true);
+        renderBookmarksBar();
+        send({
+          cmd: 'reorder_bookmark',
+          bookmark_id: sourceId,
+          target_bookmark_id: lastBm.id,
+          insert_after: true,
+        });
+      }
+      return;
+    }
     let title = '';
     let url = '';
     const phyRaw = e.dataTransfer.getData('application/x-phy-bookmark');
@@ -1052,6 +1191,74 @@
     send({ cmd: 'update_settings', settings: { ...state.settings, adblock_enabled: next } });
     showToast(next ? 'Ad-Blocker diaktifkan' : 'Ad-Blocker dinonaktifkan');
   };
+
+  $('region-select').onchange = (e) => {
+    const region = e.target.value || 'auto';
+    const label = e.target.options[e.target.selectedIndex]?.text || region;
+    send({ cmd: 'update_settings', settings: { ...state.settings, region } });
+    showToast(region === 'auto' ? 'Lokasi dikembalikan ke Asli (Auto)' : `Lokasi diubah ke ${label}`);
+  };
+
+  function countryCodeToFlag(cc) {
+    if (!cc || cc.length !== 2) return '🌐';
+    const code = cc.toUpperCase();
+    return String.fromCodePoint(127397 + code.charCodeAt(0), 127397 + code.charCodeAt(1));
+  }
+
+  let checkingIp = false;
+  async function checkPublicIp(notify = false) {
+    if (checkingIp) return;
+    checkingIp = true;
+    const valEl = $('ip-value');
+    const flagEl = $('ip-flag');
+    const pillEl = $('btn-ip-check');
+    if (notify) valEl.textContent = 'Cek IP...';
+    try {
+      let ip = '';
+      let cc = '';
+      let country = '';
+      let city = '';
+      try {
+        const res = await fetch('https://ipwho.is/', { cache: 'no-store' });
+        const d = await res.json();
+        if (d && d.ip) {
+          ip = d.ip;
+          cc = d.country_code || '';
+          country = d.country || cc;
+          city = d.city || '';
+        }
+      } catch (_) {}
+      if (!ip) {
+        try {
+          const res2 = await fetch('https://ipapi.co/json/', { cache: 'no-store' });
+          const d2 = await res2.json();
+          if (d2 && d2.ip) {
+            ip = d2.ip;
+            cc = d2.country_code || '';
+            country = d2.country_name || cc;
+            city = d2.city || '';
+          }
+        } catch (_) {}
+      }
+      if (ip) {
+        flagEl.textContent = countryCodeToFlag(cc);
+        valEl.textContent = cc ? `${ip} (${cc})` : ip;
+        const loc = [city, country].filter(Boolean).join(', ');
+        pillEl.title = `IP Publik: ${ip}\nTerdeteksi di: ${loc || cc || 'Unknown'}\nKlik untuk cek ulang`;
+        pillEl.classList.toggle('vpn-on', !!cc && cc.toUpperCase() !== 'ID');
+        if (notify) showToast(`IP: ${ip} — ${loc || cc}`);
+      } else {
+        flagEl.textContent = '⚠️';
+        valEl.textContent = 'IP: Offline';
+        pillEl.classList.remove('vpn-on');
+      }
+    } finally {
+      checkingIp = false;
+    }
+  }
+  $('btn-ip-check').onclick = () => checkPublicIp(true);
+  setTimeout(() => checkPublicIp(false), 700);
+  setInterval(() => checkPublicIp(false), 30000);
 
   $('btn-bookmark').onclick = () => {
     const tab = getActiveTab();
@@ -1191,9 +1398,21 @@
   $('hist-search').oninput = renderHistory;
   $('hist-profile-filter').onchange = renderHistory;
   $('btn-clear-history').onclick = () => { send({ cmd: 'clear_history' }); showToast('Riwayat dihapus'); };
-  ['set-theme', 'set-tab-layout', 'set-bookmarks-bar', 'set-search-engine', 'set-adblock', 'set-save-pw', 'set-restore', 'set-autosleep', 'set-max-tabs', 'set-max-profiles'].forEach((id) => {
+  ['set-theme', 'set-tab-layout', 'set-bookmarks-bar', 'set-region', 'set-vpn-adapter', 'set-proxy', 'set-search-engine', 'set-adblock', 'set-save-pw', 'set-restore', 'set-autosleep', 'set-max-tabs', 'set-max-profiles'].forEach((id) => {
     $(id).onchange = pushSettingsUpdate;
   });
+  $('btn-refresh-adapters').onclick = () => {
+    send({ cmd: 'list_network_adapters' });
+    showToast('Daftar adapter diperbarui');
+  };
+  $('btn-set-vpn-metric').onclick = () => {
+    const adapter = $('set-vpn-adapter').value;
+    if (!adapter) {
+      showToast('Pilih VPN Adapter terlebih dahulu');
+      return;
+    }
+    send({ cmd: 'set_vpn_adapter_metric', adapter_name: adapter });
+  };
   $('btn-clear-profile-data').onclick = () => {
     const prof = getActiveProfile();
     if (!prof) return;
@@ -1265,6 +1484,29 @@
       }
     } else if (event.type === 'edit_bookmark') {
       openEditBookmarkModal(event.bookmark);
+    } else if (event.type === 'network_adapters') {
+      const sel = $('set-vpn-adapter');
+      if (sel) {
+        const current = state.settings.vpn_adapter || '';
+        const list = event.adapters || [];
+        sel.innerHTML = '<option value="">Nonaktif (Koneksi Normal)</option>';
+        let foundCurrent = !current;
+        for (const a of list) {
+          const opt = document.createElement('option');
+          opt.value = a.name;
+          const statusTxt = a.is_up ? `Up${a.ipv4 ? ' - ' + a.ipv4 : ''}` : 'Disconnected';
+          opt.textContent = `${a.name} (${statusTxt})`;
+          if (a.name === current) foundCurrent = true;
+          sel.appendChild(opt);
+        }
+        if (current && !foundCurrent) {
+          const opt = document.createElement('option');
+          opt.value = current;
+          opt.textContent = `${current} (Tersimpan)`;
+          sel.appendChild(opt);
+        }
+        sel.value = current;
+      }
     } else if (event.type === 'toast') {
       showToast(event.message || '');
     }

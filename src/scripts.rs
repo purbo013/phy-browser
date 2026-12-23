@@ -4,9 +4,10 @@
 /// - Login form credential detection for Chrome-style "Save Password?" prompts
 /// - Global browser keyboard shortcuts forwarding
 /// - Optional lightweight cosmetic ad-blocking
-pub fn tab_init_script(tab_id: &str, adblock_enabled: bool) -> String {
+pub fn tab_init_script(tab_id: &str, adblock_enabled: bool, region: &str) -> String {
     let tab_id_json = serde_json::to_string(tab_id).unwrap_or_else(|_| "\"\"".to_string());
     let adblock_flag = if adblock_enabled { "true" } else { "false" };
+    let region_json = serde_json::to_string(region).unwrap_or_else(|_| "\"auto\"".to_string());
 
     format!(
         r#"(function() {{
@@ -14,6 +15,81 @@ pub fn tab_init_script(tab_id: &str, adblock_enabled: bool) -> String {
   window.__PHY_TAB_INIT__ = true;
   const TAB_ID = {tab_id_json};
   const ADBLOCK = {adblock_flag};
+  const INITIAL_REGION = {region_json};
+
+  const REGION_PRESETS = {{
+    JP: {{ lat: 35.6762, lng: 139.6503, tz: 'Asia/Tokyo', offset: -540, lang: 'ja-JP', langs: ['ja-JP', 'ja', 'en-US', 'en'] }},
+    ID: {{ lat: -6.2088, lng: 106.8456, tz: 'Asia/Jakarta', offset: -420, lang: 'id-ID', langs: ['id-ID', 'id', 'en-US', 'en'] }},
+    SG: {{ lat: 1.3521, lng: 103.8198, tz: 'Asia/Singapore', offset: -480, lang: 'en-SG', langs: ['en-SG', 'en-US', 'en'] }},
+    US: {{ lat: 40.7128, lng: -74.0060, tz: 'America/New_York', offset: 300, lang: 'en-US', langs: ['en-US', 'en'] }},
+    GB: {{ lat: 51.5074, lng: -0.1278, tz: 'Europe/London', offset: 0, lang: 'en-GB', langs: ['en-GB', 'en'] }},
+    DE: {{ lat: 52.5200, lng: 13.4050, tz: 'Europe/Berlin', offset: -60, lang: 'de-DE', langs: ['de-DE', 'de', 'en-US', 'en'] }},
+    KR: {{ lat: 37.5665, lng: 126.9780, tz: 'Asia/Seoul', offset: -540, lang: 'ko-KR', langs: ['ko-KR', 'ko', 'en-US', 'en'] }},
+    AU: {{ lat: -33.8688, lng: 151.2093, tz: 'Australia/Sydney', offset: -600, lang: 'en-AU', langs: ['en-AU', 'en'] }}
+  }};
+
+  const __origGeo = navigator.geolocation ? {{
+    getCurrentPosition: navigator.geolocation.getCurrentPosition.bind(navigator.geolocation),
+    watchPosition: navigator.geolocation.watchPosition.bind(navigator.geolocation)
+  }} : null;
+  const __origGetTzOffset = Date.prototype.getTimezoneOffset;
+  const __origDateTimeFormat = Intl.DateTimeFormat;
+  const __origLangDesc = Object.getOwnPropertyDescriptor(Navigator.prototype, 'language');
+  const __origLangsDesc = Object.getOwnPropertyDescriptor(Navigator.prototype, 'languages');
+
+  window.__PHY_APPLY_REGION__ = function(code) {{
+    try {{
+      const p = REGION_PRESETS[code];
+      if (!p) {{
+        if (__origGeo && navigator.geolocation) {{
+          navigator.geolocation.getCurrentPosition = __origGeo.getCurrentPosition;
+          navigator.geolocation.watchPosition = __origGeo.watchPosition;
+        }}
+        Date.prototype.getTimezoneOffset = __origGetTzOffset;
+        Intl.DateTimeFormat = __origDateTimeFormat;
+        if (__origLangDesc) Object.defineProperty(Navigator.prototype, 'language', __origLangDesc);
+        if (__origLangsDesc) Object.defineProperty(Navigator.prototype, 'languages', __origLangsDesc);
+        return;
+      }}
+      if (navigator.geolocation) {{
+        const makePos = () => ({{
+          coords: {{
+            latitude: p.lat,
+            longitude: p.lng,
+            accuracy: 25,
+            altitude: null,
+            altitudeAccuracy: null,
+            heading: null,
+            speed: null
+          }},
+          timestamp: Date.now()
+        }});
+        navigator.geolocation.getCurrentPosition = function(ok) {{
+          if (typeof ok === 'function') setTimeout(() => ok(makePos()), 10);
+        }};
+        navigator.geolocation.watchPosition = function(ok) {{
+          if (typeof ok === 'function') setTimeout(() => ok(makePos()), 10);
+          return 1;
+        }};
+      }}
+      Date.prototype.getTimezoneOffset = function() {{ return p.offset; }};
+      const OrigDTF = __origDateTimeFormat;
+      function WrappedDTF(locales, options) {{
+        const opts = Object.assign({{}}, options || {{}});
+        if (!opts.timeZone) opts.timeZone = p.tz;
+        return new OrigDTF(locales || p.lang, opts);
+      }}
+      WrappedDTF.prototype = OrigDTF.prototype;
+      WrappedDTF.supportedLocalesOf = OrigDTF.supportedLocalesOf.bind(OrigDTF);
+      Intl.DateTimeFormat = WrappedDTF;
+      Object.defineProperty(Navigator.prototype, 'language', {{ get: () => p.lang, configurable: true }});
+      Object.defineProperty(Navigator.prototype, 'languages', {{ get: () => p.langs, configurable: true }});
+    }} catch (_) {{}}
+  }};
+
+  if (INITIAL_REGION && INITIAL_REGION !== 'auto') {{
+    window.__PHY_APPLY_REGION__(INITIAL_REGION);
+  }}
 
   function post(payload) {{
     try {{
