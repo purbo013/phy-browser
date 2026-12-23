@@ -2,6 +2,7 @@
 
 mod crypto;
 mod models;
+mod ram;
 mod scripts;
 mod storage;
 
@@ -50,6 +51,7 @@ struct BrowserApp {
     // Active (non-sleeping) child WebViews keyed by tab_id
     tab_webviews: HashMap<String, WebView>,
     last_sleep_check: Instant,
+    last_ram_check: Instant,
 }
 
 impl BrowserApp {
@@ -72,6 +74,7 @@ impl BrowserApp {
             web_contexts: HashMap::new(),
             tab_webviews: HashMap::new(),
             last_sleep_check: Instant::now(),
+            last_ram_check: Instant::now() - Duration::from_secs(10),
         }
     }
 
@@ -99,6 +102,24 @@ impl BrowserApp {
     fn push_event(&self, shell_wv: &WebView, payload: Value) {
         let js = format!("window.__PHY_RECEIVE__ && window.__PHY_RECEIVE__({payload});");
         let _ = shell_wv.evaluate_script(&js);
+    }
+
+    fn push_ram_stats(&mut self, shell_wv: &WebView, force: bool) {
+        if !force && self.last_ram_check.elapsed() < Duration::from_secs(4) {
+            return;
+        }
+        self.last_ram_check = Instant::now();
+        let stats = crate::ram::measure_browser_ram();
+        self.push_event(
+            shell_wv,
+            json!({
+                "type": "ram_stats",
+                "total_mb": stats.total_mb,
+                "shell_mb": stats.shell_mb,
+                "webview_mb": stats.webview_mb,
+                "process_count": stats.process_count,
+            }),
+        );
     }
 
     fn resolve_url(&self, raw: &str) -> String {
@@ -442,6 +463,7 @@ impl BrowserApp {
             ShellCommand::Init => {
                 self.push_state(shell_wv);
                 self.sync_webview_visibility_and_bounds(window, proxy);
+                self.push_ram_stats(shell_wv, true);
             }
             ShellCommand::UpdateLayout {
                 x,
@@ -666,6 +688,7 @@ impl BrowserApp {
                 let count = self.sleep_inactive_tabs();
                 self.save_all();
                 self.push_state(shell_wv);
+                self.push_ram_stats(shell_wv, true);
                 let msg = if count > 0 {
                     format!("{count} tab latar belakang ditidurkan — RAM dibebaskan")
                 } else {
@@ -1038,11 +1061,12 @@ fn main() -> wry::Result<()> {
         .build(&window)?;
 
     event_loop.run(move |event, _, control_flow| {
-        *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_secs(15));
+        *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_secs(4));
 
         match event {
             Event::NewEvents(StartCause::ResumeTimeReached { .. }) => {
                 app.check_auto_sleep(&shell_wv);
+                app.push_ram_stats(&shell_wv, false);
             }
             Event::UserEvent(user_ev) => match user_ev {
                 UserEvent::ShellIpc(body) => {

@@ -846,6 +846,7 @@
   $('btn-open-settings').onclick = () => state.overlay === 'settings' ? closeOverlay() : openOverlay('settings');
   $('btn-cmd-palette').onclick = () => state.overlay === 'cmd-palette' ? closeOverlay() : openOverlay('cmd-palette');
   $('btn-sleep-all').onclick = () => { send({ cmd: 'sleep_inactive_tabs' }); };
+  $('btn-ram-monitor').onclick = () => { send({ cmd: 'sleep_inactive_tabs' }); };
 
   document.querySelectorAll('[data-close-overlay]').forEach((b) => (b.onclick = closeOverlay));
 
@@ -1007,6 +1008,17 @@
       if (event.action === 'focus_url') { $('url-input').focus(); $('url-input').select(); }
       else if (event.action === 'command_palette') { openOverlay('cmd-palette'); }
       else if (event.action === 'toggle_sidebar') { $('btn-toggle-sidebar').click(); }
+    } else if (event.type === 'ram_stats') {
+      const mb = event.total_mb || 0;
+      const pill = $('btn-ram-monitor');
+      const val = $('ram-value');
+      if (pill && val) {
+        val.textContent = mb >= 1024 ? `${(mb / 1024).toFixed(2)} GB` : `${mb} MB`;
+        pill.classList.remove('warn', 'high');
+        if (mb >= 1200) pill.classList.add('high');
+        else if (mb >= 500) pill.classList.add('warn');
+        pill.title = `Total RAM: ${mb} MB (Shell: ${event.shell_mb || 0} MB • WebView2: ${event.webview_mb || 0} MB • ${event.process_count || 1} proses)\nKlik untuk tidurkan tab latar belakang`;
+      }
     } else if (event.type === 'toast') {
       showToast(event.message || '');
     }

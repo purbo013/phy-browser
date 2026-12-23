@@ -1,0 +1,101 @@
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::mem::size_of;
+
+use windows::Win32::Foundation::CloseHandle;
+use windows::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+};
+use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+use windows::Win32::System::Threading::{
+    OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ,
+};
+
+#[derive(Debug, Clone, Copy)]
+pub struct RamStats {
+    pub total_mb: u64,
+    pub shell_mb: u64,
+    pub webview_mb: u64,
+    pub process_count: u32,
+}
+
+fn process_working_set_bytes(pid: u32) -> u64 {
+    unsafe {
+        let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, false, pid)
+        else {
+            return 0;
+        };
+        let mut pmc = PROCESS_MEMORY_COUNTERS::default();
+        pmc.cb = size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+        let ok = GetProcessMemoryInfo(handle, &mut pmc, pmc.cb).is_ok();
+        let _ = CloseHandle(handle);
+        if ok {
+            pmc.WorkingSetSize as u64
+        } else {
+            0
+        }
+    }
+}
+
+/// Measures the Working Set RAM of the PhyBrowser main process plus all
+/// descendant child processes (WebView2 renderer, GPU, network, etc.).
+pub fn measure_browser_ram() -> RamStats {
+    let root_pid = std::process::id();
+    let mut children_map: HashMap<u32, Vec<u32>> = HashMap::new();
+
+    unsafe {
+        if let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) {
+            let mut entry = PROCESSENTRY32W::default();
+            entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+            if Process32FirstW(snap, &mut entry).is_ok() {
+                loop {
+                    children_map
+                        .entry(entry.th32ParentProcessID)
+                        .or_default()
+                        .push(entry.th32ProcessID);
+                    if Process32NextW(snap, &mut entry).is_err() {
+                        break;
+                    }
+                }
+            }
+            let _ = CloseHandle(snap);
+        }
+    }
+
+    let mut visited = HashSet::new();
+    let mut queue = VecDeque::new();
+    visited.insert(root_pid);
+    queue.push_back(root_pid);
+
+    while let Some(pid) = queue.pop_front() {
+        if let Some(kids) = children_map.get(&pid) {
+            for &kid in kids {
+                if visited.insert(kid) {
+                    queue.push_back(kid);
+                }
+            }
+        }
+    }
+
+    let shell_bytes = process_working_set_bytes(root_pid);
+    let mut webview_bytes: u64 = 0;
+    let mut count: u32 = 1;
+
+    for &pid in &visited {
+        if pid != root_pid {
+            let b = process_working_set_bytes(pid);
+            if b > 0 {
+                webview_bytes += b;
+                count += 1;
+            }
+        }
+    }
+
+    let total_bytes = shell_bytes + webview_bytes;
+    const MB: u64 = 1024 * 1024;
+    RamStats {
+        total_mb: (total_bytes + MB / 2) / MB,
+        shell_mb: (shell_bytes + MB / 2) / MB,
+        webview_mb: (webview_bytes + MB / 2) / MB,
+        process_count: count,
+    }
+}
