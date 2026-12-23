@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod crypto;
+mod lan_share;
 mod models;
 mod ram;
 mod scripts;
@@ -29,6 +30,7 @@ use wry::{
 };
 
 use crate::crypto::generate_strong_password;
+use crate::lan_share::{open_path_in_shell, pick_file_dialog, LanEvent, LanShareService};
 use crate::models::{
     Bookmark, HistoryItem, PasswordEntry, PendingPasswordPrompt, PersistedState, PinnedApp,
     Profile, ShellCommand, TabInfo, ViewportLayout,
@@ -42,6 +44,7 @@ enum UserEvent {
     TabIpc(String),
     TabTitleChanged { tab_id: String, title: String },
     TabNewWindow { tab_id: String, url: String },
+    LanEvent(LanEvent),
 }
 
 struct BrowserApp {
@@ -60,15 +63,25 @@ struct BrowserApp {
     last_ram_check: Instant,
     vpn_adapter_shared: Arc<RwLock<String>>,
     local_proxy_port: Option<u16>,
+    lan_share: LanShareService,
 }
 
 impl BrowserApp {
-    fn new() -> Self {
+    fn new(proxy: EventLoopProxy<UserEvent>) -> Self {
         let storage = Storage::new();
         let state = storage.load_state();
         let passwords = storage.load_passwords();
         let vpn_adapter_shared = Arc::new(RwLock::new(state.settings.vpn_adapter.clone()));
         let local_proxy_port = vpn_proxy::start_local_proxy(Arc::clone(&vpn_adapter_shared)).ok();
+        let lan_proxy = proxy.clone();
+        let lan_share = LanShareService::start(
+            storage.base_dir(),
+            &state.settings.lan_device_name,
+            &state.settings.lan_pin,
+            move |ev| {
+                let _ = lan_proxy.send_event(UserEvent::LanEvent(ev));
+            },
+        );
         Self {
             storage,
             state,
@@ -88,6 +101,7 @@ impl BrowserApp {
             last_ram_check: Instant::now() - Duration::from_secs(10),
             vpn_adapter_shared,
             local_proxy_port,
+            lan_share,
         }
     }
 
@@ -129,6 +143,22 @@ impl BrowserApp {
     fn push_event(&self, shell_wv: &WebView, payload: Value) {
         let js = format!("window.__PHY_RECEIVE__ && window.__PHY_RECEIVE__({payload});");
         let _ = shell_wv.evaluate_script(&js);
+    }
+
+    fn push_lan_state(&self, shell_wv: &WebView, unread: bool) {
+        let (device_name, tcp_port, has_pin) = self.lan_share.info();
+        self.push_event(
+            shell_wv,
+            json!({
+                "type": "lan_sync",
+                "device_name": device_name,
+                "tcp_port": tcp_port,
+                "has_pin": has_pin,
+                "peers": self.lan_share.peers(),
+                "items": self.lan_share.items(),
+                "unread": unread,
+            }),
+        );
     }
 
     fn push_ram_stats(&mut self, shell_wv: &WebView, force: bool) {
@@ -430,6 +460,7 @@ impl BrowserApp {
             is_loading: !resolved.starts_with("phy://"),
             is_sleeping: false,
             is_isolated: !session_id.starts_with("prof_"),
+            is_pinned: false,
             zoom_level: 1.0,
             last_active_at: Utc::now().timestamp(),
             created_at: Utc::now().to_rfc3339(),
@@ -582,6 +613,7 @@ impl BrowserApp {
                 self.push_state(shell_wv);
                 self.sync_webview_visibility_and_bounds(window, proxy);
                 self.push_ram_stats(shell_wv, true);
+                self.push_lan_state(shell_wv, false);
             }
             ShellCommand::UpdateLayout {
                 x,
@@ -693,6 +725,10 @@ impl BrowserApp {
                     }
                 }
                 self.state.tabs.retain(|t| t.profile_id != profile_id);
+                self.state.bookmarks.retain(|b| b.profile_id != profile_id);
+                self.state.history.retain(|h| h.profile_id != profile_id);
+                self.passwords.retain(|p| p.profile_id != profile_id);
+                self.storage.save_passwords(&self.passwords);
                 self.web_contexts.remove(&format!("prof_{profile_id}"));
                 self.state.profiles.retain(|p| p.id != profile_id);
                 self.storage.delete_profile_data_dir(&profile_id);
@@ -714,6 +750,53 @@ impl BrowserApp {
                 self.sync_webview_visibility_and_bounds(window, proxy);
                 self.save_all();
                 self.push_state(shell_wv);
+            }
+            ShellCommand::ReorderProfiles { profile_ids } => {
+                let mut reordered = Vec::with_capacity(self.state.profiles.len());
+                for pid in &profile_ids {
+                    if let Some(pos) = self.state.profiles.iter().position(|p| &p.id == pid) {
+                        reordered.push(self.state.profiles.remove(pos));
+                    }
+                }
+                // Append any remaining (e.g., ephemeral profiles)
+                reordered.append(&mut self.state.profiles);
+                self.state.profiles = reordered;
+                self.save_all();
+                self.push_state(shell_wv);
+            }
+            ShellCommand::ShowProfileMenu { profile_id } => {
+                let non_ephemeral = self
+                    .state
+                    .profiles
+                    .iter()
+                    .filter(|p| !p.is_ephemeral)
+                    .count();
+                let Some(prof) = self.state.profiles.iter().find(|p| p.id == profile_id).cloned() else {
+                    return;
+                };
+                let choice = show_native_profile_menu(window.hwnd(), non_ephemeral > 1);
+                match choice {
+                    1 => {
+                        self.push_event(
+                            shell_wv,
+                            json!({ "type": "edit_profile", "profile": prof }),
+                        );
+                    }
+                    2 => {
+                        if non_ephemeral <= 1 {
+                            self.push_event(
+                                shell_wv,
+                                json!({ "type": "toast", "message": "Minimal harus ada 1 profil aktif" }),
+                            );
+                        } else {
+                            self.push_event(
+                                shell_wv,
+                                json!({ "type": "confirm_delete_profile", "profile": prof }),
+                            );
+                        }
+                    }
+                    _ => {}
+                }
             }
             ShellCommand::ClearProfileData { profile_id } => {
                 let tab_sessions: Vec<(String, String)> = self
@@ -796,6 +879,88 @@ impl BrowserApp {
             ShellCommand::CloseTab { tab_id } => {
                 self.close_tab(window, proxy, &tab_id);
                 self.push_state(shell_wv);
+            }
+            ShellCommand::TogglePinTab { tab_id } => {
+                if let Some(t) = self.state.tabs.iter_mut().find(|x| x.id == tab_id) {
+                    t.is_pinned = !t.is_pinned;
+                }
+                // Keep pinned tabs grouped at the front
+                let mut pinned: Vec<TabInfo> = Vec::new();
+                let mut normal: Vec<TabInfo> = Vec::new();
+                for t in self.state.tabs.drain(..) {
+                    if t.is_pinned {
+                        pinned.push(t);
+                    } else {
+                        normal.push(t);
+                    }
+                }
+                pinned.extend(normal);
+                self.state.tabs = pinned;
+                self.save_all();
+                self.push_state(shell_wv);
+            }
+            ShellCommand::ReorderTabs { tab_ids } => {
+                let mut reordered = Vec::with_capacity(self.state.tabs.len());
+                for tid in &tab_ids {
+                    if let Some(pos) = self.state.tabs.iter().position(|t| &t.id == tid) {
+                        reordered.push(self.state.tabs.remove(pos));
+                    }
+                }
+                // Keep tabs from other profiles intact
+                reordered.append(&mut self.state.tabs);
+                // Ensure pinned tabs always precede unpinned tabs
+                let mut pinned: Vec<TabInfo> = Vec::new();
+                let mut normal: Vec<TabInfo> = Vec::new();
+                for t in reordered {
+                    if t.is_pinned {
+                        pinned.push(t);
+                    } else {
+                        normal.push(t);
+                    }
+                }
+                pinned.extend(normal);
+                self.state.tabs = pinned;
+                self.save_all();
+                self.push_state(shell_wv);
+            }
+            ShellCommand::ShowTabMenu { tab_id } => {
+                let Some(tab) = self.state.tabs.iter().find(|t| t.id == tab_id).cloned() else {
+                    return;
+                };
+                let can_sleep = !tab.is_sleeping
+                    && !tab.url.starts_with("phy://")
+                    && self.state.active_tab_id.as_deref() != Some(tab.id.as_str());
+                let choice = show_native_tab_menu(window.hwnd(), tab.is_pinned, can_sleep);
+                match choice {
+                    1 => {
+                        if let Some(t) = self.state.tabs.iter_mut().find(|x| x.id == tab_id) {
+                            t.is_pinned = !t.is_pinned;
+                        }
+                        let mut pinned: Vec<TabInfo> = Vec::new();
+                        let mut normal: Vec<TabInfo> = Vec::new();
+                        for t in self.state.tabs.drain(..) {
+                            if t.is_pinned {
+                                pinned.push(t);
+                            } else {
+                                normal.push(t);
+                            }
+                        }
+                        pinned.extend(normal);
+                        self.state.tabs = pinned;
+                        self.save_all();
+                        self.push_state(shell_wv);
+                    }
+                    2 => {
+                        self.sleep_tab(&tab_id);
+                        self.save_all();
+                        self.push_state(shell_wv);
+                    }
+                    3 => {
+                        self.close_tab(window, proxy, &tab_id);
+                        self.push_state(shell_wv);
+                    }
+                    _ => {}
+                }
             }
             ShellCommand::SleepTab { tab_id } => {
                 self.sleep_tab(&tab_id);
@@ -1087,9 +1252,12 @@ impl BrowserApp {
                     *g = settings.vpn_adapter.clone();
                 }
                 vpn_proxy::clear_adapter_cache();
+                self.lan_share
+                    .update_identity(&settings.lan_device_name, &settings.lan_pin);
                 self.state.settings = settings;
                 self.save_all();
                 self.push_state(shell_wv);
+                self.push_lan_state(shell_wv, false);
                 if region_changed {
                     let region_js = format!(
                         "if(window.__PHY_APPLY_REGION__) window.__PHY_APPLY_REGION__({});",
@@ -1117,6 +1285,55 @@ impl BrowserApp {
                     Err(e) => e,
                 };
                 self.push_event(shell_wv, json!({ "type": "toast", "message": msg }));
+            }
+            ShellCommand::LanRefreshPeers => {
+                self.push_lan_state(shell_wv, false);
+            }
+            ShellCommand::LanAddManualPeer { ip, port, name } => {
+                self.lan_share.add_manual_peer(ip, port, name);
+                self.push_lan_state(shell_wv, false);
+            }
+            ShellCommand::LanSendNote {
+                target_ip,
+                target_port,
+                target_name,
+                text,
+            } => {
+                if !text.trim().is_empty() {
+                    self.lan_share
+                        .send_note(target_ip, target_port, target_name, text);
+                }
+            }
+            ShellCommand::LanPickAndSendFile {
+                target_ip,
+                target_port,
+                target_name,
+            } => {
+                if let Some(path) = pick_file_dialog(window.hwnd()) {
+                    self.lan_share
+                        .send_file_path(target_ip, target_port, target_name, path);
+                }
+            }
+            ShellCommand::LanSendBytes {
+                target_ip,
+                target_port,
+                target_name,
+                filename,
+                data_b64,
+            } => {
+                self.lan_share
+                    .send_bytes(target_ip, target_port, target_name, filename, data_b64);
+            }
+            ShellCommand::LanOpenPath { path } => {
+                open_path_in_shell(&path);
+            }
+            ShellCommand::LanDeleteItem { item_id } => {
+                self.lan_share.delete_item(&item_id);
+                self.push_lan_state(shell_wv, false);
+            }
+            ShellCommand::LanClearItems => {
+                self.lan_share.clear_items();
+                self.push_lan_state(shell_wv, false);
             }
         }
     }
@@ -1287,6 +1504,92 @@ fn show_native_bookmark_menu(hwnd_raw: isize) -> u32 {
     }
 }
 
+fn show_native_profile_menu(hwnd_raw: isize, can_delete: bool) -> u32 {
+    use windows::core::w;
+    use windows::Win32::Foundation::{HWND, POINT};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, SetForegroundWindow,
+        TrackPopupMenu, MF_GRAYED, MF_SEPARATOR, MF_STRING, TPM_LEFTALIGN, TPM_RETURNCMD,
+        TPM_RIGHTBUTTON, TPM_TOPALIGN,
+    };
+
+    unsafe {
+        let Ok(hmenu) = CreatePopupMenu() else {
+            return 0;
+        };
+        let _ = AppendMenuW(hmenu, MF_STRING, 1, w!("Edit Profil..."));
+        let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
+        let del_flags = if can_delete {
+            MF_STRING
+        } else {
+            MF_STRING | MF_GRAYED
+        };
+        let _ = AppendMenuW(hmenu, del_flags, 2, w!("Hapus Profil Permanen..."));
+
+        let mut pt = POINT::default();
+        let _ = GetCursorPos(&mut pt);
+        let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
+        let _ = SetForegroundWindow(hwnd);
+        let cmd = TrackPopupMenu(
+            hmenu,
+            TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_RIGHTBUTTON,
+            pt.x,
+            pt.y,
+            0,
+            hwnd,
+            None,
+        );
+        let _ = DestroyMenu(hmenu);
+        cmd.0 as u32
+    }
+}
+
+fn show_native_tab_menu(hwnd_raw: isize, is_pinned: bool, can_sleep: bool) -> u32 {
+    use windows::core::w;
+    use windows::Win32::Foundation::{HWND, POINT};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, SetForegroundWindow,
+        TrackPopupMenu, MF_GRAYED, MF_SEPARATOR, MF_STRING, TPM_LEFTALIGN, TPM_RETURNCMD,
+        TPM_RIGHTBUTTON, TPM_TOPALIGN,
+    };
+
+    unsafe {
+        let Ok(hmenu) = CreatePopupMenu() else {
+            return 0;
+        };
+        let pin_label = if is_pinned {
+            w!("Unpin Tab")
+        } else {
+            w!("Pin Tab (Ikon Saja)")
+        };
+        let _ = AppendMenuW(hmenu, MF_STRING, 1, pin_label);
+        let sleep_flags = if can_sleep {
+            MF_STRING
+        } else {
+            MF_STRING | MF_GRAYED
+        };
+        let _ = AppendMenuW(hmenu, sleep_flags, 2, w!("Tidurkan Tab (Hemat RAM)"));
+        let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
+        let _ = AppendMenuW(hmenu, MF_STRING, 3, w!("Tutup Tab"));
+
+        let mut pt = POINT::default();
+        let _ = GetCursorPos(&mut pt);
+        let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
+        let _ = SetForegroundWindow(hwnd);
+        let cmd = TrackPopupMenu(
+            hmenu,
+            TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_RIGHTBUTTON,
+            pt.x,
+            pt.y,
+            0,
+            hwnd,
+            None,
+        );
+        let _ = DestroyMenu(hmenu);
+        cmd.0 as u32
+    }
+}
+
 fn main() -> wry::Result<()> {
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
@@ -1302,7 +1605,7 @@ fn main() -> wry::Result<()> {
         .build(&event_loop)
         .expect("Failed to create PhyBrowser window");
 
-    let mut app = BrowserApp::new();
+    let mut app = BrowserApp::new(proxy.clone());
     let mut shell_context = WebContext::new(Some(app.storage.shell_data_dir()));
 
     let shell_html = build_shell_html();
@@ -1358,6 +1661,30 @@ fn main() -> wry::Result<()> {
                     let _ = app.create_tab(&window, &proxy, pid, Some(url), None, sid);
                     app.push_state(&shell_wv);
                 }
+                UserEvent::LanEvent(ev) => match ev {
+                    LanEvent::PeersUpdated => {
+                        app.push_lan_state(&shell_wv, false);
+                    }
+                    LanEvent::ItemAdded(item) => {
+                        let is_incoming = item.direction == "in";
+                        app.push_lan_state(&shell_wv, is_incoming);
+                        let msg = if is_incoming {
+                            if item.kind == "note" {
+                                format!("📝 Note baru dari {}", item.peer_name)
+                            } else {
+                                format!("📥 File '{}' diterima dari {}", item.filename, item.peer_name)
+                            }
+                        } else if item.kind == "note" {
+                            format!("Note terkirim ke {}", item.peer_name)
+                        } else {
+                            format!("File '{}' terkirim ke {}", item.filename, item.peer_name)
+                        };
+                        app.push_event(&shell_wv, json!({ "type": "toast", "message": msg }));
+                    }
+                    LanEvent::Toast(msg) => {
+                        app.push_event(&shell_wv, json!({ "type": "toast", "message": msg }));
+                    }
+                },
             },
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,

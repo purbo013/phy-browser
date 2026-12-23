@@ -28,9 +28,20 @@
     pending_password: null,
     overlay: null, // null | 'vault' | 'bookmarks' | 'history' | 'settings' | 'profile-modal' | 'cmd-palette'
     editingProfileId: null,
+    deletingProfileId: null,
+    draggingProfileId: null,
     editingPasswordId: null,
     editingBookmarkId: null,
     ctxBookmark: null,
+    lan: {
+      device_name: '',
+      tcp_port: 45889,
+      has_pin: false,
+      peers: [],
+      items: [],
+      selectedPeerKey: '',
+      unread: false,
+    },
     selectedEmoji: '🚀',
     selectedColor: '#6366f1',
     revealedPwIds: new Set(),
@@ -222,11 +233,56 @@
       const btn = document.createElement('button');
       btn.className = 'profile-pill' + (p.id === state.active_profile_id ? ' active' : '') + (isInitial ? ' is-initial' : '');
       btn.style.setProperty('--p-color', p.color);
-      btn.title = `${p.name} (${count} tab) — Sesi Terisolasi`;
+      btn.draggable = true;
+      btn.title = `${p.name} (${count} tab) — Seret untuk ubah urutan • Klik kanan untuk Edit/Hapus`;
       btn.innerHTML = `${getProfileIconHtml(p)}${count > 0 ? `<span class="profile-count-dot">${count}</span>` : ''}`;
       btn.onclick = () => {
         if (state.overlay) state.overlay = null;
         send({ cmd: 'switch_profile', profile_id: p.id });
+      };
+      btn.oncontextmenu = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        send({ cmd: 'show_profile_menu', profile_id: p.id });
+      };
+      btn.ondragstart = (e) => {
+        state.draggingProfileId = p.id;
+        btn.classList.add('dragging');
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', p.id);
+      };
+      btn.ondragend = () => {
+        state.draggingProfileId = null;
+        btn.classList.remove('dragging');
+        container.querySelectorAll('.profile-pill').forEach((el) => {
+          el.classList.remove('drag-over-top', 'drag-over-bottom');
+        });
+      };
+      btn.ondragover = (e) => {
+        if (!state.draggingProfileId || state.draggingProfileId === p.id) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        const rect = btn.getBoundingClientRect();
+        const isTop = e.clientY < rect.top + rect.height / 2;
+        btn.classList.toggle('drag-over-top', isTop);
+        btn.classList.toggle('drag-over-bottom', !isTop);
+      };
+      btn.ondragleave = () => {
+        btn.classList.remove('drag-over-top', 'drag-over-bottom');
+      };
+      btn.ondrop = (e) => {
+        e.preventDefault();
+        btn.classList.remove('drag-over-top', 'drag-over-bottom');
+        const fromId = state.draggingProfileId;
+        state.draggingProfileId = null;
+        if (!fromId || fromId === p.id) return;
+        const rect = btn.getBoundingClientRect();
+        const insertBefore = e.clientY < rect.top + rect.height / 2;
+        const ids = visibleProfiles.map((x) => x.id).filter((id) => id !== fromId);
+        let targetIdx = ids.indexOf(p.id);
+        if (!insertBefore) targetIdx += 1;
+        ids.splice(targetIdx, 0, fromId);
+        send({ cmd: 'reorder_profiles', profile_ids: ids });
       };
       container.appendChild(btn);
     }
@@ -264,17 +320,107 @@
       pGrid.appendChild(card);
     }
 
-    // Show all tabs belonging to active profile
-    const displayTabs = state.tabs.filter((t) => t.profile_id === state.active_profile_id);
+    // Show all tabs belonging to active profile (pinned first)
+    const profileTabs = state.tabs.filter((t) => t.profile_id === state.active_profile_id);
+    const pinnedTabs = profileTabs.filter((t) => t.is_pinned);
+    const normalTabs = profileTabs.filter((t) => !t.is_pinned);
+    const displayTabs = [...pinnedTabs, ...normalTabs];
 
     $('tabs-count-label').textContent = `TABS (${displayTabs.length})`;
     const list = $('tab-list');
     list.innerHTML = '';
 
-    for (const t of displayTabs) {
+    let draggingTabId = null;
+
+    function wireTabDrag(el, t, horizontal) {
+      el.draggable = true;
+      el.ondragstart = (e) => {
+        draggingTabId = t.id;
+        el.classList.add('dragging');
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', t.id);
+      };
+      el.ondragend = () => {
+        draggingTabId = null;
+        el.classList.remove('dragging');
+        list.querySelectorAll('.drag-over-top, .drag-over-bottom, .drag-over-left, .drag-over-right').forEach((x) => {
+          x.classList.remove('drag-over-top', 'drag-over-bottom', 'drag-over-left', 'drag-over-right');
+        });
+      };
+      el.ondragover = (e) => {
+        if (!draggingTabId || draggingTabId === t.id) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        const rect = el.getBoundingClientRect();
+        if (horizontal) {
+          const isLeft = e.clientX < rect.left + rect.width / 2;
+          el.classList.toggle('drag-over-left', isLeft);
+          el.classList.toggle('drag-over-right', !isLeft);
+        } else {
+          const isTop = e.clientY < rect.top + rect.height / 2;
+          el.classList.toggle('drag-over-top', isTop);
+          el.classList.toggle('drag-over-bottom', !isTop);
+        }
+      };
+      el.ondragleave = () => {
+        el.classList.remove('drag-over-top', 'drag-over-bottom', 'drag-over-left', 'drag-over-right');
+      };
+      el.ondrop = (e) => {
+        e.preventDefault();
+        el.classList.remove('drag-over-top', 'drag-over-bottom', 'drag-over-left', 'drag-over-right');
+        const fromId = draggingTabId;
+        draggingTabId = null;
+        if (!fromId || fromId === t.id) return;
+        const rect = el.getBoundingClientRect();
+        const insertBefore = horizontal
+          ? e.clientX < rect.left + rect.width / 2
+          : e.clientY < rect.top + rect.height / 2;
+        const ids = displayTabs.map((x) => x.id).filter((id) => id !== fromId);
+        let targetIdx = ids.indexOf(t.id);
+        if (!insertBefore) targetIdx += 1;
+        ids.splice(targetIdx, 0, fromId);
+        send({ cmd: 'reorder_tabs', tab_ids: ids });
+      };
+    }
+
+    if (pinnedTabs.length > 0) {
+      const pRow = document.createElement('div');
+      pRow.className = 'pinned-tabs-row';
+      for (const t of pinnedTabs) {
+        const isAct = activeTab && activeTab.id === t.id;
+        const chip = document.createElement('div');
+        chip.className = 'pinned-tab-chip' + (isAct ? ' active' : '') + (t.is_sleeping ? ' sleeping' : '');
+        chip.title = `${t.title || 'Pinned Tab'}${t.is_isolated ? ' (Terisolasi)' : ''}\nKlik kanan untuk Unpin / Tutup • Seret untuk geser`;
+        const favHtml = t.favicon
+          ? `<img src="${escapeHtml(t.favicon)}" onerror="this.onerror=null;this.src='${APP_ICON_URI}'" />`
+          : `<img src="${APP_ICON_URI}" alt="" />`;
+        chip.innerHTML = `<div class="tab-favicon">${favHtml}</div>${t.is_isolated ? '<span class="ptab-iso-dot">🔒</span>' : ''}`;
+        chip.onclick = () => {
+          if (state.overlay) state.overlay = null;
+          send({ cmd: 'activate_tab', tab_id: t.id });
+        };
+        chip.onauxclick = (e) => {
+          if (e.button === 1) {
+            e.preventDefault();
+            send({ cmd: 'close_tab', tab_id: t.id });
+          }
+        };
+        chip.oncontextmenu = (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          send({ cmd: 'show_tab_menu', tab_id: t.id });
+        };
+        wireTabDrag(chip, t, true);
+        pRow.appendChild(chip);
+      }
+      list.appendChild(pRow);
+    }
+
+    for (const t of normalTabs) {
       const isAct = activeTab && activeTab.id === t.id;
       const item = document.createElement('div');
       item.className = 'tab-item' + (isAct ? ' active' : '') + (t.is_sleeping ? ' sleeping' : '');
+      item.title = `${t.title || 'New Tab'} — Seret untuk geser • Klik kanan untuk Pin/Tutup`;
       const domain = extractDomain(t.url) || (t.url === 'phy://newtab' ? 'New Tab' : t.url);
       const favHtml = t.favicon
         ? `<img src="${escapeHtml(t.favicon)}" onerror="this.onerror=null;this.src='${APP_ICON_URI}'" />`
@@ -308,6 +454,18 @@
         if (state.overlay) state.overlay = null;
         send({ cmd: 'activate_tab', tab_id: t.id });
       };
+      item.onauxclick = (e) => {
+        if (e.button === 1) {
+          e.preventDefault();
+          send({ cmd: 'close_tab', tab_id: t.id });
+        }
+      };
+      item.oncontextmenu = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        send({ cmd: 'show_tab_menu', tab_id: t.id });
+      };
+      wireTabDrag(item, t, false);
       list.appendChild(item);
     }
   }
@@ -319,26 +477,40 @@
       $('htab-profile-dot').style.boxShadow = `0 0 8px ${prof.color}`;
     }
 
-    const displayTabs = state.tabs.filter((t) => t.profile_id === state.active_profile_id);
+    const profileTabs = state.tabs.filter((t) => t.profile_id === state.active_profile_id);
+    const displayTabs = [
+      ...profileTabs.filter((t) => t.is_pinned),
+      ...profileTabs.filter((t) => !t.is_pinned),
+    ];
     const list = $('htab-list');
     list.innerHTML = '';
+
+    let draggingHTabId = null;
 
     for (const t of displayTabs) {
       const isAct = activeTab && activeTab.id === t.id;
       const item = document.createElement('div');
-      item.className = 'htab-item' + (isAct ? ' active' : '') + (t.is_sleeping ? ' sleeping' : '');
-      item.title = `${t.title || 'New Tab'}${t.is_isolated ? ' (Terisolasi)' : ''}`;
+      item.className = 'htab-item' + (isAct ? ' active' : '') + (t.is_sleeping ? ' sleeping' : '') + (t.is_pinned ? ' pinned' : '');
+      item.draggable = true;
+      item.title = `${t.title || 'New Tab'}${t.is_isolated ? ' (Terisolasi)' : ''}${t.is_pinned ? ' • Pinned' : ''}\nSeret untuk geser • Klik kanan untuk Pin/Unpin`;
       const favHtml = t.favicon
         ? `<img src="${escapeHtml(t.favicon)}" onerror="this.onerror=null;this.src='${APP_ICON_URI}'" />`
         : `<img src="${APP_ICON_URI}" alt="" />`;
 
-      item.innerHTML = `
-        <div class="tab-favicon">${favHtml}</div>
-        ${t.is_isolated ? '<span style="font-size:10px" title="Tab Terisolasi">🔒</span>' : ''}
-        <div class="htab-title">${escapeHtml(t.title || 'New Tab')}</div>
-        ${t.is_sleeping ? '<span style="font-size:10px" title="Tab Tidur">💤</span>' : ''}
-        <button class="htab-close" title="Tutup Tab">✕</button>
-      `;
+      if (t.is_pinned) {
+        item.innerHTML = `
+          <div class="tab-favicon">${favHtml}</div>
+          ${t.is_isolated ? '<span class="ptab-iso-dot">🔒</span>' : ''}
+        `;
+      } else {
+        item.innerHTML = `
+          <div class="tab-favicon">${favHtml}</div>
+          ${t.is_isolated ? '<span style="font-size:10px" title="Tab Terisolasi">🔒</span>' : ''}
+          <div class="htab-title">${escapeHtml(t.title || 'New Tab')}</div>
+          ${t.is_sleeping ? '<span style="font-size:10px" title="Tab Tidur">💤</span>' : ''}
+          <button class="htab-close" title="Tutup Tab">✕</button>
+        `;
+      }
 
       item.onclick = (e) => {
         if (e.target.closest('.htab-close')) {
@@ -347,6 +519,54 @@
         }
         if (state.overlay) state.overlay = null;
         send({ cmd: 'activate_tab', tab_id: t.id });
+      };
+      item.onauxclick = (e) => {
+        if (e.button === 1) {
+          e.preventDefault();
+          send({ cmd: 'close_tab', tab_id: t.id });
+        }
+      };
+      item.oncontextmenu = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        send({ cmd: 'show_tab_menu', tab_id: t.id });
+      };
+      item.ondragstart = (e) => {
+        draggingHTabId = t.id;
+        item.classList.add('dragging');
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', t.id);
+      };
+      item.ondragend = () => {
+        draggingHTabId = null;
+        item.classList.remove('dragging');
+        list.querySelectorAll('.htab-item').forEach((x) => x.classList.remove('drag-over-left', 'drag-over-right'));
+      };
+      item.ondragover = (e) => {
+        if (!draggingHTabId || draggingHTabId === t.id) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        const rect = item.getBoundingClientRect();
+        const isLeft = e.clientX < rect.left + rect.width / 2;
+        item.classList.toggle('drag-over-left', isLeft);
+        item.classList.toggle('drag-over-right', !isLeft);
+      };
+      item.ondragleave = () => {
+        item.classList.remove('drag-over-left', 'drag-over-right');
+      };
+      item.ondrop = (e) => {
+        e.preventDefault();
+        item.classList.remove('drag-over-left', 'drag-over-right');
+        const fromId = draggingHTabId;
+        draggingHTabId = null;
+        if (!fromId || fromId === t.id) return;
+        const rect = item.getBoundingClientRect();
+        const insertBefore = e.clientX < rect.left + rect.width / 2;
+        const ids = displayTabs.map((x) => x.id).filter((id) => id !== fromId);
+        let targetIdx = ids.indexOf(t.id);
+        if (!insertBefore) targetIdx += 1;
+        ids.splice(targetIdx, 0, fromId);
+        send({ cmd: 'reorder_tabs', tab_ids: ids });
       };
       list.appendChild(item);
     }
@@ -418,16 +638,22 @@
   }
 
   function renderOverlays() {
-    const views = ['view-newtab', 'view-vault', 'view-bookmarks', 'view-history', 'view-settings', 'view-profile-modal', 'view-cmd-palette', 'view-bookmark-modal'];
+    const views = ['view-newtab', 'view-vault', 'view-bookmarks', 'view-history', 'view-lan', 'view-settings', 'view-profile-modal', 'view-cmd-palette', 'view-bookmark-modal', 'view-delete-profile-modal'];
     for (const v of views) $(v).classList.add('hidden');
 
     // Rail active states
+    $('btn-open-lan').classList.toggle('active', state.overlay === 'lan');
     $('btn-open-vault').classList.toggle('active', state.overlay === 'vault');
     $('btn-open-bookmarks').classList.toggle('active', state.overlay === 'bookmarks');
     $('btn-open-history').classList.toggle('active', state.overlay === 'history');
     $('btn-open-settings').classList.toggle('active', state.overlay === 'settings');
 
-    if (state.overlay === 'vault') {
+    if (state.overlay === 'lan') {
+      state.lan.unread = false;
+      $('lan-unread-dot').classList.add('hidden');
+      $('view-lan').classList.remove('hidden');
+      renderLanPanel();
+    } else if (state.overlay === 'vault') {
       $('view-vault').classList.remove('hidden');
       renderVault();
     } else if (state.overlay === 'bookmarks') {
@@ -450,6 +676,9 @@
     } else if (state.overlay === 'bookmark-modal') {
       $('view-bookmark-modal').classList.remove('hidden');
       setTimeout(() => $('bmm-title').focus(), 20);
+    } else if (state.overlay === 'delete-profile-modal') {
+      $('view-delete-profile-modal').classList.remove('hidden');
+      setTimeout(() => $('dpm-confirm-input').focus(), 20);
     } else {
       const tab = getActiveTab();
       if (!tab || !tab.url || tab.url.startsWith('phy://')) {
@@ -598,6 +827,126 @@
       return;
     }
     state.bookmarks.splice(insertAfter ? toIdx + 1 : toIdx, 0, moved);
+  }
+
+  function formatBytes(bytes) {
+    if (!bytes) return '0 B';
+    const units = ['B', 'KB', 'MB', 'GB'];
+    let v = bytes;
+    let u = 0;
+    while (v >= 1024 && u < units.length - 1) {
+      v /= 1024;
+      u++;
+    }
+    return `${v.toFixed(u === 0 ? 0 : 1)} ${units[u]}`;
+  }
+
+  function getSelectedLanPeer() {
+    const peers = state.lan.peers || [];
+    if (!peers.length) return null;
+    return peers.find((p) => `${p.ip}:${p.tcp_port}` === state.lan.selectedPeerKey) || peers[0];
+  }
+
+  function renderLanPanel() {
+    $('lan-identity-sub').textContent =
+      `Perangkat ini: ${state.lan.device_name || '-'} (Port ${state.lan.tcp_port}) • ${state.lan.has_pin ? '🔒 PIN Aktif' : 'Tanpa PIN'} • Kirim note, gambar, video & file dalam 1 jaringan`;
+    if (document.activeElement !== $('lan-dev-name')) {
+      $('lan-dev-name').value = state.settings.lan_device_name || state.lan.device_name || '';
+    }
+    if (document.activeElement !== $('lan-pin-input')) {
+      $('lan-pin-input').value = state.settings.lan_pin || '';
+    }
+
+    const pList = $('lan-peers-list');
+    pList.innerHTML = '';
+    const peers = state.lan.peers || [];
+    const sel = getSelectedLanPeer();
+    if (sel) state.lan.selectedPeerKey = `${sel.ip}:${sel.tcp_port}`;
+
+    if (!peers.length) {
+      pList.innerHTML = '<span class="bm-bar-empty">Belum ada PhyBrowser lain terdeteksi di Wi-Fi/LAN ini. Buka PhyBrowser di perangkat lain atau klik "+ Tambah IP Manual / Tailscale".</span>';
+    } else {
+      for (const p of peers) {
+        const key = `${p.ip}:${p.tcp_port}`;
+        const chip = document.createElement('button');
+        chip.className = 'lan-peer-chip' + (key === state.lan.selectedPeerKey ? ' selected' : '');
+        chip.innerHTML = `<span>${p.is_manual ? '🌐' : '💻'}</span><span>${escapeHtml(p.name)}</span><span style="opacity:.65;font-size:10.5px">${escapeHtml(p.ip)}</span>`;
+        chip.onclick = () => {
+          state.lan.selectedPeerKey = key;
+          renderLanPanel();
+        };
+        pList.appendChild(chip);
+      }
+    }
+
+    const list = $('lan-items-list');
+    const items = state.lan.items || [];
+    if (!items.length) {
+      list.innerHTML = '<div class="empty-state">Belum ada kiriman note atau file.<br/>Pilih perangkat tujuan di atas lalu kirim catatan, link, gambar, atau video!</div>';
+      return;
+    }
+
+    list.innerHTML = '';
+    for (const it of items) {
+      const card = document.createElement('div');
+      card.className = 'item-card';
+      const isIn = it.direction === 'in';
+      const kindIcon = it.kind === 'note' ? '📝' : it.kind === 'image' ? '🖼️' : it.kind === 'video' ? '🎬' : '📄';
+      let timeStr = '';
+      try {
+        timeStr = new Date(it.created_at).toLocaleString('id-ID', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: 'short' });
+      } catch (_) {}
+
+      const isUrlNote = it.kind === 'note' && /^https?:\/\/\S+$/i.test((it.text || '').trim());
+      card.innerHTML = `
+        <div class="item-main">
+          <div class="item-title">
+            <span>${kindIcon}</span>
+            <span class="lan-dir-badge ${isIn ? 'in' : 'out'}">${isIn ? 'Diterima dari' : 'Dikirim ke'} ${escapeHtml(it.peer_name)}</span>
+            <span style="font-size:11px;color:var(--text-muted);font-weight:500">${escapeHtml(it.peer_ip)}${timeStr ? ' • ' + timeStr : ''}</span>
+          </div>
+          ${it.kind === 'note'
+            ? `<div class="lan-note-body">${escapeHtml(it.text)}</div>`
+            : `<div class="item-sub"><strong>${escapeHtml(it.filename)}</strong> • ${formatBytes(it.size_bytes)}${it.file_path ? ' • ' + escapeHtml(it.file_path) : ''}</div>`
+          }
+        </div>
+        <div class="item-actions">
+          ${isUrlNote ? '<button class="btn-primary-sm act-open-url">Buka Link</button>' : ''}
+          ${it.kind === 'note' ? '<button class="btn-ghost-sm act-copy">📋 Salin</button>' : ''}
+          ${it.file_path ? '<button class="btn-primary-sm act-open-file">Buka File</button>' : ''}
+          ${it.file_path ? '<button class="btn-ghost-sm act-open-dir">📁 Folder</button>' : ''}
+          <button class="btn-danger-sm act-del">✕</button>
+        </div>
+      `;
+
+      const openUrlBtn = card.querySelector('.act-open-url');
+      if (openUrlBtn) {
+        openUrlBtn.onclick = () => {
+          closeOverlay();
+          send({ cmd: 'new_tab', url: it.text.trim(), isolated: false });
+        };
+      }
+      const copyBtn = card.querySelector('.act-copy');
+      if (copyBtn) {
+        copyBtn.onclick = () => {
+          copyText(it.text);
+          showToast('Note disalin!');
+        };
+      }
+      const openFileBtn = card.querySelector('.act-open-file');
+      if (openFileBtn) {
+        openFileBtn.onclick = () => send({ cmd: 'lan_open_path', path: it.file_path });
+      }
+      const openDirBtn = card.querySelector('.act-open-dir');
+      if (openDirBtn) {
+        openDirBtn.onclick = () => {
+          const folder = it.file_path.replace(/[\\/][^\\/]+$/, '');
+          send({ cmd: 'lan_open_path', path: folder });
+        };
+      }
+      card.querySelector('.act-del').onclick = () => send({ cmd: 'lan_delete_item', item_id: it.id });
+      list.appendChild(card);
+    }
   }
 
   function renderBookmarksBar(prof) {
@@ -1007,10 +1356,39 @@
     }
     closeOverlay();
   };
+  function openDeleteProfileModal(prof) {
+    if (!prof) return;
+    if (state.profiles.filter((p) => !p.is_ephemeral).length <= 1) {
+      showToast('Minimal harus ada 1 profil aktif');
+      return;
+    }
+    state.deletingProfileId = prof.id;
+    $('dpm-profile-name').textContent = prof.name;
+    $('dpm-confirm-input').value = '';
+    $('dpm-confirm-btn').disabled = true;
+    openOverlay('delete-profile-modal');
+  }
+
+  $('dpm-confirm-input').oninput = () => {
+    const ok = $('dpm-confirm-input').value.trim().toLowerCase() === 'delete';
+    $('dpm-confirm-btn').disabled = !ok;
+  };
+  $('dpm-confirm-input').onkeydown = (e) => {
+    if (e.key === 'Enter' && !$('dpm-confirm-btn').disabled) $('dpm-confirm-btn').click();
+  };
+  $('dpm-confirm-btn').onclick = () => {
+    if (!state.deletingProfileId) return;
+    if ($('dpm-confirm-input').value.trim().toLowerCase() !== 'delete') return;
+    send({ cmd: 'delete_profile', profile_id: state.deletingProfileId });
+    state.deletingProfileId = null;
+    closeOverlay();
+    showToast('Profil beserta seluruh datanya telah dimusnahkan');
+  };
+
   $('pm-delete').onclick = () => {
     if (state.editingProfileId) {
-      send({ cmd: 'delete_profile', profile_id: state.editingProfileId });
-      closeOverlay();
+      const prof = state.profiles.find((p) => p.id === state.editingProfileId);
+      openDeleteProfileModal(prof);
     }
   };
 
@@ -1206,18 +1584,73 @@
   }
 
   let checkingIp = false;
+  let lastIpInfo = { ip: '', cc: '', country: '', city: '', isp: '', org: '', tz: '' };
+  let activeAdapters = [];
+
+  function detectVpnStatus(info) {
+    const reasons = [];
+    // 1. Check active OS VPN/tunnel adapters
+    const vpnAdapterRe = /(vpn|wireguard|wintun|tap|tun\b|warp|proton|nord|mullvad|tailscale|zerotier|openvpn|softether|surfshark|expressvpn|windscribe|psiphon|tor\b|ppp|l2tp|sstp|ikev2)/i;
+    const upVpnAdapter = activeAdapters.find((a) => a.is_up && (vpnAdapterRe.test(a.name || '') || vpnAdapterRe.test(a.description || '')));
+    if (upVpnAdapter) reasons.push(`Adapter ${upVpnAdapter.name}`);
+    if (state.settings.vpn_adapter) {
+      const sel = activeAdapters.find((a) => a.name === state.settings.vpn_adapter && a.is_up);
+      if (sel && !reasons.length) reasons.push(`Adapter ${sel.name}`);
+    }
+    // 2. Check ISP/Org datacenter/VPN keywords
+    const netText = `${info.isp || ''} ${info.org || ''}`;
+    const dcRe = /(vpn|proton|mullvad|nord|surfshark|expressvpn|cloudflare|warp|digitalocean|linode|akamai|vultr|hetzner|ovh|amazon|aws|google cloud|oracle|datacenter|hosting|proxy|m247|leaseweb|choopa|zenlayer|packethub|datacamp|cdn77|tzulo)/i;
+    if (netText.trim() && dcRe.test(netText)) reasons.push(`ISP/ASN (${(info.org || info.isp).slice(0, 28)})`);
+    // 3. Check country outside ID when not using local ISP
+    if (info.cc && info.cc.toUpperCase() !== 'ID' && !reasons.length) {
+      reasons.push(`Lokasi luar (${info.cc})`);
+    }
+    return { isVpn: reasons.length > 0, reasons };
+  }
+
+  function renderIpPill() {
+    const valEl = $('ip-value');
+    const flagEl = $('ip-flag');
+    const pillEl = $('btn-ip-check');
+    const vpnTag = $('ip-vpn-tag');
+    if (!lastIpInfo.ip) return;
+
+    const { ip, cc, country, city, isp, org } = lastIpInfo;
+    const { isVpn, reasons } = detectVpnStatus(lastIpInfo);
+
+    const ICON_NET_SVG = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>';
+    const ICON_VPN_SVG = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>';
+    flagEl.innerHTML = isVpn ? ICON_VPN_SVG : ICON_NET_SVG;
+    valEl.textContent = cc ? cc.toUpperCase() : 'IP';
+
+    vpnTag.classList.toggle('hidden', !isVpn);
+    pillEl.classList.toggle('vpn-on', isVpn);
+
+    const loc = [city, country].filter(Boolean).join(', ');
+    const net = org || isp || '-';
+    pillEl.title =
+      `IP Publik: ${ip} (Klik untuk salin)\n` +
+      `Lokasi: ${loc || cc || 'Unknown'}\n` +
+      `ISP/Org: ${net}\n` +
+      `Status: ${isVpn ? 'VPN Terdeteksi (' + reasons.join(', ') + ')' : 'Koneksi Langsung (Non-VPN)'}`;
+  }
+
   async function checkPublicIp(notify = false) {
     if (checkingIp) return;
     checkingIp = true;
     const valEl = $('ip-value');
     const flagEl = $('ip-flag');
     const pillEl = $('btn-ip-check');
-    if (notify) valEl.textContent = 'Cek IP...';
+    const vpnTag = $('ip-vpn-tag');
+    if (notify && !lastIpInfo.ip) valEl.textContent = '...';
     try {
       let ip = '';
       let cc = '';
       let country = '';
       let city = '';
+      let isp = '';
+      let org = '';
+      let tz = '';
       try {
         const res = await fetch('https://ipwho.is/', { cache: 'no-store' });
         const d = await res.json();
@@ -1226,6 +1659,9 @@
           cc = d.country_code || '';
           country = d.country || cc;
           city = d.city || '';
+          isp = (d.connection && d.connection.isp) || '';
+          org = (d.connection && d.connection.org) || '';
+          tz = (d.timezone && d.timezone.id) || '';
         }
       } catch (_) {}
       if (!ip) {
@@ -1237,26 +1673,36 @@
             cc = d2.country_code || '';
             country = d2.country_name || cc;
             city = d2.city || '';
+            isp = d2.org || '';
+            org = d2.org || '';
+            tz = d2.timezone || '';
           }
         } catch (_) {}
       }
       if (ip) {
-        flagEl.textContent = countryCodeToFlag(cc);
-        valEl.textContent = cc ? `${ip} (${cc})` : ip;
-        const loc = [city, country].filter(Boolean).join(', ');
-        pillEl.title = `IP Publik: ${ip}\nTerdeteksi di: ${loc || cc || 'Unknown'}\nKlik untuk cek ulang`;
-        pillEl.classList.toggle('vpn-on', !!cc && cc.toUpperCase() !== 'ID');
-        if (notify) showToast(`IP: ${ip} — ${loc || cc}`);
+        lastIpInfo = { ip, cc, country, city, isp, org, tz };
+        renderIpPill();
+        if (notify) showToast(`IP: ${ip} (${cc || '?'})`);
       } else {
-        flagEl.textContent = '⚠️';
-        valEl.textContent = 'IP: Offline';
+        lastIpInfo = { ip: '', cc: '', country: '', city: '', isp: '', org: '', tz: '' };
+        flagEl.innerHTML = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="1" y1="1" x2="23" y2="23"/><path d="M16.72 11.06A10.94 10.94 0 0 1 19 12.55"/><path d="M5 12.55a10.94 10.94 0 0 1 5.17-2.39"/><path d="M10.71 5.05A16 16 0 0 1 22.58 9"/><path d="M1.42 9a15.91 15.91 0 0 1 4.7-2.88"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>';
+        valEl.textContent = 'Offline';
+        vpnTag.classList.add('hidden');
         pillEl.classList.remove('vpn-on');
       }
     } finally {
       checkingIp = false;
     }
   }
-  $('btn-ip-check').onclick = () => checkPublicIp(true);
+  $('btn-ip-check').onclick = () => {
+    if (lastIpInfo.ip) {
+      copyText(lastIpInfo.ip);
+      showToast(`IP disalin: ${lastIpInfo.ip}`);
+      checkPublicIp(false);
+    } else {
+      checkPublicIp(true);
+    }
+  };
   setTimeout(() => checkPublicIp(false), 700);
   setInterval(() => checkPublicIp(false), 30000);
 
@@ -1289,6 +1735,13 @@
   $('ntp-btn-profile').onclick = () => $('btn-add-profile').click();
 
   // Rail overlays
+  $('btn-open-lan').onclick = () => {
+    if (state.overlay === 'lan') closeOverlay();
+    else {
+      send({ cmd: 'lan_refresh_peers' });
+      openOverlay('lan');
+    }
+  };
   $('btn-open-vault').onclick = () => state.overlay === 'vault' ? closeOverlay() : openOverlay('vault');
   $('btn-open-bookmarks').onclick = () => state.overlay === 'bookmarks' ? closeOverlay() : openOverlay('bookmarks');
   $('btn-open-history').onclick = () => state.overlay === 'history' ? closeOverlay() : openOverlay('history');
@@ -1318,6 +1771,96 @@
     showToast('Password disimpan terenkripsi AES-256!');
   };
   $('sp-dismiss').onclick = () => send({ cmd: 'dismiss_password_prompt' });
+
+  // LAN Share panel actions
+  $('btn-lan-refresh').onclick = () => { send({ cmd: 'lan_refresh_peers' }); showToast('Memindai perangkat di jaringan...'); };
+  $('btn-lan-clear').onclick = () => { send({ cmd: 'lan_clear_items' }); showToast('Riwayat LAN Share dibersihkan'); };
+  $('btn-lan-save-id').onclick = () => {
+    const updated = {
+      ...state.settings,
+      lan_device_name: ($('lan-dev-name').value || '').trim(),
+      lan_pin: ($('lan-pin-input').value || '').trim(),
+    };
+    send({ cmd: 'update_settings', settings: updated });
+    showToast('Identitas & PIN LAN disimpan');
+  };
+  $('btn-lan-manual-toggle').onclick = () => $('lan-manual-form').classList.toggle('hidden');
+  $('btn-lan-manual-add').onclick = () => {
+    const ip = ($('lan-manual-ip').value || '').trim();
+    const port = parseInt($('lan-manual-port').value || '45889', 10) || 45889;
+    const name = ($('lan-manual-name').value || '').trim();
+    if (!ip) { showToast('Masukkan alamat IP tujuan'); return; }
+    send({ cmd: 'lan_add_manual_peer', ip, port, name: name || undefined });
+    state.lan.selectedPeerKey = `${ip}:${port}`;
+    $('lan-manual-ip').value = '';
+    $('lan-manual-name').value = '';
+    $('lan-manual-form').classList.add('hidden');
+  };
+  $('btn-lan-insert-url').onclick = () => {
+    const tab = getActiveTab();
+    if (!tab || !tab.url || tab.url.startsWith('phy://')) {
+      showToast('Tidak ada URL web aktif');
+      return;
+    }
+    const ta = $('lan-note-input');
+    ta.value = ta.value ? `${ta.value}\n${tab.url}` : tab.url;
+    ta.focus();
+  };
+  $('btn-lan-send-note').onclick = () => {
+    const peer = getSelectedLanPeer();
+    if (!peer) { showToast('Pilih perangkat tujuan dulu'); return; }
+    const text = ($('lan-note-input').value || '').trim();
+    if (!text) { showToast('Tulis catatan dulu'); return; }
+    send({ cmd: 'lan_send_note', target_ip: peer.ip, target_port: peer.tcp_port, target_name: peer.name, text });
+    $('lan-note-input').value = '';
+  };
+  $('btn-lan-send-file').onclick = () => {
+    const peer = getSelectedLanPeer();
+    if (!peer) { showToast('Pilih perangkat tujuan dulu'); return; }
+    send({ cmd: 'lan_pick_and_send_file', target_ip: peer.ip, target_port: peer.tcp_port, target_name: peer.name });
+  };
+  function sendBrowserFileToPeer(file, peer) {
+    if (file.size > 35 * 1024 * 1024) {
+      showToast('Untuk file > 35 MB, gunakan tombol "📎 Kirim Video / Gambar / File" agar streaming langsung dari disk');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const res = String(reader.result || '');
+      const b64 = res.includes(',') ? res.split(',')[1] : res;
+      send({
+        cmd: 'lan_send_bytes',
+        target_ip: peer.ip,
+        target_port: peer.tcp_port,
+        target_name: peer.name,
+        filename: file.name || `image_${Date.now()}.png`,
+        data_b64: b64,
+      });
+    };
+    reader.readAsDataURL(file);
+  }
+  $('lan-note-input').addEventListener('paste', (e) => {
+    const files = e.clipboardData && e.clipboardData.files;
+    if (files && files.length > 0) {
+      const peer = getSelectedLanPeer();
+      if (!peer) { showToast('Pilih perangkat tujuan dulu'); return; }
+      e.preventDefault();
+      for (const f of files) sendBrowserFileToPeer(f, peer);
+    }
+  });
+  const lanComp = $('lan-composer');
+  lanComp.addEventListener('dragover', (e) => { e.preventDefault(); lanComp.classList.add('drag-over'); });
+  lanComp.addEventListener('dragleave', () => lanComp.classList.remove('drag-over'));
+  lanComp.addEventListener('drop', (e) => {
+    e.preventDefault();
+    lanComp.classList.remove('drag-over');
+    const files = e.dataTransfer && e.dataTransfer.files;
+    if (files && files.length > 0) {
+      const peer = getSelectedLanPeer();
+      if (!peer) { showToast('Pilih perangkat tujuan dulu'); return; }
+      for (const f of files) sendBrowserFileToPeer(f, peer);
+    }
+  });
 
   // Vault UI actions
   $('vault-search').oninput = renderVault;
@@ -1485,6 +2028,8 @@
     } else if (event.type === 'edit_bookmark') {
       openEditBookmarkModal(event.bookmark);
     } else if (event.type === 'network_adapters') {
+      activeAdapters = event.adapters || [];
+      renderIpPill();
       const sel = $('set-vpn-adapter');
       if (sel) {
         const current = state.settings.vpn_adapter || '';
@@ -1507,6 +2052,28 @@
         }
         sel.value = current;
       }
+    } else if (event.type === 'edit_profile') {
+      const prof = event.profile;
+      if (prof) {
+        state.editingProfileId = prof.id;
+        state.selectedEmoji = prof.icon ?? '';
+        state.selectedColor = prof.color;
+        $('pm-name').value = prof.name;
+        openOverlay('profile-modal');
+      }
+    } else if (event.type === 'confirm_delete_profile') {
+      openDeleteProfileModal(event.profile);
+    } else if (event.type === 'lan_sync') {
+      state.lan.device_name = event.device_name || '';
+      state.lan.tcp_port = event.tcp_port || 45889;
+      state.lan.has_pin = !!event.has_pin;
+      state.lan.peers = event.peers || [];
+      state.lan.items = event.items || [];
+      if (event.unread && state.overlay !== 'lan') {
+        state.lan.unread = true;
+        $('lan-unread-dot').classList.remove('hidden');
+      }
+      if (state.overlay === 'lan') renderLanPanel();
     } else if (event.type === 'toast') {
       showToast(event.message || '');
     }

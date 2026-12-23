@@ -38,6 +38,8 @@ pub struct TabInfo {
     pub is_sleeping: bool,
     #[serde(default)]
     pub is_isolated: bool,
+    #[serde(default)]
+    pub is_pinned: bool,
     #[serde(default = "default_zoom")]
     pub zoom_level: f64,
     pub last_active_at: i64,
@@ -124,6 +126,10 @@ pub struct BrowserSettings {
     pub proxy_server: String,
     #[serde(default)]
     pub vpn_adapter: String,
+    #[serde(default)]
+    pub lan_device_name: String,
+    #[serde(default)]
+    pub lan_pin: String,
 }
 
 fn default_theme() -> String {
@@ -170,6 +176,8 @@ impl Default for BrowserSettings {
             region: default_region(),
             proxy_server: String::new(),
             vpn_adapter: String::new(),
+            lan_device_name: String::new(),
+            lan_pin: String::new(),
         }
     }
 }
@@ -240,6 +248,12 @@ pub enum ShellCommand {
     DeleteProfile {
         profile_id: String,
     },
+    ReorderProfiles {
+        profile_ids: Vec<String>,
+    },
+    ShowProfileMenu {
+        profile_id: String,
+    },
     ClearProfileData {
         profile_id: String,
     },
@@ -264,6 +278,15 @@ pub enum ShellCommand {
         tab_id: String,
     },
     CloseTab {
+        tab_id: String,
+    },
+    TogglePinTab {
+        tab_id: String,
+    },
+    ReorderTabs {
+        tab_ids: Vec<String>,
+    },
+    ShowTabMenu {
         tab_id: String,
     },
     SleepTab {
@@ -343,4 +366,65 @@ pub enum ShellCommand {
     SetVpnAdapterMetric {
         adapter_name: String,
     },
+    // LAN Share (Notes, Images, Videos, Files)
+    LanRefreshPeers,
+    LanAddManualPeer {
+        ip: String,
+        port: Option<u16>,
+        name: Option<String>,
+    },
+    LanSendNote {
+        target_ip: String,
+        target_port: u16,
+        target_name: String,
+        text: String,
+    },
+    LanPickAndSendFile {
+        target_ip: String,
+        target_port: u16,
+        target_name: String,
+    },
+    LanSendBytes {
+        target_ip: String,
+        target_port: u16,
+        target_name: String,
+        filename: String,
+        data_b64: String,
+    },
+    LanOpenPath {
+        path: String,
+    },
+    LanDeleteItem {
+        item_id: String,
+    },
+    LanClearItems,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LanPeer {
+    pub id: String,
+    pub name: String,
+    pub ip: String,
+    pub tcp_port: u16,
+    #[serde(default)]
+    pub is_manual: bool,
+    pub last_seen: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LanItem {
+    pub id: String,
+    pub direction: String, // "in" | "out"
+    pub kind: String,      // "note" | "image" | "video" | "file"
+    pub peer_name: String,
+    pub peer_ip: String,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub filename: String,
+    #[serde(default)]
+    pub file_path: String,
+    #[serde(default)]
+    pub size_bytes: u64,
+    pub created_at: String,
 }

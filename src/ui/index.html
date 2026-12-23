@@ -22,6 +22,10 @@
 
       <div class="rail-spacer"></div>
 
+      <button class="rail-btn" id="btn-open-lan" title="LAN Share — Kirim Note, Gambar, Video & File (1 Jaringan)" style="position:relative">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2L11 13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+        <span class="rail-unread-dot hidden" id="lan-unread-dot"></span>
+      </button>
       <button class="rail-btn" id="btn-open-vault" title="Password Vault (AES-256)">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="M10.85 12.15 19 4"/><path d="m18 5 2 2"/><path d="m15 8 2 2"/></svg>
       </button>
@@ -155,7 +159,7 @@
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
           </button>
           <select id="region-select" class="region-select" title="Lokasi / Region Browser (Geolocation, Timezone & Bahasa)">
-            <option value="auto">🌐 Auto</option>
+            <option value="auto">📍 Auto</option>
             <option value="JP">🇯🇵 Japan</option>
             <option value="ID">🇮🇩 Indonesia</option>
             <option value="SG">🇸🇬 Singapore</option>
@@ -165,9 +169,10 @@
             <option value="KR">🇰🇷 Korea</option>
             <option value="AU">🇦🇺 Australia</option>
           </select>
-          <button class="ip-pill" id="btn-ip-check" title="IP Publik & Lokasi Terdeteksi — Klik untuk cek ulang">
-            <span id="ip-flag">🌐</span>
-            <span id="ip-value">Cek IP...</span>
+          <button class="ip-pill" id="btn-ip-check" title="Status IP & Lokasi — Klik untuk salin IP">
+            <span id="ip-flag" class="ip-icon"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg></span>
+            <span id="ip-value">--</span>
+            <span class="vpn-tag hidden" id="ip-vpn-tag">VPN</span>
           </button>
           <button class="ram-pill" id="btn-ram-monitor" title="Memori PhyBrowser — Klik untuk tidurkan tab latar belakang">
             <span class="ram-dot" id="ram-dot"></span>
@@ -342,6 +347,55 @@
               </select>
             </div>
             <div class="cards-list" id="history-list"></div>
+          </div>
+        </section>
+
+        <!-- 4b. LAN Note & File Share View -->
+        <section class="internal-view hidden" id="view-lan">
+          <div class="panel-container">
+            <div class="panel-header">
+              <div>
+                <h2>📡 LAN Note &amp; File Share</h2>
+                <p class="panel-sub" id="lan-identity-sub">Perangkat ini: -- • Kirim teks, link, gambar &amp; video dalam 1 jaringan Wi-Fi/LAN/Tailscale</p>
+              </div>
+              <div class="panel-header-actions">
+                <button class="btn-ghost" id="btn-lan-refresh">🔄 Scan</button>
+                <button class="btn-danger-sm" id="btn-lan-clear">Bersihkan</button>
+                <button class="btn-close-panel" data-close-overlay>✕</button>
+              </div>
+            </div>
+
+            <div class="lan-config-row">
+              <input type="text" id="lan-dev-name" class="panel-search" placeholder="Nama Perangkat Ini (misal: PC-Purbo)" />
+              <input type="password" id="lan-pin-input" class="panel-search" placeholder="PIN Keamanan (opsional)" style="max-width:190px" />
+              <button class="btn-ghost-sm" id="btn-lan-save-id">Simpan Identitas</button>
+            </div>
+
+            <div class="lan-peers-box">
+              <div class="lan-peers-head">
+                <span class="field-label" style="margin:0">Perangkat Terdeteksi di Jaringan</span>
+                <button class="mini-action accent" id="btn-lan-manual-toggle">+ Tambah IP Manual / Tailscale</button>
+              </div>
+              <div class="lan-manual-form hidden" id="lan-manual-form">
+                <input type="text" id="lan-manual-ip" class="panel-search" placeholder="IP Tujuan (misal: 192.168.1.15 atau 100.x.x.x)" />
+                <input type="number" id="lan-manual-port" class="panel-select" value="45889" style="width:90px" />
+                <input type="text" id="lan-manual-name" class="panel-search" placeholder="Nama (opsional)" style="max-width:160px" />
+                <button class="btn-primary-sm" id="btn-lan-manual-add">Tambah</button>
+              </div>
+              <div class="lan-peers-list" id="lan-peers-list"></div>
+            </div>
+
+            <div class="lan-composer" id="lan-composer">
+              <textarea id="lan-note-input" class="lan-textarea" rows="3" placeholder="Tulis catatan, tempel link, atau tekan Ctrl+V / seret gambar ke sini..."></textarea>
+              <div class="lan-composer-actions">
+                <button class="btn-ghost-sm" id="btn-lan-insert-url">🔗 Sisipkan URL Tab Aktif</button>
+                <button class="btn-ghost-sm" id="btn-lan-send-file">📎 Kirim Video / Gambar / File</button>
+                <div style="flex:1"></div>
+                <button class="btn-primary" id="btn-lan-send-note">🚀 Kirim Note</button>
+              </div>
+            </div>
+
+            <div class="cards-list" id="lan-items-list"></div>
           </div>
         </section>
 
@@ -536,6 +590,34 @@
               <div style="flex:1"></div>
               <button class="btn-ghost" data-close-overlay>Batal</button>
               <button class="btn-primary" id="bmm-save">Simpan</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 9. Safety Confirm Delete Profile Modal -->
+        <section class="internal-view modal-backdrop hidden" id="view-delete-profile-modal">
+          <div class="modal-card danger-modal">
+            <div class="panel-header">
+              <h3>⚠️ Hapus Profil Permanen</h3>
+              <button class="btn-close-panel" data-close-overlay>✕</button>
+            </div>
+            <div class="modal-body">
+              <div class="danger-warning-box">
+                Kamu akan memusnahkan profil <strong id="dpm-profile-name"></strong> beserta <strong>SELURUH DATA</strong> di dalamnya:
+                <ul>
+                  <li>Semua tab &amp; pinned apps di profil ini</li>
+                  <li>Semua sesi login, cookie &amp; cache akun</li>
+                  <li>Semua bookmark, riwayat, dan password tersimpan milik profil ini</li>
+                </ul>
+                Tindakan ini <strong>tidak dapat dibatalkan</strong>.
+              </div>
+              <label class="field-label">Ketik kata <code>delete</code> untuk konfirmasi:</label>
+              <input type="text" id="dpm-confirm-input" class="panel-search" placeholder="Ketik delete di sini..." autocomplete="off" />
+            </div>
+            <div class="modal-footer">
+              <div style="flex:1"></div>
+              <button class="btn-ghost" data-close-overlay>Batal</button>
+              <button class="btn-danger-solid" id="dpm-confirm-btn" disabled>Musnahkan Profil</button>
             </div>
           </div>
         </section>

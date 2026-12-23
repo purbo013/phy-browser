@@ -43,6 +43,10 @@ impl Storage {
         }
     }
 
+    pub fn base_dir(&self) -> &std::path::Path {
+        &self.base_dir
+    }
+
     pub fn shell_data_dir(&self) -> PathBuf {
         let dir = self.base_dir.join("shell_ui");
         let _ = fs::create_dir_all(&dir);
@@ -285,6 +289,7 @@ impl Storage {
             is_loading: false,
             is_sleeping: false,
             is_isolated: false,
+            is_pinned: false,
             zoom_level: 1.0,
             last_active_at: Utc::now().timestamp(),
             created_at: now,
