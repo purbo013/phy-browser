@@ -100,6 +100,10 @@ pub struct BrowserSettings {
     pub adblock_enabled: bool,
     #[serde(default = "default_auto_sleep")]
     pub auto_sleep_minutes: u32,
+    #[serde(default = "default_max_active_tabs")]
+    pub max_active_tabs: u32,
+    #[serde(default = "default_max_active_profiles")]
+    pub max_active_profiles: u32,
     #[serde(default)]
     pub sidebar_collapsed: bool,
     #[serde(default = "default_true")]
@@ -125,7 +129,13 @@ fn default_true() -> bool {
     true
 }
 fn default_auto_sleep() -> u32 {
-    30
+    10
+}
+fn default_max_active_tabs() -> u32 {
+    5
+}
+fn default_max_active_profiles() -> u32 {
+    2
 }
 
 impl Default for BrowserSettings {
@@ -135,7 +145,9 @@ impl Default for BrowserSettings {
             tab_layout: default_tab_layout(),
             search_engine: default_search_engine(),
             adblock_enabled: true,
-            auto_sleep_minutes: 30,
+            auto_sleep_minutes: 10,
+            max_active_tabs: 5,
+            max_active_profiles: 2,
             sidebar_collapsed: false,
             restore_session: true,
             ask_save_password: true,

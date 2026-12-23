@@ -5,7 +5,9 @@ use windows::Win32::Foundation::CloseHandle;
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
-use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+use windows::Win32::System::ProcessStatus::{
+    GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
+};
 use windows::Win32::System::Threading::{
     OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ,
 };
@@ -18,25 +20,32 @@ pub struct RamStats {
     pub process_count: u32,
 }
 
-fn process_working_set_bytes(pid: u32) -> u64 {
+/// Reads the process's PrivateUsage (Private Bytes, excluding shared DLLs like msedge.dll
+/// so multi-process WebView2 memory is not double-counted).
+fn process_private_bytes(pid: u32) -> u64 {
     unsafe {
         let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, false, pid)
         else {
             return 0;
         };
-        let mut pmc = PROCESS_MEMORY_COUNTERS::default();
-        pmc.cb = size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
-        let ok = GetProcessMemoryInfo(handle, &mut pmc, pmc.cb).is_ok();
+        let mut pmc_ex = PROCESS_MEMORY_COUNTERS_EX::default();
+        pmc_ex.cb = size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+        let ok = GetProcessMemoryInfo(
+            handle,
+            (&mut pmc_ex as *mut PROCESS_MEMORY_COUNTERS_EX).cast::<PROCESS_MEMORY_COUNTERS>(),
+            pmc_ex.cb,
+        )
+        .is_ok();
         let _ = CloseHandle(handle);
         if ok {
-            pmc.WorkingSetSize as u64
+            pmc_ex.PrivateUsage as u64
         } else {
             0
         }
     }
 }
 
-/// Measures the Working Set RAM of the PhyBrowser main process plus all
+/// Measures the private RAM of the PhyBrowser main process plus all
 /// descendant child processes (WebView2 renderer, GPU, network, etc.).
 pub fn measure_browser_ram() -> RamStats {
     let root_pid = std::process::id();
@@ -76,13 +85,13 @@ pub fn measure_browser_ram() -> RamStats {
         }
     }
 
-    let shell_bytes = process_working_set_bytes(root_pid);
+    let shell_bytes = process_private_bytes(root_pid);
     let mut webview_bytes: u64 = 0;
     let mut count: u32 = 1;
 
     for &pid in &visited {
         if pid != root_pid {
-            let b = process_working_set_bytes(pid);
+            let b = process_private_bytes(pid);
             if b > 0 {
                 webview_bytes += b;
                 count += 1;

@@ -21,7 +21,8 @@ use tao::{
 use uuid::Uuid;
 use wry::{
     dpi::{LogicalPosition, LogicalSize as WryLogicalSize},
-    Rect, WebContext, WebView, WebViewBuilder,
+    MemoryUsageLevel, Rect, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows,
+    WebViewExtWindows,
 };
 
 use crate::crypto::generate_strong_password;
@@ -46,8 +47,10 @@ struct BrowserApp {
     passwords: Vec<PasswordEntry>,
     pending_password: Option<PendingPasswordPrompt>,
     layout: ViewportLayout,
-    // Isolated WebView2 environments keyed by profile_id (or isolated tab's own profile_id)
+    // Isolated WebView2 environments keyed by session_id (LRU-capped for low RAM)
     web_contexts: HashMap<String, WebContext>,
+    // LRU order of session_ids (most recently used at back)
+    session_lru: Vec<String>,
     // Active (non-sleeping) child WebViews keyed by tab_id
     tab_webviews: HashMap<String, WebView>,
     last_sleep_check: Instant,
@@ -72,6 +75,7 @@ impl BrowserApp {
                 content_visible: false,
             },
             web_contexts: HashMap::new(),
+            session_lru: Vec::new(),
             tab_webviews: HashMap::new(),
             last_sleep_check: Instant::now(),
             last_ram_check: Instant::now() - Duration::from_secs(10),
@@ -168,6 +172,80 @@ impl BrowserApp {
         }
     }
 
+    fn touch_session_lru(&mut self, session_key: &str) {
+        self.session_lru.retain(|k| k != session_key);
+        self.session_lru.push(session_key.to_string());
+    }
+
+    /// Evicts oldest inactive WebViews and WebContexts when exceeding configured RAM caps
+    /// so having 20 profiles x 20 tabs never bloats memory.
+    fn enforce_memory_caps(&mut self) {
+        let active_tab_id = self.state.active_tab_id.clone();
+        let active_session = active_tab_id
+            .as_ref()
+            .and_then(|aid| self.state.tabs.iter().find(|t| &t.id == aid))
+            .map(|t| {
+                if t.session_id.is_empty() {
+                    format!("prof_{}", t.profile_id)
+                } else {
+                    t.session_id.clone()
+                }
+            });
+
+        // 1. Cap simultaneous active WebViews (tabs)
+        let max_tabs = self.state.settings.max_active_tabs.max(1) as usize;
+        if self.tab_webviews.len() > max_tabs {
+            let mut candidates: Vec<(String, i64)> = self
+                .state
+                .tabs
+                .iter()
+                .filter(|t| {
+                    Some(t.id.as_str()) != active_tab_id.as_deref()
+                        && self.tab_webviews.contains_key(&t.id)
+                })
+                .map(|t| (t.id.clone(), t.last_active_at))
+                .collect();
+            // Oldest first
+            candidates.sort_by_key(|x| x.1);
+            let excess = self.tab_webviews.len().saturating_sub(max_tabs);
+            for (tid, _) in candidates.into_iter().take(excess) {
+                self.sleep_tab(&tid);
+            }
+        }
+
+        // 2. Cap simultaneous active WebContexts (profiles/sessions)
+        let max_profiles = self.state.settings.max_active_profiles.max(1) as usize;
+        while self.web_contexts.len() > max_profiles {
+            let victim = self
+                .session_lru
+                .iter()
+                .find(|s| Some(s.as_str()) != active_session.as_deref())
+                .cloned();
+            let Some(victim_key) = victim else { break };
+
+            // Sleep all tabs belonging to this evicted session first
+            let tabs_to_sleep: Vec<String> = self
+                .state
+                .tabs
+                .iter()
+                .filter(|t| {
+                    let sk = if t.session_id.is_empty() {
+                        format!("prof_{}", t.profile_id)
+                    } else {
+                        t.session_id.clone()
+                    };
+                    sk == victim_key && self.tab_webviews.contains_key(&t.id)
+                })
+                .map(|t| t.id.clone())
+                .collect();
+            for tid in tabs_to_sleep {
+                self.sleep_tab(&tid);
+            }
+            self.web_contexts.remove(&victim_key);
+            self.session_lru.retain(|k| k != &victim_key);
+        }
+    }
+
     fn ensure_tab_webview(
         &mut self,
         window: &Window,
@@ -179,15 +257,17 @@ impl BrowserApp {
         if tab.url.starts_with("phy://") {
             return;
         }
-        if self.tab_webviews.contains_key(tab_id) {
-            return;
-        }
-
         let session_key = if tab.session_id.is_empty() {
             format!("tab_{}", tab.id)
         } else {
             tab.session_id.clone()
         };
+        self.touch_session_lru(&session_key);
+
+        if self.tab_webviews.contains_key(tab_id) {
+            return;
+        }
+
         let session_dir = self.storage.session_data_dir(&session_key);
         let init_js = tab_init_script(&tab.id, self.state.settings.adblock_enabled);
         let rect = self.content_rect();
@@ -208,6 +288,7 @@ impl BrowserApp {
             .with_visible(false)
             .with_url(&tab.url)
             .with_devtools(true)
+            .with_additional_browser_args("--disable-gpu-shader-disk-cache --renderer-process-limit=4")
             .with_initialization_script(&init_js)
             .with_ipc_handler(move |req| {
                 let _ = p_ipc.send_event(UserEvent::TabIpc(req.body().to_string()));
@@ -243,6 +324,7 @@ impl BrowserApp {
         if self.layout.content_visible {
             if let Some(ref aid) = active_id {
                 self.ensure_tab_webview(window, proxy, aid);
+                self.enforce_memory_caps();
             }
         }
 
@@ -251,8 +333,10 @@ impl BrowserApp {
             if show {
                 let _ = wv.set_bounds(rect);
                 let _ = wv.set_visible(true);
+                let _ = wv.set_memory_usage_level(MemoryUsageLevel::Normal);
             } else {
                 let _ = wv.set_visible(false);
+                let _ = wv.set_memory_usage_level(MemoryUsageLevel::Low);
             }
         }
     }
@@ -1055,6 +1139,7 @@ fn main() -> wry::Result<()> {
     let shell_wv = WebViewBuilder::with_web_context(&mut shell_context)
         .with_html(&shell_html)
         .with_devtools(true)
+        .with_additional_browser_args("--disable-gpu-shader-disk-cache --renderer-process-limit=2")
         .with_ipc_handler(move |req| {
             let _ = shell_proxy.send_event(UserEvent::ShellIpc(req.body().to_string()));
         })

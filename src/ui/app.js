@@ -12,7 +12,9 @@
       tab_layout: 'vertical',
       search_engine: 'google',
       adblock_enabled: true,
-      auto_sleep_minutes: 30,
+      auto_sleep_minutes: 10,
+      max_active_tabs: 5,
+      max_active_profiles: 2,
       sidebar_collapsed: false,
       restore_session: true,
       ask_save_password: true,
@@ -643,7 +645,9 @@
     $('set-adblock').checked = !!state.settings.adblock_enabled;
     $('set-save-pw').checked = !!state.settings.ask_save_password;
     $('set-restore').checked = !!state.settings.restore_session;
-    $('set-autosleep').value = state.settings.auto_sleep_minutes ?? 30;
+    $('set-autosleep').value = state.settings.auto_sleep_minutes ?? 10;
+    $('set-max-tabs').value = state.settings.max_active_tabs ?? 5;
+    $('set-max-profiles').value = state.settings.max_active_profiles ?? 2;
   }
 
   function pushSettingsUpdate() {
@@ -657,6 +661,8 @@
       ask_save_password: $('set-save-pw').checked,
       restore_session: $('set-restore').checked,
       auto_sleep_minutes: Math.max(0, parseInt($('set-autosleep').value || '0', 10)),
+      max_active_tabs: Math.max(1, parseInt($('set-max-tabs').value || '5', 10)),
+      max_active_profiles: Math.max(1, parseInt($('set-max-profiles').value || '2', 10)),
     };
     send({ cmd: 'update_settings', settings: updated });
     showToast('Pengaturan disimpan');
@@ -949,7 +955,7 @@
   $('hist-search').oninput = renderHistory;
   $('hist-profile-filter').onchange = renderHistory;
   $('btn-clear-history').onclick = () => { send({ cmd: 'clear_history' }); showToast('Riwayat dihapus'); };
-  ['set-theme', 'set-tab-layout', 'set-search-engine', 'set-adblock', 'set-save-pw', 'set-restore', 'set-autosleep'].forEach((id) => {
+  ['set-theme', 'set-tab-layout', 'set-search-engine', 'set-adblock', 'set-save-pw', 'set-restore', 'set-autosleep', 'set-max-tabs', 'set-max-profiles'].forEach((id) => {
     $(id).onchange = pushSettingsUpdate;
   });
   $('btn-clear-profile-data').onclick = () => {

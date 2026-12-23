@@ -394,6 +394,20 @@
               </div>
               <div class="setting-row">
                 <div>
+                  <div class="setting-title">Maksimal Tab Aktif Bersamaan</div>
+                  <div class="setting-desc">Tab di atas batas ini otomatis tidur (💤) agar RAM tetap hemat meski punya ratusan tab</div>
+                </div>
+                <input type="number" id="set-max-tabs" class="panel-select" min="1" max="30" style="width:90px" />
+              </div>
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Maksimal Profil Aktif di RAM</div>
+                  <div class="setting-desc">Profil lama otomatis di-unload dari RAM saat pindah profil (login tetap aman di disk)</div>
+                </div>
+                <input type="number" id="set-max-profiles" class="panel-select" min="1" max="10" style="width:90px" />
+              </div>
+              <div class="setting-row">
+                <div>
                   <div class="setting-title">Bersihkan Data Sesi Profil Aktif</div>
                   <div class="setting-desc">Hapus cookie, login, dan cache untuk profil yang sedang dipilih</div>
                 </div>
