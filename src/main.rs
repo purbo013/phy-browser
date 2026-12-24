@@ -28,7 +28,7 @@ use tao::{
 };
 use uuid::Uuid;
 use wry::{
-    dpi::{LogicalPosition, LogicalSize as WryLogicalSize},
+    dpi::{PhysicalPosition as WryPhysicalPosition, PhysicalSize as WryPhysicalSize},
     MemoryUsageLevel, Rect, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows,
     WebViewExtWindows,
 };
@@ -87,6 +87,7 @@ struct BrowserApp {
     passwords: Vec<PasswordEntry>,
     pending_password: Option<PendingPasswordPrompt>,
     layout: ViewportLayout,
+    layout_pending_resize: bool,
     // Isolated WebView2 environments keyed by session_id (LRU-capped for low RAM)
     web_contexts: HashMap<String, WebContext>,
     // LRU order of session_ids (most recently used at back)
@@ -130,10 +131,13 @@ impl BrowserApp {
             layout: ViewportLayout {
                 x: 288.0,
                 y: 50.0,
-                width: 992.0,
-                height: 750.0,
+                width: 1052.0,
+                height: 790.0,
+                vw: 0.0,
+                vh: 0.0,
                 content_visible: false,
             },
+            layout_pending_resize: false,
             web_contexts: HashMap::new(),
             session_lru: Vec::new(),
             tab_webviews: HashMap::new(),
@@ -237,6 +241,27 @@ impl BrowserApp {
 
     fn mark_dirty(&mut self) {
         self.state_dirty = true;
+    }
+
+    fn apply_rename_tab(&mut self, shell_wv: &WebView, tab_id: &str, title: &str) {
+        let clean = title.trim().to_string();
+        if let Some(tab) = self.state.tabs.iter_mut().find(|t| t.id == tab_id) {
+            if clean.is_empty() {
+                tab.custom_title = None;
+                if tab.url == "phy://newtab" {
+                    tab.title = "New Tab".to_string();
+                } else if let Some(wv) = self.tab_webviews.get(tab_id) {
+                    let _ = wv.evaluate_script(
+                        "window.ipc && window.ipc.postMessage(JSON.stringify({type:'title',title:document.title}));",
+                    );
+                }
+            } else {
+                tab.custom_title = Some(clean.clone());
+                tab.title = clean;
+            }
+        }
+        self.mark_dirty();
+        self.push_tabs_state(shell_wv);
     }
 
     fn save_all(&mut self) {
@@ -360,14 +385,50 @@ impl BrowserApp {
         }
     }
 
-    fn content_rect(&self) -> Rect {
-        Rect {
-            position: LogicalPosition::new(self.layout.x, self.layout.y).into(),
-            size: WryLogicalSize::new(
-                self.layout.width.max(1.0),
-                self.layout.height.max(1.0),
-            )
-            .into(),
+    fn content_physical_bounds(&self, window: &Window) -> Option<(i32, i32, i32, i32)> {
+        let (cw, ch) = window_client_physical_size(window);
+        compute_content_physical_bounds(
+            &self.layout,
+            cw,
+            ch,
+            window.scale_factor(),
+            self.layout_pending_resize,
+        )
+    }
+
+    fn content_rect(&self, window: &Window) -> Rect {
+        if let Some((x, y, w, h)) = self.content_physical_bounds(window) {
+            Rect {
+                position: WryPhysicalPosition::new(x, y).into(),
+                size: WryPhysicalSize::new(w, h).into(),
+            }
+        } else {
+            let scale = window.scale_factor().max(0.5);
+            Rect {
+                position: WryPhysicalPosition::new(
+                    (self.layout.x * scale).round() as i32,
+                    (self.layout.y * scale).round() as i32,
+                )
+                .into(),
+                size: WryPhysicalSize::new(
+                    (self.layout.width.max(1.0) * scale).round() as i32,
+                    (self.layout.height.max(1.0) * scale).round() as i32,
+                )
+                .into(),
+            }
+        }
+    }
+
+    fn notify_active_webview_moved(&self, shell_wv: &WebView) {
+        unsafe {
+            let _ = shell_wv.controller().NotifyParentWindowPositionChanged();
+        }
+        if let Some(ref aid) = self.state.active_tab_id {
+            if let Some(wv) = self.tab_webviews.get(aid) {
+                unsafe {
+                    let _ = wv.controller().NotifyParentWindowPositionChanged();
+                }
+            }
         }
     }
 
@@ -478,7 +539,7 @@ impl BrowserApp {
             init_js.push('\n');
             init_js.push_str(&ext_js);
         }
-        let rect = self.content_rect();
+        let rect = self.content_rect(window);
 
         let effective_proxy = self.effective_proxy_server();
         let web_context = self
@@ -524,6 +585,10 @@ impl BrowserApp {
             });
 
         if let Ok(wv) = builder.build_as_child(window) {
+            ensure_clipsiblings(&wv);
+            if let Some((x, y, w, h)) = self.content_physical_bounds(window) {
+                apply_webview_physical_bounds(&wv, x, y, w, h, None);
+            }
             let _ = wv.zoom(tab.zoom_level);
             attach_webview_context_menu(&wv, tab.id.clone(), proxy.clone());
             self.tab_webviews.insert(tab.id.clone(), wv);
@@ -536,7 +601,6 @@ impl BrowserApp {
 
     fn sync_webview_visibility_and_bounds(&mut self, window: &Window, proxy: &EventLoopProxy<UserEvent>) {
         let active_id = self.state.active_tab_id.clone();
-        let rect = self.content_rect();
 
         if self.layout.content_visible {
             if let Some(ref aid) = active_id {
@@ -545,10 +609,15 @@ impl BrowserApp {
             }
         }
 
+        let phys_bounds = self.content_physical_bounds(window);
+
         for (tid, wv) in &self.tab_webviews {
             let show = self.layout.content_visible && Some(tid.as_str()) == active_id.as_deref();
             if show {
-                let _ = wv.set_bounds(rect);
+                if let Some((x, y, w, h)) = phys_bounds {
+                    let hwnd_top = windows::Win32::UI::WindowsAndMessaging::HWND_TOP;
+                    apply_webview_physical_bounds(wv, x, y, w, h, Some(hwnd_top));
+                }
                 let _ = wv.set_visible(true);
                 let _ = wv.set_memory_usage_level(MemoryUsageLevel::Normal);
             } else {
@@ -771,6 +840,7 @@ impl BrowserApp {
     ) {
         match cmd {
             ShellCommand::Init => {
+                sync_shell_webview_bounds(window, shell_wv);
                 self.push_state(shell_wv);
                 self.sync_webview_visibility_and_bounds(window, proxy);
                 self.push_ram_stats(shell_wv, true);
@@ -798,39 +868,38 @@ impl BrowserApp {
                 }
             }
             ShellCommand::RenameTab { tab_id, title } => {
-                let clean = title.trim().to_string();
-                if let Some(tab) = self.state.tabs.iter_mut().find(|t| t.id == tab_id) {
-                    if clean.is_empty() {
-                        tab.custom_title = None;
-                        if tab.url == "phy://newtab" {
-                            tab.title = "New Tab".to_string();
-                        } else if let Some(wv) = self.tab_webviews.get(&tab_id) {
-                            let _ = wv.evaluate_script(
-                                "window.ipc && window.ipc.postMessage(JSON.stringify({type:'title',title:document.title}));",
-                            );
-                        }
-                    } else {
-                        tab.custom_title = Some(clean.clone());
-                        tab.title = clean;
-                    }
-                }
-                self.save_all();
-                self.push_state(shell_wv);
+                self.apply_rename_tab(shell_wv, &tab_id, &title);
             }
             ShellCommand::UpdateLayout {
                 x,
                 y,
                 width,
                 height,
+                vw,
+                vh,
                 content_visible,
             } => {
-                self.layout = ViewportLayout {
-                    x,
-                    y,
-                    width,
-                    height,
-                    content_visible,
-                };
+                if vw > 0.0 && vh > 0.0 {
+                    self.layout = ViewportLayout {
+                        x,
+                        y,
+                        width,
+                        height,
+                        vw,
+                        vh,
+                        content_visible,
+                    };
+                    self.layout_pending_resize = false;
+                } else if width > 0.0 && height > 0.0 {
+                    self.layout.x = x;
+                    self.layout.y = y;
+                    self.layout.width = width;
+                    self.layout.height = height;
+                    self.layout.content_visible = content_visible;
+                    self.layout_pending_resize = false;
+                } else {
+                    self.layout.content_visible = content_visible;
+                }
                 self.sync_webview_visibility_and_bounds(window, proxy);
             }
             ShellCommand::SwitchProfile { profile_id } => {
@@ -1488,6 +1557,7 @@ impl BrowserApp {
             }
             ShellCommand::UpdateSettings { settings } => {
                 let region_changed = self.state.settings.region != settings.region;
+                let theme_changed = self.state.settings.theme != settings.theme;
                 let new_region = settings.region.clone();
                 if let Ok(mut g) = self.vpn_adapter_shared.write() {
                     *g = settings.vpn_adapter.clone();
@@ -1496,6 +1566,9 @@ impl BrowserApp {
                 self.lan_share
                     .update_identity(&settings.lan_device_name, &settings.lan_pin);
                 self.state.settings = settings;
+                if theme_changed {
+                    let _ = shell_wv.set_background_color(shell_bg_for_theme(&self.state.settings.theme));
+                }
                 self.save_all();
                 self.push_state(shell_wv);
                 self.push_lan_state(shell_wv, false);
@@ -1900,6 +1973,171 @@ impl BrowserApp {
     }
 }
 
+fn compute_content_physical_bounds(
+    layout: &ViewportLayout,
+    client_w: i32,
+    client_h: i32,
+    scale_factor: f64,
+    pending_resize: bool,
+) -> Option<(i32, i32, i32, i32)> {
+    if client_w <= 0 || client_h <= 0 {
+        return None;
+    }
+    let scale = scale_factor.max(0.5);
+    let use_ratio = !pending_resize && layout.vw > 0.0 && layout.vh > 0.0;
+
+    let (px, py) = if use_ratio {
+        (
+            ((layout.x / layout.vw) * client_w as f64).round() as i32,
+            ((layout.y / layout.vh) * client_h as f64).round() as i32,
+        )
+    } else {
+        (
+            (layout.x * scale).round() as i32,
+            (layout.y * scale).round() as i32,
+        )
+    };
+
+    let right_flush = layout.vw <= 0.0 || (layout.x + layout.width) >= (layout.vw - 1.5);
+    let bottom_flush = layout.vh <= 0.0 || (layout.y + layout.height) >= (layout.vh - 1.5);
+
+    let pr = if right_flush {
+        client_w
+    } else if use_ratio {
+        (((layout.x + layout.width) / layout.vw) * client_w as f64).round() as i32
+    } else {
+        ((layout.x + layout.width) * scale).round() as i32
+    };
+
+    let pb = if bottom_flush {
+        client_h
+    } else if use_ratio {
+        (((layout.y + layout.height) / layout.vh) * client_h as f64).round() as i32
+    } else {
+        ((layout.y + layout.height) * scale).round() as i32
+    };
+
+    let px = px.clamp(0, (client_w - 1).max(0));
+    let py = py.clamp(0, (client_h - 1).max(0));
+    let pw = (pr - px).max(1);
+    let ph = (pb - py).max(1);
+    Some((px, py, pw, ph))
+}
+
+fn on_main_window_geometry_changed(
+    window: &Window,
+    shell_wv: &WebView,
+    app: &mut BrowserApp,
+    proxy: &EventLoopProxy<UserEvent>,
+) {
+    if window.is_minimized() {
+        return;
+    }
+    sync_shell_webview_bounds(window, shell_wv);
+    app.layout_pending_resize = true;
+    app.sync_webview_visibility_and_bounds(window, proxy);
+    let _ = shell_wv.evaluate_script(
+        "window.__PHY_SYNC_LAYOUT__ && window.__PHY_SYNC_LAYOUT__();",
+    );
+}
+
+fn shell_bg_for_theme(theme: &str) -> (u8, u8, u8, u8) {
+    if theme.eq_ignore_ascii_case("light") {
+        (241, 245, 249, 255)
+    } else {
+        (11, 13, 18, 255)
+    }
+}
+
+fn window_client_physical_size(window: &Window) -> (i32, i32) {
+    use windows::Win32::Foundation::{HWND, RECT};
+    use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
+
+    let mut rc = RECT::default();
+    let ok = unsafe { GetClientRect(HWND(window.hwnd() as _), &mut rc).is_ok() };
+    if ok {
+        (rc.right - rc.left, rc.bottom - rc.top)
+    } else {
+        let sz = window.inner_size();
+        (sz.width as i32, sz.height as i32)
+    }
+}
+
+/// Ensures `WS_CLIPSIBLINGS` is set on a child `WRY_WEBVIEW` container HWND so sibling
+/// WebViews (`shell_wv` and `tab_wv`) never paint over or steal hit-testing from each other.
+fn ensure_clipsiblings(wv: &WebView) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongW, SetWindowLongW, SetWindowPos, GWL_STYLE, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+        SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_CLIPSIBLINGS,
+    };
+
+    unsafe {
+        let mut container_hwnd = HWND::default();
+        if wv.controller().ParentWindow(&mut container_hwnd).is_ok() && !container_hwnd.is_invalid()
+        {
+            let style = GetWindowLongW(container_hwnd, GWL_STYLE);
+            let clip = WS_CLIPSIBLINGS.0 as i32;
+            if (style & clip) == 0 {
+                let _ = SetWindowLongW(container_hwnd, GWL_STYLE, style | clip);
+                let _ = SetWindowPos(
+                    container_hwnd,
+                    HWND::default(),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            }
+        }
+    }
+}
+
+/// Synchronously sizes the WebView2 container HWND first (without `SWP_ASYNCWINDOWPOS`),
+/// then updates `ICoreWebView2Controller::SetBounds` so Chromium's widget never clips or lags
+/// behind the parent container on maximize, fullscreen, or DPI changes.
+fn apply_webview_physical_bounds(
+    wv: &WebView,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    z_insert_after: Option<windows::Win32::Foundation::HWND>,
+) {
+    use windows::Win32::Foundation::{HWND, RECT};
+    use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER};
+
+    let w = width.max(1);
+    let h = height.max(1);
+    let controller = wv.controller();
+    unsafe {
+        let mut container_hwnd = HWND::default();
+        if controller.ParentWindow(&mut container_hwnd).is_ok() && !container_hwnd.is_invalid() {
+            let (hwnd_after, flags) = match z_insert_after {
+                Some(after) => (after, SWP_NOACTIVATE),
+                None => (HWND::default(), SWP_NOACTIVATE | SWP_NOZORDER),
+            };
+            let _ = SetWindowPos(container_hwnd, hwnd_after, x, y, w, h, flags);
+        }
+        let _ = controller.SetBounds(RECT {
+            left: 0,
+            top: 0,
+            right: w,
+            bottom: h,
+        });
+        let _ = controller.NotifyParentWindowPositionChanged();
+    }
+}
+
+fn sync_shell_webview_bounds(window: &Window, shell_wv: &WebView) {
+    let (cw, ch) = window_client_physical_size(window);
+    if cw > 0 && ch > 0 {
+        let hwnd_bottom = windows::Win32::UI::WindowsAndMessaging::HWND_BOTTOM;
+        apply_webview_physical_bounds(shell_wv, 0, 0, cw, ch, Some(hwnd_bottom));
+    }
+}
+
 fn build_shell_html() -> String {
     let html = include_str!("ui/index.html");
     let css = include_str!("ui/styles.css");
@@ -1943,14 +2181,22 @@ fn main() -> wry::Result<()> {
     if let Some(proxy_val) = app.effective_proxy_server() {
         shell_args.push_str(&format!(" --proxy-server={proxy_val}"));
     }
+    let (init_cw, init_ch) = window_client_physical_size(&window);
     let shell_wv = WebViewBuilder::with_web_context(&mut shell_context)
+        .with_bounds(Rect {
+            position: WryPhysicalPosition::new(0, 0).into(),
+            size: WryPhysicalSize::new(init_cw.max(1), init_ch.max(1)).into(),
+        })
         .with_html(&shell_html)
+        .with_background_color(shell_bg_for_theme(&app.state.settings.theme))
         .with_devtools(true)
         .with_additional_browser_args(&shell_args)
         .with_ipc_handler(move |req| {
             let _ = shell_proxy.send_event(UserEvent::ShellIpc(req.body().to_string()));
         })
-        .build(&window)?;
+        .build_as_child(&window)?;
+    ensure_clipsiblings(&shell_wv);
+    sync_shell_webview_bounds(&window, &shell_wv);
 
     // Floating glassmorphism context menu window (built lazily on first right-click so startup never blocks)
     let ctx_window = WindowBuilder::new()
@@ -1965,6 +2211,7 @@ fn main() -> wry::Result<()> {
         .expect("Failed to create context menu window");
 
     let mut ctx_wv: Option<WebView> = None;
+    let mut pending_ctx_payload: Option<Value> = None;
     let mut last_state_save = Instant::now();
     let mut last_blocker_save = Instant::now();
 
@@ -2173,6 +2420,7 @@ fn main() -> wry::Result<()> {
                         "has_lan_peers": has_lan_peers,
                     });
                     if ctx_wv.is_none() {
+                        pending_ctx_payload = Some(payload.clone());
                         let ctx_html = include_str!("ui/context_menu.html");
                         let ctx_proxy = proxy.clone();
                         match WebViewBuilder::with_web_context(&mut shell_context)
@@ -2186,22 +2434,30 @@ fn main() -> wry::Result<()> {
                             Ok(wv) => ctx_wv = Some(wv),
                             Err(e) => logger::log_error("CTX_WEBVIEW", &format!("{e:?}")),
                         }
-                    }
-                    let js = format!(
-                        "window.__PHY_SHOW_CTX__ && window.__PHY_SHOW_CTX__({payload});"
-                    );
-                    if let Some(wv) = &ctx_wv {
+                    } else if let Some(wv) = &ctx_wv {
+                        let js = format!(
+                            "window.__PHY_SHOW_CTX__ && window.__PHY_SHOW_CTX__({payload});"
+                        );
                         let _ = wv.evaluate_script(&js);
                     }
                 }
                 UserEvent::CtxIpc(raw) => {
                     if let Ok(val) = serde_json::from_str::<Value>(&raw) {
                         let cmd = val.get("cmd").and_then(|v| v.as_str()).unwrap_or("");
-                        if cmd == "close" {
+                        if cmd == "ready" {
+                            if let Some(payload) = pending_ctx_payload.take() {
+                                if let Some(wv) = &ctx_wv {
+                                    let js = format!(
+                                        "window.__PHY_SHOW_CTX__ && window.__PHY_SHOW_CTX__({payload});"
+                                    );
+                                    let _ = wv.evaluate_script(&js);
+                                }
+                            }
+                        } else if cmd == "close" {
                             ctx_window.set_visible(false);
                         } else if cmd == "resize" {
-                            let w = val.get("width").and_then(|v| v.as_f64()).unwrap_or(280.0).clamp(240.0, 360.0);
-                            let h = val.get("height").and_then(|v| v.as_f64()).unwrap_or(300.0).clamp(100.0, 720.0);
+                            let w = val.get("width").and_then(|v| v.as_f64()).unwrap_or(280.0).clamp(220.0, 360.0);
+                            let h = val.get("height").and_then(|v| v.as_f64()).unwrap_or(300.0).clamp(80.0, 720.0);
                             let sx = val.get("screen_x").and_then(|v| v.as_i64()).unwrap_or(200) as i32;
                             let sy = val.get("screen_y").and_then(|v| v.as_i64()).unwrap_or(200) as i32;
                             let scale = window.scale_factor();
@@ -2367,6 +2623,13 @@ fn main() -> wry::Result<()> {
                 ctx_window.set_visible(false);
             }
             Event::WindowEvent {
+                window_id,
+                event: WindowEvent::Focused(true),
+                ..
+            } if window_id == window.id() => {
+                ctx_window.set_visible(false);
+            }
+            Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
@@ -2378,12 +2641,104 @@ fn main() -> wry::Result<()> {
                 *control_flow = ControlFlow::Exit;
             }
             Event::WindowEvent {
-                event: WindowEvent::Resized(_),
+                window_id,
+                event: WindowEvent::Resized(size),
                 ..
-            } => {
-                // ResizeObserver in shell UI will send updated exact viewport bounds
+            } if window_id == window.id() => {
+                if size.width > 0 && size.height > 0 {
+                    on_main_window_geometry_changed(&window, &shell_wv, &mut app, &proxy);
+                }
+            }
+            Event::WindowEvent {
+                window_id,
+                event: WindowEvent::ScaleFactorChanged { .. },
+                ..
+            } if window_id == window.id() => {
+                on_main_window_geometry_changed(&window, &shell_wv, &mut app, &proxy);
+            }
+            Event::WindowEvent {
+                window_id,
+                event: WindowEvent::Moved(_),
+                ..
+            } if window_id == window.id() => {
+                app.notify_active_webview_moved(&shell_wv);
             }
             _ => {}
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_bounds_minimized_returns_none() {
+        let layout = ViewportLayout {
+            x: 288.0,
+            y: 82.0,
+            width: 1052.0,
+            height: 758.0,
+            vw: 1340.0,
+            vh: 840.0,
+            content_visible: true,
+        };
+        assert_eq!(compute_content_physical_bounds(&layout, 0, 0, 1.25, false), None);
+    }
+
+    #[test]
+    fn test_bounds_125_dpi_maximized_fills_right_and_bottom() {
+        let layout = ViewportLayout {
+            x: 288.0,
+            y: 82.0,
+            width: 1248.0,
+            height: 711.6,
+            vw: 1536.0,
+            vh: 793.6,
+            content_visible: true,
+        };
+        let (x, y, w, h) =
+            compute_content_physical_bounds(&layout, 1920, 992, 1.25, false).unwrap();
+        assert_eq!(x, 360);
+        assert!((102..=103).contains(&y));
+        assert_eq!(x + w, 1920);
+        assert_eq!(y + h, 992);
+    }
+
+    #[test]
+    fn test_bounds_fractional_175_dpi_snaps_flush_with_no_gap() {
+        // 1920 / 1.75 = 1097.1428... CSS px; rounded/subpixel rect.width leaves < 1.5px
+        let layout = ViewportLayout {
+            x: 288.0,
+            y: 82.0,
+            width: 809.0,
+            height: 500.0,
+            vw: 1097.14,
+            vh: 582.86,
+            content_visible: true,
+        };
+        let (x, y, w, h) =
+            compute_content_physical_bounds(&layout, 1920, 1020, 1.75, false).unwrap();
+        assert_eq!(x + w, 1920);
+        assert_eq!(y + h, 1020);
+    }
+
+    #[test]
+    fn test_bounds_pending_resize_immediately_stretches_to_new_client_size() {
+        // Window just maximized from 1675x1050 to 1920x992 before shell IPC arrived
+        let stale_layout = ViewportLayout {
+            x: 288.0,
+            y: 82.0,
+            width: 1052.0,
+            height: 758.0,
+            vw: 1340.0,
+            vh: 840.0,
+            content_visible: true,
+        };
+        let (x, y, w, h) =
+            compute_content_physical_bounds(&stale_layout, 1920, 992, 1.25, true).unwrap();
+        assert_eq!((x, y), (360, 103));
+        assert_eq!(x + w, 1920);
+        assert_eq!(y + h, 992);
+    }
 }

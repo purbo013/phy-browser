@@ -177,16 +177,32 @@
   function syncViewportLayout() {
     const host = $('viewport-host');
     if (!host) return;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    if (vw <= 0 || vh <= 0) return;
     const rect = host.getBoundingClientRect();
     send({
       cmd: 'update_layout',
-      x: Math.round(rect.left),
-      y: Math.round(rect.top),
-      width: Math.max(0, Math.round(rect.width)),
-      height: Math.max(0, Math.round(rect.height)),
+      x: rect.left,
+      y: rect.top,
+      width: Math.max(0, rect.width),
+      height: Math.max(0, rect.height),
+      vw,
+      vh,
       content_visible: isContentVisible(),
     });
   }
+
+  let _layoutRaf = 0;
+  function scheduleViewportLayoutSync() {
+    syncViewportLayout();
+    if (_layoutRaf) cancelAnimationFrame(_layoutRaf);
+    _layoutRaf = requestAnimationFrame(() => {
+      _layoutRaf = 0;
+      syncViewportLayout();
+    });
+  }
+  window.__PHY_SYNC_LAYOUT__ = scheduleViewportLayoutSync;
 
   function openOverlay(name) {
     state.overlay = name;
@@ -359,6 +375,9 @@
     const displayTabs = [...pinnedTabs, ...normalTabs];
 
     $('tabs-count-label').textContent = `TABS (${displayTabs.length})`;
+    if (state.renamingTabId && document.querySelector('#tab-list .tab-rename-inline')) {
+      return;
+    }
     const list = $('tab-list');
     list.innerHTML = '';
 
@@ -497,6 +516,7 @@
         e.stopPropagation();
         send({ cmd: 'show_tab_menu', tab_id: t.id });
       };
+      item.dataset.tabId = t.id;
       item.ondblclick = (e) => {
         if (e.target.closest('.tab-close')) return;
         e.stopPropagation();
@@ -520,6 +540,9 @@
       ...profileTabs.filter((t) => !t.is_pinned),
     ];
     const list = $('htab-list');
+    if (state.renamingTabId && list.querySelector('.tab-rename-inline')) {
+      return;
+    }
     list.innerHTML = '';
 
     let draggingHTabId = null;
@@ -568,6 +591,7 @@
         e.stopPropagation();
         send({ cmd: 'show_tab_menu', tab_id: t.id });
       };
+      item.dataset.tabId = t.id;
       item.ondblclick = (e) => {
         if (e.target.closest('.htab-close')) return;
         e.stopPropagation();
@@ -679,7 +703,7 @@
   }
 
   function renderOverlays() {
-    const views = ['view-newtab', 'view-vault', 'view-bookmarks', 'view-history', 'view-lan', 'view-ext', 'view-blocker', 'view-settings', 'view-profile-modal', 'view-cmd-palette', 'view-bookmark-modal', 'view-delete-profile-modal', 'view-switch-profile-modal', 'view-rename-tab-modal'];
+    const views = ['view-newtab', 'view-vault', 'view-bookmarks', 'view-history', 'view-lan', 'view-ext', 'view-blocker', 'view-settings', 'view-profile-modal', 'view-cmd-palette', 'view-bookmark-modal', 'view-delete-profile-modal', 'view-switch-profile-modal'];
     for (const v of views) $(v).classList.add('hidden');
 
     // Rail active states
@@ -731,9 +755,6 @@
     } else if (state.overlay === 'switch-profile-modal') {
       $('view-switch-profile-modal').classList.remove('hidden');
       setTimeout(() => $('spm-confirm-btn').focus(), 20);
-    } else if (state.overlay === 'rename-tab-modal') {
-      $('view-rename-tab-modal').classList.remove('hidden');
-      setTimeout(() => { $('rtm-title').focus(); $('rtm-title').select(); }, 20);
     } else {
       const tab = getActiveTab();
       if (!tab || !tab.url || tab.url.startsWith('phy://')) {
@@ -778,15 +799,36 @@
   }
   setInterval(updateClock, 15000);
 
+  function renderProfileFilterMenu(containerId, itemsList, selectedId, onSelect) {
+    const nav = $(containerId);
+    if (!nav) return;
+    const visibleProfiles = state.profiles.filter((p) => !p.is_ephemeral);
+    const validIds = new Set(['all', ...visibleProfiles.map((p) => p.id)]);
+    const activeId = validIds.has(selectedId) ? selectedId : 'all';
+
+    nav.innerHTML = '';
+    const mkBtn = (id, iconHtml, label, count) => {
+      const btn = document.createElement('button');
+      btn.className = 'settings-nav-btn' + (activeId === id ? ' active' : '');
+      btn.innerHTML = `${iconHtml}<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(label)}</span><span class="prof-menu-count">${count}</span>`;
+      btn.onclick = () => onSelect(id);
+      nav.appendChild(btn);
+    };
+
+    mkBtn('all', '<span>🌐</span>', 'Semua Profil', itemsList.length);
+    for (const p of visibleProfiles) {
+      const count = itemsList.filter((it) => it.profile_id === p.id).length;
+      mkBtn(p.id, getProfileIconHtml(p), p.name, count);
+    }
+  }
+
   function renderVault() {
     const q = ($('vault-search').value || '').toLowerCase();
-    const filterSel = $('vault-profile-filter');
-    const currentFilter = filterSel.value || 'all';
-    filterSel.innerHTML = '<option value="all">Semua Profil</option>' +
-      state.profiles.filter((p) => !p.is_ephemeral)
-        .map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(getProfileDisplayIcon(p))} ${escapeHtml(p.name)}</option>`)
-        .join('');
-    filterSel.value = currentFilter;
+    const currentFilter = state.vaultFilter || 'all';
+    renderProfileFilterMenu('vault-profile-menu', state.passwords, currentFilter, (id) => {
+      state.vaultFilter = id;
+      renderVault();
+    });
 
     // Also populate add-password profile dropdown
     const formProf = $('pw-form-profile');
@@ -1248,12 +1290,12 @@
 
   function renderBookmarks() {
     const q = ($('bm-search').value || '').toLowerCase();
-    const filterSel = $('bm-profile-filter');
-    const currentFilter = filterSel.value || 'all';
+    const currentFilter = state.bmFilter || 'all';
     const visibleProfiles = state.profiles.filter((p) => !p.is_ephemeral);
-    filterSel.innerHTML = '<option value="all">Semua Profil</option>' +
-      visibleProfiles.map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(getProfileDisplayIcon(p))} ${escapeHtml(p.name)}</option>`).join('');
-    filterSel.value = currentFilter;
+    renderProfileFilterMenu('bm-profile-menu', state.bookmarks, currentFilter, (id) => {
+      state.bmFilter = id;
+      renderBookmarks();
+    });
 
     const formProf = $('bm-form-profile');
     formProf.innerHTML = visibleProfiles
@@ -1349,12 +1391,11 @@
 
   function renderHistory() {
     const q = ($('hist-search').value || '').toLowerCase();
-    const filterSel = $('hist-profile-filter');
-    const currentFilter = filterSel.value || 'all';
-    const visibleProfiles = state.profiles.filter((p) => !p.is_ephemeral);
-    filterSel.innerHTML = '<option value="all">Semua Profil</option>' +
-      visibleProfiles.map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(getProfileDisplayIcon(p))} ${escapeHtml(p.name)}</option>`).join('');
-    filterSel.value = currentFilter;
+    const currentFilter = state.histFilter || 'all';
+    renderProfileFilterMenu('hist-profile-menu', state.history, currentFilter, (id) => {
+      state.histFilter = id;
+      renderHistory();
+    });
 
     const items = state.history.filter((h) => {
       if (currentFilter !== 'all' && h.profile_id !== currentFilter) return false;
@@ -1707,28 +1748,54 @@
     showToast('Bookmark dihapus');
   };
 
-  // Rename Tab modal
+  // Inline Tab Rename (no overlay, no blank screen, no extra window)
   function openRenameTabModal(tabId, currentTitle) {
+    document.querySelectorAll('.tab-rename-inline').forEach((el) => el.blur());
+    const tabEl = document.querySelector(`[data-tab-id="${CSS.escape(tabId)}"]`);
+    if (!tabEl) return;
+    const titleEl = tabEl.querySelector('.tab-title') || tabEl.querySelector('.htab-title');
+    if (!titleEl) return;
+
     state.renamingTabId = tabId;
-    $('rtm-title').value = currentTitle || '';
-    openOverlay('rename-tab-modal');
+    const prevDraggable = tabEl.draggable;
+    tabEl.draggable = false;
+    const inp = document.createElement('input');
+    inp.type = 'text';
+    inp.className = 'tab-rename-inline';
+    inp.value = currentTitle || '';
+    inp.placeholder = 'Kosong = Auto';
+    titleEl.replaceWith(inp);
+
+    let finished = false;
+    const finish = (save) => {
+      if (finished) return;
+      finished = true;
+      state.renamingTabId = null;
+      tabEl.draggable = prevDraggable;
+      if (save) {
+        const nextTitle = (inp.value || '').trim();
+        if (nextTitle !== (currentTitle || '').trim() || nextTitle === '') {
+          send({ cmd: 'rename_tab', tab_id: tabId, title: nextTitle });
+          showToast(nextTitle ? 'Nama tab diperbarui' : 'Nama tab dikembalikan ke otomatis');
+        } else {
+          renderAll();
+        }
+      } else {
+        renderAll();
+      }
+    };
+
+    inp.onclick = (e) => e.stopPropagation();
+    inp.ondblclick = (e) => e.stopPropagation();
+    inp.onmousedown = (e) => e.stopPropagation();
+    inp.onkeydown = (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+      else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+    };
+    inp.onblur = () => finish(true);
+    setTimeout(() => { inp.focus(); inp.select(); }, 10);
   }
-  $('rtm-save').onclick = () => {
-    if (!state.renamingTabId) return;
-    const title = ($('rtm-title').value || '').trim();
-    send({ cmd: 'rename_tab', tab_id: state.renamingTabId, title });
-    state.renamingTabId = null;
-    closeOverlay();
-    showToast(title ? 'Nama tab diperbarui' : 'Nama tab dikembalikan ke otomatis');
-  };
-  $('rtm-reset').onclick = () => {
-    if (!state.renamingTabId) return;
-    send({ cmd: 'rename_tab', tab_id: state.renamingTabId, title: '' });
-    state.renamingTabId = null;
-    closeOverlay();
-    showToast('Nama tab dikembalikan ke otomatis');
-  };
-  $('rtm-title').onkeydown = (e) => { if (e.key === 'Enter') $('rtm-save').click(); };
 
   // Drag & drop URL from Omnibox (or external) onto Bookmark Bar
   $('omnibox-sec').addEventListener('dragstart', (e) => {
@@ -2009,6 +2076,11 @@
   $('btn-ram-monitor').onclick = () => { send({ cmd: 'sleep_inactive_tabs' }); };
 
   document.querySelectorAll('[data-close-overlay]').forEach((b) => (b.onclick = closeOverlay));
+  document.querySelectorAll('.modal-backdrop').forEach((bd) => {
+    bd.addEventListener('click', (e) => {
+      if (e.target === bd) closeOverlay();
+    });
+  });
 
   // Save Password Banner actions
   $('sp-toggle-vis').onclick = () => {
@@ -2176,7 +2248,6 @@
 
   // Vault UI actions
   $('vault-search').oninput = renderVault;
-  $('vault-profile-filter').onchange = renderVault;
   $('btn-add-pw').onclick = () => {
     state.editingPasswordId = null;
     $('pw-form-domain').value = '';
@@ -2224,7 +2295,6 @@
 
   // Bookmarks / History / Settings listeners
   $('bm-search').oninput = renderBookmarks;
-  $('bm-profile-filter').onchange = renderBookmarks;
   $('btn-add-bm').onclick = () => {
     const tab = getActiveTab();
     if (tab && tab.url && !tab.url.startsWith('phy://')) {
@@ -2251,7 +2321,6 @@
   };
 
   $('hist-search').oninput = renderHistory;
-  $('hist-profile-filter').onchange = renderHistory;
   $('btn-clear-history').onclick = () => { send({ cmd: 'clear_history' }); showToast('Riwayat dihapus'); };
   ['set-theme', 'set-tab-layout', 'set-bookmarks-bar', 'set-homepage', 'set-default-zoom', 'set-region', 'set-vpn-adapter', 'set-proxy', 'set-search-engine', 'set-adblock', 'set-dnt', 'set-save-pw', 'set-clear-history-exit', 'set-restore', 'set-autosleep', 'set-max-tabs', 'set-max-profiles'].forEach((id) => {
     $(id).onchange = pushSettingsUpdate;
@@ -2333,9 +2402,16 @@
   });
 
   // Resize observer to keep native WebView2 child bounds pixel-perfect!
-  const ro = new ResizeObserver(() => syncViewportLayout());
+  const ro = new ResizeObserver(() => scheduleViewportLayoutSync());
   ro.observe($('viewport-host'));
-  window.addEventListener('resize', syncViewportLayout);
+  ro.observe(document.documentElement);
+  const sidebarEl = $('tab-sidebar');
+  if (sidebarEl) {
+    sidebarEl.addEventListener('transitionend', (e) => {
+      if (e.propertyName === 'width') scheduleViewportLayoutSync();
+    });
+  }
+  window.addEventListener('resize', scheduleViewportLayoutSync);
 
   // ---- Rust -> Shell Event Receiver ----
   window.__PHY_RECEIVE__ = function (event) {

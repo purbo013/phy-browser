@@ -128,11 +128,11 @@ pub fn set_clipboard_text(text: &str) {
 
 pub fn show_native_bookmark_menu(hwnd_raw: isize) -> u32 {
     use windows::core::w;
-    use windows::Win32::Foundation::{HWND, POINT};
+    use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
     use windows::Win32::UI::WindowsAndMessaging::{
-        AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, SetForegroundWindow,
+        AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, PostMessageW, SetForegroundWindow,
         TrackPopupMenu, MF_SEPARATOR, MF_STRING, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-        TPM_TOPALIGN,
+        TPM_TOPALIGN, WM_NULL,
     };
 
     unsafe {
@@ -158,17 +158,18 @@ pub fn show_native_bookmark_menu(hwnd_raw: isize) -> u32 {
             None,
         );
         let _ = DestroyMenu(hmenu);
+        let _ = PostMessageW(hwnd, WM_NULL, WPARAM(0), LPARAM(0));
         cmd.0 as u32
     }
 }
 
 pub fn show_native_profile_menu(hwnd_raw: isize, can_delete: bool) -> u32 {
     use windows::core::w;
-    use windows::Win32::Foundation::{HWND, POINT};
+    use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
     use windows::Win32::UI::WindowsAndMessaging::{
-        AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, SetForegroundWindow,
+        AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, PostMessageW, SetForegroundWindow,
         TrackPopupMenu, MF_GRAYED, MF_SEPARATOR, MF_STRING, TPM_LEFTALIGN, TPM_RETURNCMD,
-        TPM_RIGHTBUTTON, TPM_TOPALIGN,
+        TPM_RIGHTBUTTON, TPM_TOPALIGN, WM_NULL,
     };
 
     unsafe {
@@ -198,17 +199,18 @@ pub fn show_native_profile_menu(hwnd_raw: isize, can_delete: bool) -> u32 {
             None,
         );
         let _ = DestroyMenu(hmenu);
+        let _ = PostMessageW(hwnd, WM_NULL, WPARAM(0), LPARAM(0));
         cmd.0 as u32
     }
 }
 
 pub fn show_native_tab_menu(hwnd_raw: isize, is_pinned: bool, can_sleep: bool) -> u32 {
     use windows::core::w;
-    use windows::Win32::Foundation::{HWND, POINT};
+    use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
     use windows::Win32::UI::WindowsAndMessaging::{
-        AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, SetForegroundWindow,
+        AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, PostMessageW, SetForegroundWindow,
         TrackPopupMenu, MF_GRAYED, MF_SEPARATOR, MF_STRING, TPM_LEFTALIGN, TPM_RETURNCMD,
-        TPM_RIGHTBUTTON, TPM_TOPALIGN,
+        TPM_RIGHTBUTTON, TPM_TOPALIGN, WM_NULL,
     };
 
     unsafe {
@@ -248,6 +250,7 @@ pub fn show_native_tab_menu(hwnd_raw: isize, is_pinned: bool, can_sleep: bool) -
             None,
         );
         let _ = DestroyMenu(hmenu);
+        let _ = PostMessageW(hwnd, WM_NULL, WPARAM(0), LPARAM(0));
         cmd.0 as u32
     }
 }

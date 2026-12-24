@@ -57,7 +57,7 @@ html, body {
 .hidden { display: none !important; }
 
 .app-shell {
-  display: flex; width: 100vw; height: 100vh; overflow: hidden;
+  display: flex; width: 100%; height: 100%; overflow: hidden;
 }
 
 /* ---- Profile Rail (Shift-style) ---- */
@@ -289,7 +289,7 @@ html, body {
 
 /* ---- Main Column & Horizontal Tabbar & Topbar ---- */
 .main-area {
-  flex: 1; display: flex; flex-direction: column; min-width: 0; height: 100vh;
+  flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100%;
 }
 .horizontal-tabbar {
   height: 40px; flex-shrink: 0;
@@ -665,6 +665,13 @@ html, body {
   background: var(--accent-soft); color: var(--text-primary);
   border-color: var(--accent);
 }
+.prof-menu-count {
+  margin-left: auto; font-size: 11px; padding: 1px 6px; border-radius: 99px;
+  background: var(--bg-input); color: var(--text-muted); font-weight: 700;
+}
+.settings-nav-btn.active .prof-menu-count {
+  background: var(--accent); color: #fff;
+}
 .settings-content { min-width: 0; }
 .settings-pane.hidden { display: none; }
 .settings-section-label {
@@ -813,6 +820,12 @@ html, body {
 .ctx-item.danger { color: #f87171; }
 .ctx-item.danger:hover { background: rgba(239, 68, 68, 0.16); }
 .ctx-sep { height: 1px; background: var(--border); margin: 3px 6px; }
+.tab-rename-inline {
+  width: 100%; min-width: 70px; background: var(--bg-input);
+  border: 1px solid var(--accent); border-radius: 5px;
+  color: var(--text-primary); font-size: 12px; font-weight: 600;
+  padding: 2px 6px; outline: none;
+}
 
 /* LAN Share Panel */
 .lan-config-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }

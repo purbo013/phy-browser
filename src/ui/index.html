@@ -270,28 +270,30 @@
               <button class="btn-ghost-sm" id="btn-regen-pw">🔄 Acak Lagi</button>
             </div>
 
-            <div class="panel-toolbar">
-              <input type="text" id="vault-search" class="panel-search" placeholder="Cari domain, username, atau profil..." />
-              <select id="vault-profile-filter" class="panel-select">
-                <option value="all">Semua Profil</option>
-              </select>
-            </div>
+            <div class="settings-shell">
+              <nav class="settings-nav" id="vault-profile-menu"></nav>
+              <div class="settings-content">
+                <div class="panel-toolbar">
+                  <input type="text" id="vault-search" class="panel-search" placeholder="Cari domain, username, atau profil..." />
+                </div>
 
-            <div class="add-pw-form hidden" id="add-pw-form">
-              <div class="form-grid">
-                <input type="text" id="pw-form-domain" placeholder="Domain (misal: github.com)" />
-                <input type="text" id="pw-form-username" placeholder="Username / Email" />
-                <input type="text" id="pw-form-password" placeholder="Password" />
-                <select id="pw-form-profile"></select>
-              </div>
-              <div class="form-actions">
-                <button class="btn-ghost-sm" id="pw-form-gen">⚡ Buat Password Kuat</button>
-                <button class="btn-ghost-sm" id="pw-form-cancel">Batal</button>
-                <button class="btn-primary-sm" id="pw-form-save">Simpan ke Vault</button>
+                <div class="add-pw-form hidden" id="add-pw-form">
+                  <div class="form-grid">
+                    <input type="text" id="pw-form-domain" placeholder="Domain (misal: github.com)" />
+                    <input type="text" id="pw-form-username" placeholder="Username / Email" />
+                    <input type="text" id="pw-form-password" placeholder="Password" />
+                    <select id="pw-form-profile"></select>
+                  </div>
+                  <div class="form-actions">
+                    <button class="btn-ghost-sm" id="pw-form-gen">⚡ Buat Password Kuat</button>
+                    <button class="btn-ghost-sm" id="pw-form-cancel">Batal</button>
+                    <button class="btn-primary-sm" id="pw-form-save">Simpan ke Vault</button>
+                  </div>
+                </div>
+
+                <div class="cards-list" id="vault-list"></div>
               </div>
             </div>
-
-            <div class="cards-list" id="vault-list"></div>
           </div>
         </section>
 
@@ -308,24 +310,26 @@
                 <button class="btn-close-panel" data-close-overlay>✕</button>
               </div>
             </div>
-            <div class="panel-toolbar">
-              <input type="text" id="bm-search" class="panel-search" placeholder="Cari bookmark..." />
-              <select id="bm-profile-filter" class="panel-select">
-                <option value="all">Semua Profil</option>
-              </select>
-            </div>
-            <div class="add-pw-form hidden" id="add-bm-form">
-              <div class="form-grid">
-                <input type="text" id="bm-form-title" placeholder="Judul (misal: Dashboard Kerja)" />
-                <input type="text" id="bm-form-url" placeholder="URL (misal: https://github.com)" />
-                <select id="bm-form-profile"></select>
+            <div class="settings-shell">
+              <nav class="settings-nav" id="bm-profile-menu"></nav>
+              <div class="settings-content">
+                <div class="panel-toolbar">
+                  <input type="text" id="bm-search" class="panel-search" placeholder="Cari bookmark..." />
+                </div>
+                <div class="add-pw-form hidden" id="add-bm-form">
+                  <div class="form-grid">
+                    <input type="text" id="bm-form-title" placeholder="Judul (misal: Dashboard Kerja)" />
+                    <input type="text" id="bm-form-url" placeholder="URL (misal: https://github.com)" />
+                    <select id="bm-form-profile"></select>
+                  </div>
+                  <div class="form-actions">
+                    <button class="btn-ghost-sm" id="bm-form-cancel">Batal</button>
+                    <button class="btn-primary-sm" id="bm-form-save">Simpan Bookmark</button>
+                  </div>
+                </div>
+                <div class="cards-list" id="bookmarks-list"></div>
               </div>
-              <div class="form-actions">
-                <button class="btn-ghost-sm" id="bm-form-cancel">Batal</button>
-                <button class="btn-primary-sm" id="bm-form-save">Simpan Bookmark</button>
-              </div>
             </div>
-            <div class="cards-list" id="bookmarks-list"></div>
           </div>
         </section>
 
@@ -342,13 +346,15 @@
                 <button class="btn-close-panel" data-close-overlay>✕</button>
               </div>
             </div>
-            <div class="panel-toolbar">
-              <input type="text" id="hist-search" class="panel-search" placeholder="Cari riwayat..." />
-              <select id="hist-profile-filter" class="panel-select">
-                <option value="all">Semua Profil</option>
-              </select>
+            <div class="settings-shell">
+              <nav class="settings-nav" id="hist-profile-menu"></nav>
+              <div class="settings-content">
+                <div class="panel-toolbar">
+                  <input type="text" id="hist-search" class="panel-search" placeholder="Cari riwayat..." />
+                </div>
+                <div class="cards-list" id="history-list"></div>
+              </div>
             </div>
-            <div class="cards-list" id="history-list"></div>
           </div>
         </section>
 
@@ -850,27 +856,6 @@
               <div style="flex:1"></div>
               <button class="btn-ghost" data-close-overlay>Batal</button>
               <button class="btn-primary" id="spm-confirm-btn">Ya, Pindah Profil</button>
-            </div>
-          </div>
-        </section>
-
-        <!-- 11. Rename Tab Modal -->
-        <section class="internal-view modal-backdrop hidden" id="view-rename-tab-modal">
-          <div class="modal-card">
-            <div class="panel-header">
-              <h3>✏️ Rename Tab</h3>
-              <button class="btn-close-panel" data-close-overlay>✕</button>
-            </div>
-            <div class="modal-body">
-              <label class="field-label">Nama Tab Kustom</label>
-              <input type="text" id="rtm-title" class="panel-search" placeholder="Masukkan nama tab sesuai kebutuhan..." />
-              <p class="panel-sub" style="margin-top:6px;">Kosongkan atau klik <b>Reset Auto</b> untuk kembali mengikuti judul asli halaman web.</p>
-            </div>
-            <div class="modal-footer">
-              <button class="btn-ghost-sm" id="rtm-reset">Reset Auto</button>
-              <div style="flex:1"></div>
-              <button class="btn-ghost" data-close-overlay>Batal</button>
-              <button class="btn-primary" id="rtm-save">Simpan</button>
             </div>
           </div>
         </section>

@@ -232,6 +232,10 @@ pub struct ViewportLayout {
     pub y: f64,
     pub width: f64,
     pub height: f64,
+    #[serde(default)]
+    pub vw: f64,
+    #[serde(default)]
+    pub vh: f64,
     pub content_visible: bool,
 }
 
@@ -244,6 +248,10 @@ pub enum ShellCommand {
         y: f64,
         width: f64,
         height: f64,
+        #[serde(default)]
+        vw: f64,
+        #[serde(default)]
+        vh: f64,
         content_visible: bool,
     },
     // Profiles
