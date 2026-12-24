@@ -208,6 +208,7 @@ impl Storage {
                     PinnedApp {
                         id: Uuid::new_v4().to_string(),
                         title: "Google".to_string(),
+                        custom_title: None,
                         url: "https://www.google.com".to_string(),
                         icon: "🔍".to_string(),
                         session_id: format!("app_{}", Uuid::new_v4().simple()),
@@ -215,6 +216,7 @@ impl Storage {
                     PinnedApp {
                         id: Uuid::new_v4().to_string(),
                         title: "Gmail".to_string(),
+                        custom_title: None,
                         url: "https://mail.google.com".to_string(),
                         icon: "✉️".to_string(),
                         session_id: format!("app_{}", Uuid::new_v4().simple()),
@@ -222,12 +224,14 @@ impl Storage {
                     PinnedApp {
                         id: Uuid::new_v4().to_string(),
                         title: "YouTube".to_string(),
+                        custom_title: None,
                         url: "https://www.youtube.com".to_string(),
                         icon: "▶️".to_string(),
                         session_id: format!("app_{}", Uuid::new_v4().simple()),
                     },
                 ],
                 blocker_enabled: true,
+                pin_hash: None,
                 created_at: now.clone(),
             },
             Profile {
@@ -240,6 +244,7 @@ impl Storage {
                     PinnedApp {
                         id: Uuid::new_v4().to_string(),
                         title: "Gmail Work".to_string(),
+                        custom_title: None,
                         url: "https://mail.google.com".to_string(),
                         icon: "📧".to_string(),
                         session_id: format!("app_{}", Uuid::new_v4().simple()),
@@ -247,6 +252,7 @@ impl Storage {
                     PinnedApp {
                         id: Uuid::new_v4().to_string(),
                         title: "GitHub".to_string(),
+                        custom_title: None,
                         url: "https://github.com".to_string(),
                         icon: "🐙".to_string(),
                         session_id: format!("app_{}", Uuid::new_v4().simple()),
@@ -254,12 +260,14 @@ impl Storage {
                     PinnedApp {
                         id: Uuid::new_v4().to_string(),
                         title: "Notion".to_string(),
+                        custom_title: None,
                         url: "https://www.notion.so".to_string(),
                         icon: "📝".to_string(),
                         session_id: format!("app_{}", Uuid::new_v4().simple()),
                     },
                 ],
                 blocker_enabled: true,
+                pin_hash: None,
                 created_at: now.clone(),
             },
             Profile {
@@ -272,6 +280,7 @@ impl Storage {
                     PinnedApp {
                         id: Uuid::new_v4().to_string(),
                         title: "WhatsApp".to_string(),
+                        custom_title: None,
                         url: "https://web.whatsapp.com".to_string(),
                         icon: "💚".to_string(),
                         session_id: format!("app_{}", Uuid::new_v4().simple()),
@@ -279,6 +288,7 @@ impl Storage {
                     PinnedApp {
                         id: Uuid::new_v4().to_string(),
                         title: "Instagram".to_string(),
+                        custom_title: None,
                         url: "https://www.instagram.com".to_string(),
                         icon: "📸".to_string(),
                         session_id: format!("app_{}", Uuid::new_v4().simple()),
@@ -286,12 +296,14 @@ impl Storage {
                     PinnedApp {
                         id: Uuid::new_v4().to_string(),
                         title: "X".to_string(),
+                        custom_title: None,
                         url: "https://x.com".to_string(),
                         icon: "𝕏".to_string(),
                         session_id: format!("app_{}", Uuid::new_v4().simple()),
                     },
                 ],
                 blocker_enabled: true,
+                pin_hash: None,
                 created_at: now.clone(),
             },
         ];

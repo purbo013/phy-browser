@@ -47,12 +47,15 @@
           <span class="profile-dot" id="sidebar-profile-dot"></span>
           <div class="profile-meta">
             <div class="profile-title" id="sidebar-profile-name">Personal</div>
-            <div class="profile-sub" id="sidebar-profile-sub">Isolasi Per-Profil Aktif</div>
+            <div class="profile-sub" id="sidebar-profile-sub">Sesi &amp; Cookie Terisolasi</div>
           </div>
         </div>
-        <button class="icon-btn-sm" id="btn-edit-profile" title="Edit Profil Ini">
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
-        </button>
+        <div style="display:flex;align-items:center;gap:4px;">
+          <button class="icon-btn-sm" id="btn-edit-profile" title="Edit Profil Ini">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+          </button>
+          <button class="icon-btn-sm" id="btn-collapse-sidebar" title="Tutup Sidebar (Ctrl+B)">✕</button>
+        </div>
       </div>
 
       <!-- Pinned Web Apps (Shift-style Quick Dock) -->
@@ -439,31 +442,30 @@
           </div>
         </section>
 
-        <!-- 4d. Native Tab Blocker View (Integrated from extention-bloker) -->
-        <section class="internal-view hidden" id="view-blocker">
+        <!-- 4d. Native Tab Blocker View (Floating Right Drawer) -->
+        <section class="blocker-drawer hidden" id="view-blocker">
           <div class="panel-container">
-            <div class="panel-header">
-              <div>
+            <div class="panel-header blk-header-compact">
+              <div class="blk-title-wrap">
                 <h2>🚫 Tab Blocker</h2>
-                <p class="panel-sub">Blokir &amp; tutup tab otomatis berdasarkan Domain, URL Penuh, atau Kata Kunci (Native Rust — 0 ms delay)</p>
               </div>
               <div class="panel-header-actions">
-                <select id="blk-default-mode" class="panel-select" title="Mode default tombol blokir cepat">
-                  <option value="domain">Mode Cepat: Domain</option>
-                  <option value="full">Mode Cepat: Full URL</option>
+                <select id="blk-default-mode" class="panel-select blk-mode-sel" title="Mode default tombol blokir cepat">
+                  <option value="domain">Domain</option>
+                  <option value="full">Full URL</option>
                 </select>
                 <label class="switch" title="Aktifkan / Nonaktifkan Tab Blocker">
                   <input type="checkbox" id="blk-enabled-toggle" checked />
                   <span class="slider"></span>
                 </label>
-                <button class="btn-close-panel" data-close-overlay>✕</button>
+                <button class="btn-close-panel blk-close-sm" data-close-overlay>✕</button>
               </div>
             </div>
 
             <!-- Per-Profile Blocker Toggle -->
-            <div class="blk-box" style="flex-direction:row;align-items:center;justify-content:space-between;padding:10px 14px;margin-bottom:10px;">
-              <div style="display:flex;align-items:center;gap:8px;font-size:12.5px;">
-                <span>🛡️ Status di Profil Aktif:</span>
+            <div class="blk-prof-row">
+              <div class="blk-prof-lbl">
+                <span>🛡️ Profil:</span>
                 <strong id="blk-profile-name" style="color:var(--accent)">Personal</strong>
               </div>
               <label class="switch" title="Aktifkan / Nonaktifkan Tab Blocker khusus untuk profil ini">
@@ -476,14 +478,14 @@
             <div class="blk-box">
               <div class="blk-box-head">
                 <div class="blk-box-title">
-                  <span>Tab Baru Terdeteksi</span>
+                  <span>Terdeteksi</span>
                   <span class="item-tag" id="blk-pending-count">0</span>
                 </div>
                 <div class="blk-pager">
                   <button class="btn-ghost-sm" id="blk-pend-prev">‹</button>
                   <span id="blk-pend-page" class="blk-page-lbl">1/1</span>
                   <button class="btn-ghost-sm" id="blk-pend-next">›</button>
-                  <button class="btn-ghost-sm" id="blk-pend-clear">Bersihkan</button>
+                  <button class="btn-ghost-sm" id="blk-pend-clear">Hapus</button>
                 </div>
               </div>
               <div class="blk-pending-list" id="blk-pending-list"></div>
@@ -495,17 +497,16 @@
               <button class="blk-tab-btn" data-blk-tab="full">URL (<span id="blk-cnt-full">0</span>)</button>
               <button class="blk-tab-btn" data-blk-tab="keyword">Kata (<span id="blk-cnt-keyword">0</span>)</button>
               <button class="blk-tab-btn" data-blk-tab="whitelist">Allow (<span id="blk-cnt-whitelist">0</span>)</button>
-              <div style="flex:1"></div>
+            </div>
+
+            <div class="panel-toolbar blk-toolbar">
+              <input type="text" id="blk-add-input" class="panel-search" placeholder="Tambah domain, URL, atau kata kunci..." />
+              <button class="btn-primary-sm" id="blk-add-btn">+</button>
               <div class="blk-pager">
                 <button class="btn-ghost-sm" id="blk-list-prev">‹</button>
                 <span id="blk-list-page" class="blk-page-lbl">1/1</span>
                 <button class="btn-ghost-sm" id="blk-list-next">›</button>
               </div>
-            </div>
-
-            <div class="panel-toolbar">
-              <input type="text" id="blk-add-input" class="panel-search" placeholder="Tambah domain, URL, atau kata kunci (lalu Enter)..." />
-              <button class="btn-primary" id="blk-add-btn">+ Tambah</button>
             </div>
 
             <div class="cards-list" id="blk-rules-list"></div>
@@ -554,6 +555,23 @@
                       <option value="vertical">Vertikal (Sidebar Kiri)</option>
                       <option value="horizontal">Horisontal (Bar Atas)</option>
                     </select>
+                  </div>
+                  <div class="setting-row">
+                    <div>
+                      <div class="setting-title">Sidebar Tab Melayang (Floating)</div>
+                      <div class="setting-desc">Buat menu tab samping tampil melayang dengan sudut membulat &amp; bayangan (bisa dibuka/tutup via Ctrl+B)</div>
+                    </div>
+                    <label class="switch"><input type="checkbox" id="set-sidebar-floating" /><span class="slider"></span></label>
+                  </div>
+                  <div class="setting-row">
+                    <div>
+                      <div class="setting-title">Transparansi Panel Melayang</div>
+                      <div class="setting-desc">Atur tingkat opasitas sidebar melayang &amp; Tab Blocker (40% – 100%)</div>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:10px;">
+                      <input type="range" id="set-floating-opacity" min="40" max="100" step="2" style="width:130px;accent-color:var(--accent);cursor:pointer;" />
+                      <span id="set-floating-opacity-val" class="item-tag" style="min-width:44px;text-align:center;">78%</span>
+                    </div>
                   </div>
                   <div class="setting-row">
                     <div>
@@ -627,6 +645,21 @@
                       <div class="setting-desc">Bersihkan daftar riwayat kunjungan secara otomatis saat PhyBrowser ditutup</div>
                     </div>
                     <label class="switch"><input type="checkbox" id="set-clear-history-exit" /><span class="slider"></span></label>
+                  </div>
+                  <div class="setting-row" style="flex-direction:column;align-items:stretch;gap:10px;">
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+                      <div>
+                        <div class="setting-title">Passcode Password Vault (4–7 Digit)</div>
+                        <div class="setting-desc">Kunci akses Password Vault dengan passcode angka opsional (bisa diubah atau dihapus kapan saja)</div>
+                      </div>
+                      <span class="item-tag" id="set-vault-status-badge">Tanpa Passcode</span>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                      <input type="password" inputmode="numeric" maxlength="7" id="set-vault-cur-pass" class="panel-search hidden" placeholder="Passcode lama" style="width:150px;flex:none;" autocomplete="off" />
+                      <input type="password" inputmode="numeric" maxlength="7" id="set-vault-new-pass" class="panel-search" placeholder="Passcode baru (4–7 angka)" style="width:190px;flex:none;" autocomplete="off" />
+                      <button class="btn-primary-sm" id="btn-save-vault-pass">Simpan Passcode</button>
+                      <button class="btn-danger-sm hidden" id="btn-clear-vault-pass">Hapus Passcode</button>
+                    </div>
                   </div>
                   <div class="setting-row">
                     <div>
@@ -768,6 +801,13 @@
 
               <label class="field-label">Warna Aksen</label>
               <div class="color-picker" id="pm-colors"></div>
+
+              <div class="pm-pin-head">
+                <label class="field-label" style="margin-top:0">PIN Buka Profil (4 Angka, Opsional)</label>
+                <span class="item-tag hidden" id="pm-pin-badge">🔒 PIN Aktif</span>
+                <button type="button" class="btn-ghost-sm hidden" id="pm-clear-pin">Hapus PIN</button>
+              </div>
+              <input type="password" inputmode="numeric" maxlength="4" id="pm-pin" class="panel-search pm-pin-input" placeholder="4 angka (kosongkan jika tanpa PIN)" autocomplete="off" />
             </div>
             <div class="modal-footer">
               <button class="btn-danger-sm hidden" id="pm-delete">Hapus Profil</button>
@@ -851,11 +891,40 @@
               <p class="panel-sub" style="text-align:center;margin-top:4px">
                 Sesi &amp; tab profil <strong id="spm-target-name"></strong> akan dibuka. Tab profil sebelumnya tetap tersimpan aman.
               </p>
+              <div class="spm-pin-wrap hidden" id="spm-pin-wrap">
+                <label class="field-label" style="text-align:center">🔒 Masukkan PIN 4 Angka untuk Profil Ini</label>
+                <input type="password" inputmode="numeric" maxlength="4" id="spm-pin-input" class="panel-search spm-pin-input" placeholder="••••" autocomplete="off" />
+                <div class="spm-pin-error hidden" id="spm-pin-error"></div>
+              </div>
             </div>
             <div class="modal-footer">
               <div style="flex:1"></div>
               <button class="btn-ghost" data-close-overlay>Batal</button>
               <button class="btn-primary" id="spm-confirm-btn">Ya, Pindah Profil</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 11. Unlock Password Vault Modal -->
+        <section class="internal-view modal-backdrop hidden" id="view-vault-unlock-modal">
+          <div class="modal-card">
+            <div class="panel-header">
+              <h3>🔐 Buka Password Vault</h3>
+              <button class="btn-close-panel" data-close-overlay>✕</button>
+            </div>
+            <div class="modal-body">
+              <p class="panel-sub" style="text-align:center;">
+                Masukkan passcode (4–7 digit angka) untuk membuka Password Vault.
+              </p>
+              <div class="spm-pin-wrap">
+                <input type="password" inputmode="numeric" maxlength="7" id="vum-pass-input" class="panel-search spm-pin-input" placeholder="••••" autocomplete="off" />
+                <div class="spm-pin-error hidden" id="vum-pass-error"></div>
+              </div>
+            </div>
+            <div class="modal-footer">
+              <div style="flex:1"></div>
+              <button class="btn-ghost" data-close-overlay>Batal</button>
+              <button class="btn-primary" id="vum-unlock-btn">🔓 Buka Vault</button>
             </div>
           </div>
         </section>

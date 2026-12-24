@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 pub struct PinnedApp {
     pub id: String,
     pub title: String,
+    #[serde(default)]
+    pub custom_title: Option<String>,
     pub url: String,
     pub icon: String,
     #[serde(default)]
@@ -22,6 +24,8 @@ pub struct Profile {
     pub pinned_apps: Vec<PinnedApp>,
     #[serde(default = "default_true")]
     pub blocker_enabled: bool,
+    #[serde(default)]
+    pub pin_hash: Option<String>,
     pub created_at: String,
 }
 
@@ -114,6 +118,10 @@ pub struct BrowserSettings {
     pub max_active_profiles: u32,
     #[serde(default)]
     pub sidebar_collapsed: bool,
+    #[serde(default)]
+    pub sidebar_floating: bool,
+    #[serde(default = "default_floating_opacity")]
+    pub floating_opacity: u32,
     #[serde(default = "default_true")]
     pub show_bookmarks_bar: bool,
     #[serde(default = "default_true")]
@@ -140,6 +148,8 @@ pub struct BrowserSettings {
     pub lan_device_name: String,
     #[serde(default)]
     pub lan_pin: String,
+    #[serde(default)]
+    pub vault_passcode_hash: Option<String>,
 }
 
 fn default_theme() -> String {
@@ -169,6 +179,9 @@ fn default_region() -> String {
 fn default_homepage() -> String {
     "phy://newtab".to_string()
 }
+fn default_floating_opacity() -> u32 {
+    78
+}
 
 impl Default for BrowserSettings {
     fn default() -> Self {
@@ -181,6 +194,8 @@ impl Default for BrowserSettings {
             max_active_tabs: 5,
             max_active_profiles: 2,
             sidebar_collapsed: false,
+            sidebar_floating: false,
+            floating_opacity: default_floating_opacity(),
             show_bookmarks_bar: true,
             restore_session: true,
             ask_save_password: true,
@@ -194,6 +209,7 @@ impl Default for BrowserSettings {
             vpn_adapter: String::new(),
             lan_device_name: String::new(),
             lan_pin: String::new(),
+            vault_passcode_hash: None,
         }
     }
 }
@@ -227,6 +243,14 @@ pub struct PendingPasswordPrompt {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LayoutCutout {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ViewportLayout {
     pub x: f64,
     pub y: f64,
@@ -236,6 +260,8 @@ pub struct ViewportLayout {
     pub vw: f64,
     #[serde(default)]
     pub vh: f64,
+    #[serde(default)]
+    pub cutouts: Vec<LayoutCutout>,
     pub content_visible: bool,
 }
 
@@ -252,22 +278,34 @@ pub enum ShellCommand {
         vw: f64,
         #[serde(default)]
         vh: f64,
+        #[serde(default)]
+        cutouts: Vec<LayoutCutout>,
         content_visible: bool,
     },
     // Profiles
     SwitchProfile {
         profile_id: String,
     },
+    UnlockProfile {
+        profile_id: String,
+        pin: String,
+    },
     CreateProfile {
         name: String,
         icon: String,
         color: String,
+        #[serde(default)]
+        pin: Option<String>,
     },
     UpdateProfile {
         profile_id: String,
         name: String,
         icon: String,
         color: String,
+        #[serde(default)]
+        pin: Option<String>,
+        #[serde(default)]
+        clear_pin: bool,
     },
     DeleteProfile {
         profile_id: String,
@@ -290,6 +328,11 @@ pub enum ShellCommand {
     RemovePinnedApp {
         profile_id: String,
         app_id: String,
+    },
+    RenamePinnedApp {
+        profile_id: String,
+        app_id: String,
+        title: String,
     },
     // Tabs
     NewTab {
@@ -378,6 +421,17 @@ pub enum ShellCommand {
         length: Option<usize>,
     },
     DismissPasswordPrompt,
+    SetVaultPasscode {
+        #[serde(default)]
+        current_passcode: Option<String>,
+        #[serde(default)]
+        new_passcode: Option<String>,
+        #[serde(default)]
+        clear: bool,
+    },
+    UnlockVault {
+        passcode: String,
+    },
     // Settings
     UpdateSettings {
         settings: BrowserSettings,

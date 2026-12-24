@@ -135,6 +135,7 @@ impl BrowserApp {
                 height: 790.0,
                 vw: 0.0,
                 vh: 0.0,
+                cutouts: Vec::new(),
                 content_visible: false,
             },
             layout_pending_resize: false,
@@ -262,6 +263,31 @@ impl BrowserApp {
         }
         self.mark_dirty();
         self.push_tabs_state(shell_wv);
+    }
+
+    fn activate_profile(
+        &mut self,
+        window: &Window,
+        proxy: &EventLoopProxy<UserEvent>,
+        shell_wv: &WebView,
+        profile_id: &str,
+    ) {
+        self.state.active_profile_id = profile_id.to_string();
+        let tab_in_profile = self
+            .state
+            .tabs
+            .iter()
+            .rev()
+            .find(|t| t.profile_id == profile_id)
+            .map(|t| t.id.clone());
+        if let Some(tid) = tab_in_profile {
+            self.state.active_tab_id = Some(tid);
+        } else {
+            let _ = self.create_tab(window, proxy, Some(profile_id.to_string()), None, None, None);
+        }
+        self.sync_webview_visibility_and_bounds(window, proxy);
+        self.save_all();
+        self.push_state(shell_wv);
     }
 
     fn save_all(&mut self) {
@@ -394,6 +420,40 @@ impl BrowserApp {
             window.scale_factor(),
             self.layout_pending_resize,
         )
+    }
+
+    fn content_physical_cutouts(
+        &self,
+        window: &Window,
+        tab_x: i32,
+        tab_y: i32,
+    ) -> Vec<(i32, i32, i32, i32)> {
+        if self.layout.cutouts.is_empty() {
+            return Vec::new();
+        }
+        let (cw, ch) = window_client_physical_size(window);
+        if cw <= 0 || ch <= 0 {
+            return Vec::new();
+        }
+        let scale = window.scale_factor().max(0.5);
+        let use_ratio = !self.layout_pending_resize && self.layout.vw > 0.0 && self.layout.vh > 0.0;
+        let sx = if use_ratio { cw as f64 / self.layout.vw } else { scale };
+        let sy = if use_ratio { ch as f64 / self.layout.vh } else { scale };
+        self.layout
+            .cutouts
+            .iter()
+            .filter_map(|c| {
+                let left = (c.x * sx).round() as i32 - tab_x;
+                let top = (c.y * sy).round() as i32 - tab_y;
+                let right = ((c.x + c.width) * sx).round() as i32 - tab_x;
+                let bottom = ((c.y + c.height) * sy).round() as i32 - tab_y;
+                if right > left && bottom > top {
+                    Some((left, top, right, bottom))
+                } else {
+                    None
+                }
+            })
+            .collect()
     }
 
     fn content_rect(&self, window: &Window) -> Rect {
@@ -610,6 +670,14 @@ impl BrowserApp {
         }
 
         let phys_bounds = self.content_physical_bounds(window);
+        let cutouts = if self.layout_pending_resize {
+            Vec::new()
+        } else {
+            phys_bounds
+                .map(|(x, y, _, _)| self.content_physical_cutouts(window, x, y))
+                .unwrap_or_default()
+        };
+        let corner_radius = (28.0 * window.scale_factor().max(0.5)).round() as i32;
 
         for (tid, wv) in &self.tab_webviews {
             let show = self.layout.content_visible && Some(tid.as_str()) == active_id.as_deref();
@@ -617,6 +685,7 @@ impl BrowserApp {
                 if let Some((x, y, w, h)) = phys_bounds {
                     let hwnd_top = windows::Win32::UI::WindowsAndMessaging::HWND_TOP;
                     apply_webview_physical_bounds(wv, x, y, w, h, Some(hwnd_top));
+                    apply_webview_region(wv, w, h, &cutouts, corner_radius);
                 }
                 let _ = wv.set_visible(true);
                 let _ = wv.set_memory_usage_level(MemoryUsageLevel::Normal);
@@ -877,6 +946,7 @@ impl BrowserApp {
                 height,
                 vw,
                 vh,
+                cutouts,
                 content_visible,
             } => {
                 if vw > 0.0 && vh > 0.0 {
@@ -887,6 +957,7 @@ impl BrowserApp {
                         height,
                         vw,
                         vh,
+                        cutouts,
                         content_visible,
                     };
                     self.layout_pending_resize = false;
@@ -895,6 +966,7 @@ impl BrowserApp {
                     self.layout.y = y;
                     self.layout.width = width;
                     self.layout.height = height;
+                    self.layout.cutouts = cutouts;
                     self.layout.content_visible = content_visible;
                     self.layout_pending_resize = false;
                 } else {
@@ -903,27 +975,50 @@ impl BrowserApp {
                 self.sync_webview_visibility_and_bounds(window, proxy);
             }
             ShellCommand::SwitchProfile { profile_id } => {
-                if self.state.profiles.iter().any(|p| p.id == profile_id) {
-                    self.state.active_profile_id = profile_id.clone();
-                    let tab_in_profile = self
-                        .state
-                        .tabs
-                        .iter()
-                        .rev()
-                        .find(|t| t.profile_id == profile_id)
-                        .map(|t| t.id.clone());
-                    if let Some(tid) = tab_in_profile {
-                        self.state.active_tab_id = Some(tid);
-                    } else {
-                        let _ = self.create_tab(window, proxy, Some(profile_id), None, None, None);
+                if let Some(target) = self.state.profiles.iter().find(|p| p.id == profile_id) {
+                    if target.pin_hash.is_some() && profile_id != self.state.active_profile_id {
+                        self.push_event(
+                            shell_wv,
+                            json!({ "type": "profile_pin_error", "message": "Masukkan PIN 4 angka untuk membuka profil ini" }),
+                        );
+                        return;
                     }
-                    self.sync_webview_visibility_and_bounds(window, proxy);
-                    self.save_all();
-                    self.push_state(shell_wv);
+                    self.activate_profile(window, proxy, shell_wv, &profile_id);
                 }
             }
-            ShellCommand::CreateProfile { name, icon, color } => {
+            ShellCommand::UnlockProfile { profile_id, pin } => {
+                let clean_pin = pin.trim().to_string();
+                let valid = self
+                    .state
+                    .profiles
+                    .iter()
+                    .find(|p| p.id == profile_id)
+                    .is_some_and(|p| match &p.pin_hash {
+                        Some(expected) => hash_profile_pin(&clean_pin) == *expected,
+                        None => true,
+                    });
+                if valid {
+                    self.activate_profile(window, proxy, shell_wv, &profile_id);
+                    self.push_event(shell_wv, json!({ "type": "profile_unlocked" }));
+                } else {
+                    self.push_event(
+                        shell_wv,
+                        json!({ "type": "profile_pin_error", "message": "PIN salah! Coba lagi." }),
+                    );
+                }
+            }
+            ShellCommand::CreateProfile {
+                name,
+                icon,
+                color,
+                pin,
+            } => {
                 let id = format!("profile_{}", Uuid::new_v4().simple());
+                let pin_hash = pin
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| is_valid_profile_pin(s))
+                    .map(hash_profile_pin);
                 self.state.profiles.push(Profile {
                     id: id.clone(),
                     name,
@@ -934,6 +1029,7 @@ impl BrowserApp {
                         PinnedApp {
                             id: Uuid::new_v4().to_string(),
                             title: "Google".to_string(),
+                            custom_title: None,
                             url: "https://www.google.com".to_string(),
                             icon: "🔍".to_string(),
                             session_id: format!("app_{}", Uuid::new_v4().simple()),
@@ -941,12 +1037,14 @@ impl BrowserApp {
                         PinnedApp {
                             id: Uuid::new_v4().to_string(),
                             title: "Gmail".to_string(),
+                            custom_title: None,
                             url: "https://mail.google.com".to_string(),
                             icon: "✉️".to_string(),
                             session_id: format!("app_{}", Uuid::new_v4().simple()),
                         },
                     ],
                     blocker_enabled: true,
+                    pin_hash,
                     created_at: Utc::now().to_rfc3339(),
                 });
                 self.state.active_profile_id = id.clone();
@@ -959,11 +1057,21 @@ impl BrowserApp {
                 name,
                 icon,
                 color,
+                pin,
+                clear_pin,
             } => {
                 if let Some(p) = self.state.profiles.iter_mut().find(|x| x.id == profile_id) {
                     p.name = name;
                     p.icon = icon;
                     p.color = color;
+                    if clear_pin {
+                        p.pin_hash = None;
+                    } else if let Some(raw_pin) = pin {
+                        let clean = raw_pin.trim();
+                        if is_valid_profile_pin(clean) {
+                            p.pin_hash = Some(hash_profile_pin(clean));
+                        }
+                    }
                 }
                 self.save_all();
                 self.push_state(shell_wv);
@@ -1113,6 +1221,7 @@ impl BrowserApp {
                     p.pinned_apps.push(PinnedApp {
                         id: Uuid::new_v4().to_string(),
                         title,
+                        custom_title: None,
                         url,
                         icon,
                         session_id: active_sid,
@@ -1124,6 +1233,25 @@ impl BrowserApp {
             ShellCommand::RemovePinnedApp { profile_id, app_id } => {
                 if let Some(p) = self.state.profiles.iter_mut().find(|x| x.id == profile_id) {
                     p.pinned_apps.retain(|a| a.id != app_id);
+                }
+                self.save_all();
+                self.push_state(shell_wv);
+            }
+            ShellCommand::RenamePinnedApp {
+                profile_id,
+                app_id,
+                title,
+            } => {
+                let clean = title.trim().to_string();
+                if let Some(p) = self.state.profiles.iter_mut().find(|x| x.id == profile_id) {
+                    if let Some(app) = p.pinned_apps.iter_mut().find(|a| a.id == app_id) {
+                        if clean.is_empty() {
+                            app.custom_title = None;
+                        } else {
+                            app.custom_title = Some(clean.clone());
+                            app.title = clean;
+                        }
+                    }
                 }
                 self.save_all();
                 self.push_state(shell_wv);
@@ -1555,10 +1683,67 @@ impl BrowserApp {
                 self.pending_password = None;
                 self.push_state(shell_wv);
             }
-            ShellCommand::UpdateSettings { settings } => {
+            ShellCommand::SetVaultPasscode {
+                current_passcode,
+                new_passcode,
+                clear,
+            } => {
+                if let Some(ref expected) = self.state.settings.vault_passcode_hash {
+                    let cur = current_passcode.as_deref().map(str::trim).unwrap_or("");
+                    if cur.is_empty() || hash_vault_passcode(cur) != *expected {
+                        self.push_event(
+                            shell_wv,
+                            json!({ "type": "toast", "message": "❌ Passcode lama salah!" }),
+                        );
+                        return;
+                    }
+                }
+                if clear {
+                    self.state.settings.vault_passcode_hash = None;
+                    self.save_all();
+                    self.push_state(shell_wv);
+                    self.push_event(
+                        shell_wv,
+                        json!({ "type": "vault_passcode_updated", "cleared": true }),
+                    );
+                } else {
+                    let clean = new_passcode.as_deref().map(str::trim).unwrap_or("");
+                    if !is_valid_vault_passcode(clean) {
+                        self.push_event(
+                            shell_wv,
+                            json!({ "type": "toast", "message": "Passcode Vault harus 4–7 digit angka" }),
+                        );
+                        return;
+                    }
+                    self.state.settings.vault_passcode_hash = Some(hash_vault_passcode(clean));
+                    self.save_all();
+                    self.push_state(shell_wv);
+                    self.push_event(
+                        shell_wv,
+                        json!({ "type": "vault_passcode_updated", "cleared": false }),
+                    );
+                }
+            }
+            ShellCommand::UnlockVault { passcode } => {
+                let clean = passcode.trim();
+                let valid = match &self.state.settings.vault_passcode_hash {
+                    Some(expected) => !clean.is_empty() && hash_vault_passcode(clean) == *expected,
+                    None => true,
+                };
+                if valid {
+                    self.push_event(shell_wv, json!({ "type": "vault_unlocked" }));
+                } else {
+                    self.push_event(
+                        shell_wv,
+                        json!({ "type": "vault_passcode_error", "message": "Passcode salah! Coba lagi." }),
+                    );
+                }
+            }
+            ShellCommand::UpdateSettings { mut settings } => {
                 let region_changed = self.state.settings.region != settings.region;
                 let theme_changed = self.state.settings.theme != settings.theme;
                 let new_region = settings.region.clone();
+                settings.vault_passcode_hash = self.state.settings.vault_passcode_hash.clone();
                 if let Ok(mut g) = self.vpn_adapter_shared.write() {
                     *g = settings.vpn_adapter.clone();
                 }
@@ -2041,6 +2226,32 @@ fn on_main_window_geometry_changed(
     );
 }
 
+fn is_valid_vault_passcode(code: &str) -> bool {
+    (4..=7).contains(&code.len()) && code.chars().all(|c| c.is_ascii_digit())
+}
+
+fn hash_vault_passcode(code: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(b"phy_vault_v1:");
+    hasher.update(code.as_bytes());
+    let digest = hasher.finalize();
+    digest.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn is_valid_profile_pin(pin: &str) -> bool {
+    pin.len() == 4 && pin.chars().all(|c| c.is_ascii_digit())
+}
+
+fn hash_profile_pin(pin: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(b"phy_pin_v1:");
+    hasher.update(pin.as_bytes());
+    let digest = hasher.finalize();
+    digest.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 fn shell_bg_for_theme(theme: &str) -> (u8, u8, u8, u8) {
     if theme.eq_ignore_ascii_case("light") {
         (241, 245, 249, 255)
@@ -2127,6 +2338,61 @@ fn apply_webview_physical_bounds(
             bottom: h,
         });
         let _ = controller.NotifyParentWindowPositionChanged();
+    }
+}
+
+/// Punches out floating-panel cutouts from the active `tab_wv` container HWND using
+/// `SetWindowRgn` so `tab_wv` keeps its full width (zero page reflow) while floating
+/// `shell_wv` panels (floating sidebar / Tab Blocker) stay visible and clickable on top.
+fn apply_webview_region(
+    wv: &WebView,
+    width: i32,
+    height: i32,
+    cutouts: &[(i32, i32, i32, i32)],
+    corner_radius: i32,
+) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Graphics::Gdi::{
+        CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, SetWindowRgn, HRGN, RGN_DIFF,
+    };
+
+    let w = width.max(1);
+    let h = height.max(1);
+    unsafe {
+        let mut container_hwnd = HWND::default();
+        if wv.controller().ParentWindow(&mut container_hwnd).is_err() || container_hwnd.is_invalid()
+        {
+            return;
+        }
+        if cutouts.is_empty() {
+            let _ = SetWindowRgn(container_hwnd, HRGN::default(), true);
+            return;
+        }
+        let rgn = CreateRectRgn(0, 0, w, h);
+        if rgn.is_invalid() {
+            return;
+        }
+        let r = corner_radius.max(0);
+        for &(l, t, right, b) in cutouts {
+            let cl = l.max(0);
+            let ct = t.max(0);
+            let cr = right.min(w);
+            let cb = b.min(h);
+            if cr > cl && cb > ct {
+                let hole = if r > 0 {
+                    CreateRoundRectRgn(cl, ct, cr, cb, r, r)
+                } else {
+                    CreateRectRgn(cl, ct, cr, cb)
+                };
+                if !hole.is_invalid() {
+                    let _ = CombineRgn(rgn, rgn, hole, RGN_DIFF);
+                    let _ = DeleteObject(hole);
+                }
+            }
+        }
+        if SetWindowRgn(container_hwnd, rgn, true) == 0 {
+            let _ = DeleteObject(rgn);
+        }
     }
 }
 
@@ -2681,6 +2947,7 @@ mod tests {
             height: 758.0,
             vw: 1340.0,
             vh: 840.0,
+            cutouts: Vec::new(),
             content_visible: true,
         };
         assert_eq!(compute_content_physical_bounds(&layout, 0, 0, 1.25, false), None);
@@ -2695,6 +2962,7 @@ mod tests {
             height: 711.6,
             vw: 1536.0,
             vh: 793.6,
+            cutouts: Vec::new(),
             content_visible: true,
         };
         let (x, y, w, h) =
@@ -2715,6 +2983,7 @@ mod tests {
             height: 500.0,
             vw: 1097.14,
             vh: 582.86,
+            cutouts: Vec::new(),
             content_visible: true,
         };
         let (x, y, w, h) =
@@ -2733,6 +3002,7 @@ mod tests {
             height: 758.0,
             vw: 1340.0,
             vh: 840.0,
+            cutouts: Vec::new(),
             content_visible: true,
         };
         let (x, y, w, h) =

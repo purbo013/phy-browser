@@ -28,6 +28,8 @@
       max_active_tabs: 5,
       max_active_profiles: 2,
       sidebar_collapsed: false,
+      sidebar_floating: false,
+      floating_opacity: 78,
       show_bookmarks_bar: true,
       restore_session: true,
       ask_save_password: true,
@@ -167,7 +169,7 @@
   }
 
   function isContentVisible() {
-    if (state.overlay) return false;
+    if (state.overlay && state.overlay !== 'blocker') return false;
     const tab = getActiveTab();
     if (!tab) return false;
     if (!tab.url || tab.url.startsWith('phy://')) return false;
@@ -181,6 +183,21 @@
     const vh = window.innerHeight;
     if (vw <= 0 || vh <= 0) return;
     const rect = host.getBoundingClientRect();
+    const cutouts = [];
+    const sb = $('tab-sidebar');
+    if (sb && sb.classList.contains('floating') && !sb.classList.contains('collapsed') && state.settings.tab_layout !== 'horizontal') {
+      const sbRect = sb.getBoundingClientRect();
+      if (sbRect.width > 0 && sbRect.height > 0) {
+        cutouts.push({ x: sbRect.left, y: sbRect.top, width: sbRect.width, height: sbRect.height });
+      }
+    }
+    const blk = $('view-blocker');
+    if (state.overlay === 'blocker' && blk && !blk.classList.contains('hidden')) {
+      const blkRect = blk.getBoundingClientRect();
+      if (blkRect.width > 0 && blkRect.height > 0) {
+        cutouts.push({ x: blkRect.left, y: blkRect.top, width: blkRect.width, height: blkRect.height });
+      }
+    }
     send({
       cmd: 'update_layout',
       x: rect.left,
@@ -189,6 +206,7 @@
       height: Math.max(0, rect.height),
       vw,
       vh,
+      cutouts,
       content_visible: isContentVisible(),
     });
   }
@@ -205,6 +223,20 @@
   window.__PHY_SYNC_LAYOUT__ = scheduleViewportLayoutSync;
 
   function openOverlay(name) {
+    if (name === 'vault' && state.settings.vault_passcode_hash && !state.vaultUnlocked) {
+      state.overlay = 'vault-unlock-modal';
+      renderOverlays();
+      syncViewportLayout();
+      if ($('vum-pass-input')) {
+        $('vum-pass-input').value = '';
+        setTimeout(() => $('vum-pass-input').focus(), 30);
+      }
+      if ($('vum-pass-error')) {
+        $('vum-pass-error').classList.add('hidden');
+        $('vum-pass-error').textContent = '';
+      }
+      return;
+    }
     state.overlay = name;
     renderOverlays();
     syncViewportLayout();
@@ -212,6 +244,7 @@
 
   function closeOverlay() {
     state.overlay = null;
+    state.vaultUnlocked = false;
     renderOverlays();
     syncViewportLayout();
   }
@@ -222,6 +255,8 @@
 
     // Theme & dynamic profile accent
     document.documentElement.setAttribute('data-theme', state.settings.theme || 'dark');
+    const floatPct = Math.max(40, Math.min(100, Number(state.settings.floating_opacity ?? 78)));
+    document.documentElement.style.setProperty('--floating-alpha', `${floatPct}%`);
     if (prof) {
       document.documentElement.style.setProperty('--accent', prof.color);
       document.documentElement.style.setProperty('--accent-soft', hexToRgba(prof.color, 0.16));
@@ -229,7 +264,9 @@
 
     // Tab Layout: vertical (sidebar) vs horizontal (top strip)
     const isHorizontal = state.settings.tab_layout === 'horizontal';
+    const isFloating = !isHorizontal && !!state.settings.sidebar_floating;
     $('horizontal-tabbar').classList.toggle('hidden', !isHorizontal);
+    $('tab-sidebar').classList.toggle('floating', isFloating);
     $('tab-sidebar').classList.toggle('collapsed', isHorizontal || !!state.settings.sidebar_collapsed);
     $('btn-toggle-sidebar').classList.toggle('hidden', isHorizontal);
 
@@ -279,8 +316,8 @@
       btn.className = 'profile-pill' + (p.id === state.active_profile_id ? ' active' : '') + (isInitial ? ' is-initial' : '');
       btn.style.setProperty('--p-color', p.color);
       btn.draggable = true;
-      btn.title = `${p.name} (${count} tab) — Seret untuk ubah urutan • Klik kanan untuk Edit/Hapus`;
-      btn.innerHTML = `${getProfileIconHtml(p)}${count > 0 ? `<span class="profile-count-dot">${count}</span>` : ''}`;
+      btn.title = `${p.name} (${count} tab)${p.pin_hash ? ' • 🔒 Terkunci PIN' : ''} — Seret untuk ubah urutan • Klik kanan untuk Edit/Hapus`;
+      btn.innerHTML = `${getProfileIconHtml(p)}${p.pin_hash ? '<span class="profile-lock-dot" title="Terkunci PIN">🔒</span>' : ''}${count > 0 ? `<span class="profile-count-dot">${count}</span>` : ''}`;
       btn.onclick = () => {
         if (p.id === state.active_profile_id) {
           if (state.overlay) closeOverlay();
@@ -339,33 +376,50 @@
   function renderSidebar(prof, activeTab) {
     if (prof) {
       $('sidebar-profile-name').textContent = prof.name;
-      $('sidebar-profile-sub').textContent = 'Sesi & Cookie Terisolasi Per-Profil';
+      $('sidebar-profile-sub').textContent = 'Sesi & Cookie Terisolasi';
       $('sidebar-profile-dot').style.background = prof.color;
       $('sidebar-profile-dot').style.boxShadow = `0 0 10px ${prof.color}`;
     }
 
     // Pinned Apps
-    const pGrid = $('pinned-grid');
-    pGrid.innerHTML = '';
-    const apps = (prof && prof.pinned_apps) || [];
-    for (const app of apps) {
-      const card = document.createElement('div');
-      card.className = 'pinned-item';
-      card.title = `${app.title}\n${app.url}`;
-      card.innerHTML = `
-        <button class="pinned-del" title="Hapus Pin">×</button>
-        <div class="pinned-icon">${escapeHtml(app.icon || '🌐')}</div>
-        <div class="pinned-title">${escapeHtml(app.title)}</div>
-      `;
-      card.onclick = (e) => {
-        if (e.target.closest('.pinned-del')) {
-          send({ cmd: 'remove_pinned_app', profile_id: prof.id, app_id: app.id });
-          return;
-        }
-        if (state.overlay) state.overlay = null;
-        send({ cmd: 'new_tab', profile_id: prof.id, url: app.url, isolated: false });
-      };
-      pGrid.appendChild(card);
+    if (!(state.renamingPinnedId && document.querySelector('#pinned-grid .pinned-rename-inline'))) {
+      const pGrid = $('pinned-grid');
+      pGrid.innerHTML = '';
+      const apps = (prof && prof.pinned_apps) || [];
+      for (const app of apps) {
+        const domainLabel = getPinnedDomainLabel(app);
+        const favSrc = getPinnedFavicon(app);
+        const card = document.createElement('div');
+        card.className = 'pinned-item';
+        card.dataset.pinnedId = app.id;
+        card.title = `${domainLabel}\n${app.url}\n(Klik untuk buka • Klik kanan / Double-klik untuk rename)`;
+        card.innerHTML = `
+          <button class="pinned-del" title="Hapus Pin">×</button>
+          <div class="pinned-icon"><img class="pinned-favicon" src="${escapeHtml(favSrc)}" alt="" draggable="false" onerror="this.onerror=null;this.src='${APP_ICON_URI}'" /></div>
+          <div class="pinned-title">${escapeHtml(domainLabel)}</div>
+        `;
+        card.onclick = (e) => {
+          if (e.target.closest('.pinned-del')) {
+            send({ cmd: 'remove_pinned_app', profile_id: prof.id, app_id: app.id });
+            return;
+          }
+          if (e.target.closest('.pinned-rename-inline')) return;
+          if (state.overlay) state.overlay = null;
+          send({ cmd: 'new_tab', profile_id: prof.id, url: app.url, isolated: false });
+        };
+        card.ondblclick = (e) => {
+          if (e.target.closest('.pinned-del')) return;
+          e.preventDefault();
+          e.stopPropagation();
+          openRenamePinnedApp(prof.id, app, card);
+        };
+        card.oncontextmenu = (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          openRenamePinnedApp(prof.id, app, card);
+        };
+        pGrid.appendChild(card);
+      }
     }
 
     // Show all tabs belonging to active profile (pinned first)
@@ -703,7 +757,7 @@
   }
 
   function renderOverlays() {
-    const views = ['view-newtab', 'view-vault', 'view-bookmarks', 'view-history', 'view-lan', 'view-ext', 'view-blocker', 'view-settings', 'view-profile-modal', 'view-cmd-palette', 'view-bookmark-modal', 'view-delete-profile-modal', 'view-switch-profile-modal'];
+    const views = ['view-newtab', 'view-vault', 'view-bookmarks', 'view-history', 'view-lan', 'view-ext', 'view-blocker', 'view-settings', 'view-profile-modal', 'view-cmd-palette', 'view-bookmark-modal', 'view-delete-profile-modal', 'view-switch-profile-modal', 'view-vault-unlock-modal'];
     for (const v of views) $(v).classList.add('hidden');
 
     // Rail active states
@@ -716,6 +770,11 @@
     $('btn-open-settings').classList.toggle('active', state.overlay === 'settings');
 
     if (state.overlay === 'blocker') {
+      const tab = getActiveTab();
+      if (!tab || !tab.url || tab.url.startsWith('phy://')) {
+        $('view-newtab').classList.remove('hidden');
+        renderNewTab();
+      }
       $('view-blocker').classList.remove('hidden');
       renderBlockerPanel();
     } else if (state.overlay === 'ext') {
@@ -755,6 +814,8 @@
     } else if (state.overlay === 'switch-profile-modal') {
       $('view-switch-profile-modal').classList.remove('hidden');
       setTimeout(() => $('spm-confirm-btn').focus(), 20);
+    } else if (state.overlay === 'vault-unlock-modal') {
+      $('view-vault-unlock-modal').classList.remove('hidden');
     } else {
       const tab = getActiveTab();
       if (!tab || !tab.url || tab.url.startsWith('phy://')) {
@@ -775,9 +836,12 @@
       const grid = $('ntp-apps-grid');
       grid.innerHTML = '';
       for (const app of prof.pinned_apps || []) {
+        const domainLabel = getPinnedDomainLabel(app);
+        const favSrc = getPinnedFavicon(app);
         const card = document.createElement('div');
         card.className = 'ntp-app-card';
-        card.innerHTML = `<div class="ic">${escapeHtml(app.icon || '🌐')}</div><div class="nm">${escapeHtml(app.title)}</div>`;
+        card.title = `${domainLabel}\n${app.url}`;
+        card.innerHTML = `<div class="ic"><img src="${escapeHtml(favSrc)}" alt="" draggable="false" onerror="this.onerror=null;this.src='${APP_ICON_URI}'" /></div><div class="nm">${escapeHtml(domainLabel)}</div>`;
         card.onclick = () => send({ cmd: 'navigate', input: app.url });
         grid.appendChild(card);
       }
@@ -898,6 +962,72 @@
         showToast('Password dihapus');
       };
       list.appendChild(card);
+    }
+  }
+
+  function getPinnedDomainLabel(app) {
+    if (app && app.custom_title && app.custom_title.trim() !== '') {
+      return app.custom_title.trim();
+    }
+    const d = extractDomain(app && app.url);
+    if (d) return d.replace(/^www\./i, '');
+    return (app && app.title) || 'App';
+  }
+
+  function openRenamePinnedApp(profileId, app, cardEl) {
+    document.querySelectorAll('.pinned-rename-inline').forEach((el) => el.blur());
+    const card = cardEl || document.querySelector(`[data-pinned-id="${CSS.escape(app.id)}"]`);
+    if (!card) return;
+    const titleEl = card.querySelector('.pinned-title');
+    if (!titleEl) return;
+
+    state.renamingPinnedId = app.id;
+    const currentLabel = getPinnedDomainLabel(app);
+    const inp = document.createElement('input');
+    inp.type = 'text';
+    inp.className = 'pinned-rename-inline';
+    inp.value = currentLabel;
+    inp.placeholder = 'Kosong = Domain';
+    titleEl.replaceWith(inp);
+
+    let finished = false;
+    const finish = (save) => {
+      if (finished) return;
+      finished = true;
+      state.renamingPinnedId = null;
+      if (save) {
+        const nextTitle = (inp.value || '').trim();
+        if (nextTitle !== currentLabel || nextTitle === '') {
+          send({ cmd: 'rename_pinned_app', profile_id: profileId, app_id: app.id, title: nextTitle });
+          showToast(nextTitle ? 'Label pin diperbarui' : 'Label pin dikembalikan ke domain');
+        } else {
+          renderAll();
+        }
+      } else {
+        renderAll();
+      }
+    };
+
+    inp.onclick = (e) => e.stopPropagation();
+    inp.ondblclick = (e) => e.stopPropagation();
+    inp.onmousedown = (e) => e.stopPropagation();
+    inp.onkeydown = (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+      else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+    };
+    inp.onblur = () => finish(true);
+    setTimeout(() => { inp.focus(); inp.select(); }, 10);
+  }
+
+  function getPinnedFavicon(app) {
+    const icon = app && app.icon ? app.icon.trim() : '';
+    if (icon && /^(https?:\/\/|data:)/i.test(icon)) return icon;
+    try {
+      const u = new URL(app.url);
+      return `${u.origin}/favicon.ico`;
+    } catch (_) {
+      return APP_ICON_URI;
     }
   }
 
@@ -1072,11 +1202,13 @@
         row.className = 'blk-pending-row';
         row.innerHTML = `
           <span class="blk-pending-url" title="${escapeHtml(p.url)}">${escapeHtml(p.url)}</span>
-          <span class="item-tag" title="Deteksi">${p.hits || 1}x</span>
-          <button class="btn-danger-sm act-dom">Domain</button>
-          <button class="btn-ghost-sm act-url">URL</button>
-          <button class="btn-primary-sm act-allow">Allow</button>
-          <button class="btn-ghost-sm act-dis">✕</button>
+          <div class="blk-pending-acts">
+            <span class="item-tag" title="Deteksi">${p.hits || 1}x</span>
+            <button class="btn-danger-sm act-dom" title="Blokir Domain">Dom</button>
+            <button class="btn-ghost-sm act-url" title="Blokir Full URL">URL</button>
+            <button class="btn-primary-sm act-allow" title="Izinkan Domain">Allow</button>
+            <button class="btn-ghost-sm act-dis" title="Abaikan">✕</button>
+          </div>
         `;
         row.querySelector('.act-dom').onclick = () => send({ cmd: 'blocker_block_url', url: p.url, mode: 'domain' });
         row.querySelector('.act-url').onclick = () => send({ cmd: 'blocker_block_url', url: p.url, mode: 'full' });
@@ -1443,6 +1575,10 @@
   function renderSettings() {
     $('set-theme').value = state.settings.theme || 'dark';
     $('set-tab-layout').value = state.settings.tab_layout || 'vertical';
+    $('set-sidebar-floating').checked = !!state.settings.sidebar_floating;
+    const floatVal = Math.max(40, Math.min(100, Number(state.settings.floating_opacity ?? 78)));
+    $('set-floating-opacity').value = String(floatVal);
+    $('set-floating-opacity-val').textContent = `${floatVal}%`;
     $('set-bookmarks-bar').checked = state.settings.show_bookmarks_bar !== false;
     $('set-homepage').value = state.settings.homepage || 'phy://newtab';
     const zoomStr = String(state.settings.default_zoom ?? 1);
@@ -1459,6 +1595,11 @@
     $('set-autosleep').value = state.settings.auto_sleep_minutes ?? 10;
     $('set-max-tabs').value = state.settings.max_active_tabs ?? 5;
     $('set-max-profiles').value = state.settings.max_active_profiles ?? 2;
+    const hasVaultPass = !!state.settings.vault_passcode_hash;
+    $('set-vault-status-badge').textContent = hasVaultPass ? '🔒 Passcode Aktif' : 'Tanpa Passcode';
+    $('set-vault-cur-pass').classList.toggle('hidden', !hasVaultPass);
+    $('btn-clear-vault-pass').classList.toggle('hidden', !hasVaultPass);
+    $('btn-save-vault-pass').textContent = hasVaultPass ? 'Ubah Passcode' : 'Simpan Passcode';
   }
 
   function pushSettingsUpdate() {
@@ -1466,6 +1607,8 @@
       ...state.settings,
       theme: $('set-theme').value,
       tab_layout: $('set-tab-layout').value,
+      sidebar_floating: $('set-sidebar-floating').checked,
+      floating_opacity: Math.max(40, Math.min(100, parseInt($('set-floating-opacity').value || '78', 10))),
       show_bookmarks_bar: $('set-bookmarks-bar').checked,
       homepage: ($('set-homepage').value || '').trim() || 'phy://newtab',
       default_zoom: parseFloat($('set-default-zoom').value || '1') || 1.0,
@@ -1492,6 +1635,12 @@
     const prof = isEdit ? state.profiles.find((p) => p.id === state.editingProfileId) : null;
     $('pm-title').textContent = isEdit ? `Edit Profil: ${prof ? prof.name : ''}` : 'Tambah Profil Akun Baru';
     $('pm-delete').classList.toggle('hidden', !isEdit || state.profiles.filter((p) => !p.is_ephemeral).length <= 1);
+    const hasPin = !!(prof && prof.pin_hash && !state.clearingProfilePin);
+    $('pm-pin-badge').classList.toggle('hidden', !hasPin);
+    $('pm-clear-pin').classList.toggle('hidden', !hasPin);
+    $('pm-pin').placeholder = hasPin
+      ? 'PIN aktif — isi 4 angka untuk ganti'
+      : '4 angka (kosongkan jika tanpa PIN)';
 
     const emojiWrap = $('pm-emojis');
     emojiWrap.innerHTML = '';
@@ -1574,11 +1723,23 @@
   };
   $('btn-add-profile').onclick = () => {
     state.editingProfileId = null;
+    state.clearingProfilePin = false;
     state.selectedEmoji = '🚀';
     state.selectedColor = COLORS[state.profiles.length % COLORS.length];
     $('pm-name').value = '';
+    $('pm-pin').value = '';
     openOverlay('profile-modal');
     setTimeout(() => $('pm-name').focus(), 20);
+  };
+  $('pm-pin').oninput = () => {
+    $('pm-pin').value = ($('pm-pin').value || '').replace(/\D/g, '').slice(0, 4);
+    if ($('pm-pin').value.length > 0) state.clearingProfilePin = false;
+  };
+  $('pm-clear-pin').onclick = () => {
+    state.clearingProfilePin = true;
+    $('pm-pin').value = '';
+    renderProfileModal();
+    showToast('PIN akan dihapus saat disimpan');
   };
   $('pm-name').oninput = () => {
     const letterEl = $('pm-no-icon-letter');
@@ -1591,18 +1752,42 @@
     const prof = getActiveProfile();
     if (!prof) return;
     state.editingProfileId = prof.id;
+    state.clearingProfilePin = false;
     state.selectedEmoji = prof.icon ?? '';
     state.selectedColor = prof.color;
     $('pm-name').value = prof.name;
+    $('pm-pin').value = '';
     openOverlay('profile-modal');
   };
   $('pm-save').onclick = () => {
     const name = ($('pm-name').value || '').trim() || 'Profil Baru';
-    if (state.editingProfileId) {
-      send({ cmd: 'update_profile', profile_id: state.editingProfileId, name, icon: state.selectedEmoji, color: state.selectedColor });
-    } else {
-      send({ cmd: 'create_profile', name, icon: state.selectedEmoji, color: state.selectedColor });
+    const rawPin = ($('pm-pin').value || '').trim();
+    if (rawPin !== '' && !/^\d{4}$/.test(rawPin)) {
+      showToast('PIN harus tepat 4 angka (0-9)');
+      $('pm-pin').focus();
+      return;
     }
+    if (state.editingProfileId) {
+      send({
+        cmd: 'update_profile',
+        profile_id: state.editingProfileId,
+        name,
+        icon: state.selectedEmoji,
+        color: state.selectedColor,
+        pin: rawPin || null,
+        clear_pin: !!state.clearingProfilePin && rawPin === '',
+      });
+    } else {
+      send({
+        cmd: 'create_profile',
+        name,
+        icon: state.selectedEmoji,
+        color: state.selectedColor,
+        pin: rawPin || null,
+      });
+    }
+    state.clearingProfilePin = false;
+    $('pm-pin').value = '';
     closeOverlay();
   };
   function openSwitchProfileModal(targetProf) {
@@ -1616,16 +1801,54 @@
     toChip.style.setProperty('--sp-color', targetProf.color || '#6366f1');
     toChip.innerHTML = `${getProfileIconHtml(targetProf)} <span>${escapeHtml(targetProf.name)}</span>`;
     $('spm-target-name').textContent = targetProf.name;
+
+    const locked = !!targetProf.pin_hash;
+    $('spm-pin-wrap').classList.toggle('hidden', !locked);
+    $('spm-pin-error').classList.add('hidden');
+    $('spm-pin-error').textContent = '';
+    $('spm-pin-input').value = '';
+    $('spm-confirm-btn').textContent = locked ? '🔓 Buka Profil' : 'Ya, Pindah Profil';
+
     openOverlay('switch-profile-modal');
+    if (locked) {
+      setTimeout(() => $('spm-pin-input').focus(), 30);
+    }
   }
 
-  $('spm-confirm-btn').onclick = () => {
+  function submitSwitchOrUnlockProfile() {
     const pid = state.switchingProfileId;
     if (!pid) return;
+    const targetProf = state.profiles.find((p) => p.id === pid);
+    if (targetProf && targetProf.pin_hash) {
+      const pin = ($('spm-pin-input').value || '').trim();
+      if (!/^\d{4}$/.test(pin)) {
+        $('spm-pin-error').textContent = 'Masukkan 4 angka PIN';
+        $('spm-pin-error').classList.remove('hidden');
+        $('spm-pin-input').focus();
+        return;
+      }
+      send({ cmd: 'unlock_profile', profile_id: pid, pin });
+      return;
+    }
     state.switchingProfileId = null;
     closeOverlay();
     send({ cmd: 'switch_profile', profile_id: pid });
+  }
+
+  $('spm-pin-input').oninput = () => {
+    $('spm-pin-input').value = ($('spm-pin-input').value || '').replace(/\D/g, '').slice(0, 4);
+    $('spm-pin-error').classList.add('hidden');
+    if ($('spm-pin-input').value.length === 4) {
+      submitSwitchOrUnlockProfile();
+    }
   };
+  $('spm-pin-input').onkeydown = (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      submitSwitchOrUnlockProfile();
+    }
+  };
+  $('spm-confirm-btn').onclick = submitSwitchOrUnlockProfile;
 
   function openDeleteProfileModal(prof) {
     if (!prof) return;
@@ -1668,15 +1891,16 @@
     const tab = getActiveTab();
     if (!prof) return;
     if (tab && tab.url && !tab.url.startsWith('phy://')) {
-      const domain = extractDomain(tab.url);
+      const domain = getPinnedDomainLabel({ url: tab.url, title: tab.title });
+      const favicon = (tab.favicon && tab.favicon.trim()) || getPinnedFavicon({ url: tab.url });
       send({
         cmd: 'add_pinned_app',
         profile_id: prof.id,
-        title: (tab.title || domain || 'App').slice(0, 14),
+        title: domain,
         url: tab.url,
-        icon: '🌐',
+        icon: favicon,
       });
-      showToast('Halaman di-pin ke profil ' + prof.name);
+      showToast(`${domain} di-pin ke profil ${prof.name}`);
     } else {
       showToast('Buka situs web dulu untuk di-pin!');
     }
@@ -1695,6 +1919,9 @@
   $('btn-toggle-sidebar').onclick = () => {
     send({ cmd: 'update_settings', settings: { ...state.settings, sidebar_collapsed: !state.settings.sidebar_collapsed } });
   };
+  if ($('btn-collapse-sidebar')) {
+    $('btn-collapse-sidebar').onclick = () => $('btn-toggle-sidebar').click();
+  }
   function toggleBookmarksBar() {
     const next = !(state.settings.show_bookmarks_bar !== false);
     send({ cmd: 'update_settings', settings: { ...state.settings, show_bookmarks_bar: next } });
@@ -2322,7 +2549,12 @@
 
   $('hist-search').oninput = renderHistory;
   $('btn-clear-history').onclick = () => { send({ cmd: 'clear_history' }); showToast('Riwayat dihapus'); };
-  ['set-theme', 'set-tab-layout', 'set-bookmarks-bar', 'set-homepage', 'set-default-zoom', 'set-region', 'set-vpn-adapter', 'set-proxy', 'set-search-engine', 'set-adblock', 'set-dnt', 'set-save-pw', 'set-clear-history-exit', 'set-restore', 'set-autosleep', 'set-max-tabs', 'set-max-profiles'].forEach((id) => {
+  $('set-floating-opacity').oninput = () => {
+    const v = Math.max(40, Math.min(100, parseInt($('set-floating-opacity').value || '78', 10)));
+    $('set-floating-opacity-val').textContent = `${v}%`;
+    document.documentElement.style.setProperty('--floating-alpha', `${v}%`);
+  };
+  ['set-theme', 'set-tab-layout', 'set-sidebar-floating', 'set-floating-opacity', 'set-bookmarks-bar', 'set-homepage', 'set-default-zoom', 'set-region', 'set-vpn-adapter', 'set-proxy', 'set-search-engine', 'set-adblock', 'set-dnt', 'set-save-pw', 'set-clear-history-exit', 'set-restore', 'set-autosleep', 'set-max-tabs', 'set-max-profiles'].forEach((id) => {
     $(id).onchange = pushSettingsUpdate;
   });
   document.querySelectorAll('[data-set-tab]').forEach((btn) => {
@@ -2332,6 +2564,60 @@
       document.querySelectorAll('.settings-pane').forEach((p) => p.classList.toggle('hidden', p.id !== `set-pane-${target}`));
     };
   });
+  function submitVaultUnlock() {
+    const code = ($('vum-pass-input').value || '').trim();
+    if (!/^\d{4,7}$/.test(code)) {
+      $('vum-pass-error').textContent = 'Masukkan 4–7 digit angka';
+      $('vum-pass-error').classList.remove('hidden');
+      $('vum-pass-input').focus();
+      return;
+    }
+    send({ cmd: 'unlock_vault', passcode: code });
+  }
+  $('vum-pass-input').oninput = () => {
+    $('vum-pass-input').value = ($('vum-pass-input').value || '').replace(/\D/g, '').slice(0, 7);
+    $('vum-pass-error').classList.add('hidden');
+  };
+  $('vum-pass-input').onkeydown = (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      submitVaultUnlock();
+    }
+  };
+  $('vum-unlock-btn').onclick = submitVaultUnlock;
+
+  $('set-vault-cur-pass').oninput = () => {
+    $('set-vault-cur-pass').value = ($('set-vault-cur-pass').value || '').replace(/\D/g, '').slice(0, 7);
+  };
+  $('set-vault-new-pass').oninput = () => {
+    $('set-vault-new-pass').value = ($('set-vault-new-pass').value || '').replace(/\D/g, '').slice(0, 7);
+  };
+  $('btn-save-vault-pass').onclick = () => {
+    const hasExisting = !!state.settings.vault_passcode_hash;
+    const cur = ($('set-vault-cur-pass').value || '').trim();
+    const next = ($('set-vault-new-pass').value || '').trim();
+    if (hasExisting && !cur) {
+      showToast('Masukkan passcode lama terlebih dahulu');
+      $('set-vault-cur-pass').focus();
+      return;
+    }
+    if (!/^\d{4,7}$/.test(next)) {
+      showToast('Passcode Vault harus 4–7 digit angka');
+      $('set-vault-new-pass').focus();
+      return;
+    }
+    send({ cmd: 'set_vault_passcode', current_passcode: cur || null, new_passcode: next, clear: false });
+  };
+  $('btn-clear-vault-pass').onclick = () => {
+    const cur = ($('set-vault-cur-pass').value || '').trim();
+    if (!cur) {
+      showToast('Masukkan passcode lama untuk menghapus passcode');
+      $('set-vault-cur-pass').focus();
+      return;
+    }
+    send({ cmd: 'set_vault_passcode', current_passcode: cur, new_passcode: null, clear: true });
+  };
+
   $('btn-set-open-vault').onclick = () => openOverlay('vault');
   $('btn-set-open-blocker').onclick = () => openOverlay('blocker');
   $('btn-reset-settings').onclick = () => {
@@ -2408,7 +2694,7 @@
   const sidebarEl = $('tab-sidebar');
   if (sidebarEl) {
     sidebarEl.addEventListener('transitionend', (e) => {
-      if (e.propertyName === 'width') scheduleViewportLayoutSync();
+      if (e.propertyName === 'width' || e.propertyName === 'transform') scheduleViewportLayoutSync();
     });
   }
   window.addEventListener('resize', scheduleViewportLayoutSync);
@@ -2480,13 +2766,49 @@
         }
         sel.value = current;
       }
+    } else if (event.type === 'vault_unlocked') {
+      state.vaultUnlocked = true;
+      if ($('vum-pass-input')) $('vum-pass-input').value = '';
+      openOverlay('vault');
+    } else if (event.type === 'vault_passcode_error') {
+      const errEl = $('vum-pass-error');
+      const inpEl = $('vum-pass-input');
+      if (errEl) {
+        errEl.textContent = event.message || 'Passcode salah!';
+        errEl.classList.remove('hidden');
+      }
+      if (inpEl) {
+        inpEl.value = '';
+        inpEl.focus();
+      }
+    } else if (event.type === 'vault_passcode_updated') {
+      if ($('set-vault-cur-pass')) $('set-vault-cur-pass').value = '';
+      if ($('set-vault-new-pass')) $('set-vault-new-pass').value = '';
+      showToast(event.cleared ? 'Passcode Vault dihapus' : 'Passcode Vault disimpan');
+    } else if (event.type === 'profile_unlocked') {
+      state.switchingProfileId = null;
+      if ($('spm-pin-input')) $('spm-pin-input').value = '';
+      if (state.overlay === 'switch-profile-modal') closeOverlay();
+    } else if (event.type === 'profile_pin_error') {
+      const errEl = $('spm-pin-error');
+      const inpEl = $('spm-pin-input');
+      if (errEl) {
+        errEl.textContent = event.message || 'PIN salah!';
+        errEl.classList.remove('hidden');
+      }
+      if (inpEl) {
+        inpEl.value = '';
+        inpEl.focus();
+      }
     } else if (event.type === 'edit_profile') {
       const prof = event.profile;
       if (prof) {
         state.editingProfileId = prof.id;
+        state.clearingProfilePin = false;
         state.selectedEmoji = prof.icon ?? '';
         state.selectedColor = prof.color;
         $('pm-name').value = prof.name;
+        $('pm-pin').value = '';
         openOverlay('profile-modal');
       }
     } else if (event.type === 'confirm_delete_profile') {
