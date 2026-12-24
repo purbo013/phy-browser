@@ -20,6 +20,8 @@ pub struct Profile {
     pub is_ephemeral: bool,
     #[serde(default)]
     pub pinned_apps: Vec<PinnedApp>,
+    #[serde(default = "default_true")]
+    pub blocker_enabled: bool,
     pub created_at: String,
 }
 
@@ -40,6 +42,8 @@ pub struct TabInfo {
     pub is_isolated: bool,
     #[serde(default)]
     pub is_pinned: bool,
+    #[serde(default)]
+    pub custom_title: Option<String>,
     #[serde(default = "default_zoom")]
     pub zoom_level: f64,
     pub last_active_at: i64,
@@ -122,6 +126,12 @@ pub struct BrowserSettings {
     pub dnt_enabled: bool,
     #[serde(default = "default_region")]
     pub region: String,
+    #[serde(default = "default_homepage")]
+    pub homepage: String,
+    #[serde(default = "default_zoom")]
+    pub default_zoom: f64,
+    #[serde(default)]
+    pub clear_history_on_exit: bool,
     #[serde(default)]
     pub proxy_server: String,
     #[serde(default)]
@@ -156,6 +166,9 @@ fn default_max_active_profiles() -> u32 {
 fn default_region() -> String {
     "auto".to_string()
 }
+fn default_homepage() -> String {
+    "phy://newtab".to_string()
+}
 
 impl Default for BrowserSettings {
     fn default() -> Self {
@@ -174,6 +187,9 @@ impl Default for BrowserSettings {
             isolate_per_tab: false,
             dnt_enabled: true,
             region: default_region(),
+            homepage: default_homepage(),
+            default_zoom: default_zoom(),
+            clear_history_on_exit: false,
             proxy_server: String::new(),
             vpn_adapter: String::new(),
             lan_device_name: String::new(),
@@ -420,6 +436,9 @@ pub enum ShellCommand {
     },
     // Native Tab Blocker (integrated from extention-bloker)
     BlockerToggleEnabled,
+    BlockerToggleProfile {
+        profile_id: String,
+    },
     BlockerSetDefaultMode {
         mode: String,
     },
@@ -444,6 +463,18 @@ pub enum ShellCommand {
     },
     BlockerClearPending,
     BlockerBlockActiveTab,
+    LogJsError {
+        message: String,
+        #[serde(default)]
+        source: Option<String>,
+        #[serde(default)]
+        line: Option<u32>,
+    },
+    OpenLogFile,
+    RenameTab {
+        tab_id: String,
+        title: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

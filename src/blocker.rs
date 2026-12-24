@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 
@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 
 const MAX_PENDING: usize = 50;
-const MAX_LIST_SIZE: usize = 1000;
+const MAX_LIST_SIZE: usize = 10_000;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BlockEntry {
@@ -150,28 +150,67 @@ pub fn normalize_keyword(kw: &str) -> String {
 
 pub struct BlockerEngine {
     pub config: BlockerConfig,
+    domain_idx: HashMap<String, usize>,
+    full_idx: HashMap<String, usize>,
+    whitelist_idx: HashMap<String, usize>,
+    pub dirty: bool,
 }
 
 impl BlockerEngine {
+    pub fn from_config(config: BlockerConfig) -> Self {
+        let mut engine = Self {
+            config,
+            domain_idx: HashMap::new(),
+            full_idx: HashMap::new(),
+            whitelist_idx: HashMap::new(),
+            dirty: false,
+        };
+        engine.rebuild_indexes();
+        engine
+    }
+
+    pub fn rebuild_indexes(&mut self) {
+        self.domain_idx.clear();
+        self.full_idx.clear();
+        self.whitelist_idx.clear();
+        for (i, b) in self.config.blocked.iter().enumerate() {
+            if b.mode == "domain" {
+                self.domain_idx.entry(b.url.clone()).or_insert(i);
+            } else {
+                self.full_idx.entry(b.url.clone()).or_insert(i);
+            }
+        }
+        for (i, w) in self.config.whitelist.iter().enumerate() {
+            self.whitelist_idx.entry(w.url.clone()).or_insert(i);
+        }
+    }
+
     pub fn load(base_dir: &Path) -> Self {
         let path = base_dir.join("blocker.json");
         let config = fs::read_to_string(&path)
             .ok()
             .and_then(|raw| serde_json::from_str::<BlockerConfig>(&raw).ok())
             .unwrap_or_default();
-        Self { config }
+        Self::from_config(config)
     }
 
-    pub fn save(&self, base_dir: &Path) {
+    pub fn save(&mut self, base_dir: &Path) {
         let path = base_dir.join("blocker.json");
-        if let Ok(json) = serde_json::to_string_pretty(&self.config) {
+        if let Ok(json) = serde_json::to_string(&self.config) {
             let tmp = path.with_extension("tmp");
             if fs::write(&tmp, &json).is_ok() {
                 if fs::rename(&tmp, &path).is_err() {
                     let _ = fs::write(&path, &json);
                     let _ = fs::remove_file(&tmp);
                 }
+                self.dirty = false;
             }
+        }
+    }
+
+    pub fn save_if_dirty(&mut self, base_dir: &Path) {
+        if self.dirty {
+            self.save(base_dir);
         }
     }
 
@@ -201,33 +240,33 @@ impl BlockerEngine {
             }
         }
         if let Some(k) = kw_hit {
+            self.dirty = true;
             return BlockDecision::Blocked(format!("Kata kunci: {k}"));
         }
 
-        // 3. Whitelist domain
-        if let Some(wl) = self.config.whitelist.iter_mut().find(|w| w.url == domain) {
-            wl.hits += 1;
-            return BlockDecision::Allow;
+        // 3. Whitelist domain (O(1) HashMap lookup)
+        if let Some(&idx) = self.whitelist_idx.get(&domain) {
+            if let Some(wl) = self.config.whitelist.get_mut(idx) {
+                wl.hits += 1;
+                self.dirty = true;
+                return BlockDecision::Allow;
+            }
         }
 
-        // 4. Domain block (or subdomain match) / Full URL block
-        if let Some(entry) = self
-            .config
-            .blocked
-            .iter_mut()
-            .find(|b| b.mode == "domain" && b.url == domain)
-        {
-            entry.hits += 1;
-            return BlockDecision::Blocked(format!("Domain: {}", entry.url));
+        // 4. Domain block / Full URL block (O(1) HashMap lookup)
+        if let Some(&idx) = self.domain_idx.get(&domain) {
+            if let Some(entry) = self.config.blocked.get_mut(idx) {
+                entry.hits += 1;
+                self.dirty = true;
+                return BlockDecision::Blocked(format!("Domain: {}", entry.url));
+            }
         }
-        if let Some(entry) = self
-            .config
-            .blocked
-            .iter_mut()
-            .find(|b| b.mode != "domain" && b.url == normalized)
-        {
-            entry.hits += 1;
-            return BlockDecision::Blocked(format!("URL: {}", entry.url));
+        if let Some(&idx) = self.full_idx.get(&normalized) {
+            if let Some(entry) = self.config.blocked.get_mut(idx) {
+                entry.hits += 1;
+                self.dirty = true;
+                return BlockDecision::Blocked(format!("URL: {}", entry.url));
+            }
         }
 
         // 5. Record in Pending ("Tab Baru Terdeteksi")
@@ -251,6 +290,7 @@ impl BlockerEngine {
             }
         }
 
+        self.dirty = true;
         BlockDecision::Pending
     }
 
@@ -278,12 +318,12 @@ impl BlockerEngine {
             }
         });
 
-        if self
-            .config
-            .blocked
-            .iter()
-            .any(|b| b.url == target && b.mode == norm_mode)
-        {
+        let already_exists = if norm_mode == "domain" {
+            self.domain_idx.contains_key(&target)
+        } else {
+            self.full_idx.contains_key(&target)
+        };
+        if already_exists {
             return false;
         }
         if self.config.blocked.len() >= MAX_LIST_SIZE {
@@ -297,6 +337,8 @@ impl BlockerEngine {
                 hits: 0,
             },
         );
+        self.rebuild_indexes();
+        self.dirty = true;
         true
     }
 
@@ -313,7 +355,7 @@ impl BlockerEngine {
             .pending
             .retain(|p| to_domain_url(&p.url) != domain);
 
-        if self.config.whitelist.iter().any(|w| w.url == domain) {
+        if self.whitelist_idx.contains_key(&domain) {
             return false;
         }
         if self.config.whitelist.len() >= MAX_LIST_SIZE {
@@ -326,6 +368,8 @@ impl BlockerEngine {
                 hits: 0,
             },
         );
+        self.rebuild_indexes();
+        self.dirty = true;
         true
     }
 
@@ -340,6 +384,7 @@ impl BlockerEngine {
         self.config
             .keywords
             .insert(0, KeywordEntry { keyword: kw, hits: 0 });
+        self.dirty = true;
         true
     }
 
@@ -350,23 +395,28 @@ impl BlockerEngine {
                 self.config
                     .blocked
                     .retain(|b| !(b.url == value && b.mode == m));
+                self.rebuild_indexes();
             }
             "whitelist" => {
                 self.config.whitelist.retain(|w| w.url != value);
+                self.rebuild_indexes();
             }
             "keyword" => {
                 self.config.keywords.retain(|k| k.keyword != value);
             }
             _ => {}
         }
+        self.dirty = true;
     }
 
     pub fn dismiss_pending(&mut self, url: &str) {
         self.config.pending.retain(|p| p.url != url);
+        self.dirty = true;
     }
 
     pub fn clear_pending(&mut self) {
         self.config.pending.clear();
+        self.dirty = true;
     }
 
     pub fn sanitize_pending(&mut self) {
@@ -374,6 +424,7 @@ impl BlockerEngine {
         self.config
             .pending
             .retain(|p| !wl.contains(&to_domain_url(&p.url)));
+        self.dirty = true;
     }
 }
 
@@ -383,9 +434,7 @@ mod tests {
 
     #[test]
     fn test_blocker_priority_rules() {
-        let mut engine = BlockerEngine {
-            config: BlockerConfig::default(),
-        };
+        let mut engine = BlockerEngine::from_config(BlockerConfig::default());
         assert_eq!(engine.check_url("phy://newtab"), BlockDecision::Allow);
 
         // Whitelist youtube.com, but block keyword "shorts"
@@ -415,5 +464,37 @@ mod tests {
         );
         assert_eq!(engine.config.pending.len(), 1);
         assert_eq!(engine.config.pending[0].url, "https://example.com/docs");
+    }
+
+    #[test]
+    fn test_o1_index_and_dirty_flag() {
+        let mut engine = BlockerEngine::from_config(BlockerConfig::default());
+        assert!(!engine.dirty);
+
+        // Add 2000 domain rules (> old 1000 cap) and verify O(1) lookup + removal
+        for i in 0..2000 {
+            assert!(engine.add_block(&format!("https://spam{i}.example.net"), "domain"));
+        }
+        assert!(engine.dirty);
+        assert_eq!(engine.config.blocked.len(), 2000);
+        assert!(matches!(
+            engine.check_url("https://spam1999.example.net/promo"),
+            BlockDecision::Blocked(_)
+        ));
+        assert!(matches!(
+            engine.check_url("https://spam0.example.net/promo"),
+            BlockDecision::Blocked(_)
+        ));
+
+        // Remove entry and verify index stays consistent
+        engine.remove_entry("blocked", "https://spam0.example.net", Some("domain"));
+        assert_eq!(
+            engine.check_url("https://spam0.example.net/promo"),
+            BlockDecision::Pending
+        );
+        assert!(matches!(
+            engine.check_url("https://spam1999.example.net/promo"),
+            BlockDecision::Blocked(_)
+        ));
     }
 }

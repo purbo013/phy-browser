@@ -74,6 +74,23 @@
     }
   }
 
+  window.addEventListener('error', (e) => {
+    send({
+      cmd: 'log_js_error',
+      message: e.message || String(e),
+      source: e.filename || '',
+      line: e.lineno || 0,
+    });
+  });
+  window.addEventListener('unhandledrejection', (e) => {
+    send({
+      cmd: 'log_js_error',
+      message: String(e.reason || 'Unhandled promise rejection'),
+      source: 'promise',
+      line: 0,
+    });
+  });
+
   function showToast(msg) {
     const el = $('toast');
     el.textContent = msg;
@@ -480,6 +497,11 @@
         e.stopPropagation();
         send({ cmd: 'show_tab_menu', tab_id: t.id });
       };
+      item.ondblclick = (e) => {
+        if (e.target.closest('.tab-close')) return;
+        e.stopPropagation();
+        openRenameTabModal(t.id, t.title || '');
+      };
       wireTabDrag(item, t, false);
       list.appendChild(item);
     }
@@ -545,6 +567,11 @@
         e.preventDefault();
         e.stopPropagation();
         send({ cmd: 'show_tab_menu', tab_id: t.id });
+      };
+      item.ondblclick = (e) => {
+        if (e.target.closest('.htab-close')) return;
+        e.stopPropagation();
+        openRenameTabModal(t.id, t.title || '');
       };
       item.ondragstart = (e) => {
         draggingHTabId = t.id;
@@ -652,7 +679,7 @@
   }
 
   function renderOverlays() {
-    const views = ['view-newtab', 'view-vault', 'view-bookmarks', 'view-history', 'view-lan', 'view-ext', 'view-blocker', 'view-settings', 'view-profile-modal', 'view-cmd-palette', 'view-bookmark-modal', 'view-delete-profile-modal', 'view-switch-profile-modal'];
+    const views = ['view-newtab', 'view-vault', 'view-bookmarks', 'view-history', 'view-lan', 'view-ext', 'view-blocker', 'view-settings', 'view-profile-modal', 'view-cmd-palette', 'view-bookmark-modal', 'view-delete-profile-modal', 'view-switch-profile-modal', 'view-rename-tab-modal'];
     for (const v of views) $(v).classList.add('hidden');
 
     // Rail active states
@@ -704,6 +731,9 @@
     } else if (state.overlay === 'switch-profile-modal') {
       $('view-switch-profile-modal').classList.remove('hidden');
       setTimeout(() => $('spm-confirm-btn').focus(), 20);
+    } else if (state.overlay === 'rename-tab-modal') {
+      $('view-rename-tab-modal').classList.remove('hidden');
+      setTimeout(() => { $('rtm-title').focus(); $('rtm-title').select(); }, 20);
     } else {
       const tab = getActiveTab();
       if (!tab || !tab.url || tab.url.startsWith('phy://')) {
@@ -978,6 +1008,9 @@
     const blk = state.blocker || { enabled: true, default_mode: 'domain', blocked: [], whitelist: [], keywords: [], pending: [] };
     $('blk-enabled-toggle').checked = blk.enabled !== false;
     $('blk-default-mode').value = blk.default_mode || 'domain';
+    const activeProf = (state.profiles || []).find((p) => p.id === state.active_profile_id);
+    if ($('blk-profile-name')) $('blk-profile-name').textContent = activeProf ? activeProf.name : 'Profil';
+    if ($('blk-profile-toggle')) $('blk-profile-toggle').checked = !activeProf || activeProf.blocker_enabled !== false;
 
     const pending = blk.pending || [];
     $('blk-pending-count').textContent = String(pending.length);
@@ -1370,12 +1403,17 @@
     $('set-theme').value = state.settings.theme || 'dark';
     $('set-tab-layout').value = state.settings.tab_layout || 'vertical';
     $('set-bookmarks-bar').checked = state.settings.show_bookmarks_bar !== false;
+    $('set-homepage').value = state.settings.homepage || 'phy://newtab';
+    const zoomStr = String(state.settings.default_zoom ?? 1);
+    $('set-default-zoom').value = ['0.8', '0.9', '1', '1.1', '1.25', '1.5'].includes(zoomStr) ? zoomStr : '1';
     $('set-region').value = state.settings.region || 'auto';
     $('set-vpn-adapter').value = state.settings.vpn_adapter || '';
     $('set-proxy').value = state.settings.proxy_server || '';
     $('set-search-engine').value = state.settings.search_engine || 'google';
     $('set-adblock').checked = !!state.settings.adblock_enabled;
+    $('set-dnt').checked = state.settings.dnt_enabled !== false;
     $('set-save-pw').checked = !!state.settings.ask_save_password;
+    $('set-clear-history-exit').checked = !!state.settings.clear_history_on_exit;
     $('set-restore').checked = !!state.settings.restore_session;
     $('set-autosleep').value = state.settings.auto_sleep_minutes ?? 10;
     $('set-max-tabs').value = state.settings.max_active_tabs ?? 5;
@@ -1388,13 +1426,17 @@
       theme: $('set-theme').value,
       tab_layout: $('set-tab-layout').value,
       show_bookmarks_bar: $('set-bookmarks-bar').checked,
+      homepage: ($('set-homepage').value || '').trim() || 'phy://newtab',
+      default_zoom: parseFloat($('set-default-zoom').value || '1') || 1.0,
       region: $('set-region').value || 'auto',
       vpn_adapter: $('set-vpn-adapter').value || '',
       proxy_server: ($('set-proxy').value || '').trim(),
       search_engine: $('set-search-engine').value,
       isolate_per_tab: false,
       adblock_enabled: $('set-adblock').checked,
+      dnt_enabled: $('set-dnt').checked,
       ask_save_password: $('set-save-pw').checked,
+      clear_history_on_exit: $('set-clear-history-exit').checked,
       restore_session: $('set-restore').checked,
       auto_sleep_minutes: Math.max(0, parseInt($('set-autosleep').value || '0', 10)),
       max_active_tabs: Math.max(1, parseInt($('set-max-tabs').value || '5', 10)),
@@ -1664,6 +1706,29 @@
     closeOverlay();
     showToast('Bookmark dihapus');
   };
+
+  // Rename Tab modal
+  function openRenameTabModal(tabId, currentTitle) {
+    state.renamingTabId = tabId;
+    $('rtm-title').value = currentTitle || '';
+    openOverlay('rename-tab-modal');
+  }
+  $('rtm-save').onclick = () => {
+    if (!state.renamingTabId) return;
+    const title = ($('rtm-title').value || '').trim();
+    send({ cmd: 'rename_tab', tab_id: state.renamingTabId, title });
+    state.renamingTabId = null;
+    closeOverlay();
+    showToast(title ? 'Nama tab diperbarui' : 'Nama tab dikembalikan ke otomatis');
+  };
+  $('rtm-reset').onclick = () => {
+    if (!state.renamingTabId) return;
+    send({ cmd: 'rename_tab', tab_id: state.renamingTabId, title: '' });
+    state.renamingTabId = null;
+    closeOverlay();
+    showToast('Nama tab dikembalikan ke otomatis');
+  };
+  $('rtm-title').onkeydown = (e) => { if (e.key === 'Enter') $('rtm-save').click(); };
 
   // Drag & drop URL from Omnibox (or external) onto Bookmark Bar
   $('omnibox-sec').addEventListener('dragstart', (e) => {
@@ -1967,6 +2032,13 @@
 
   // Tab Blocker actions
   $('blk-enabled-toggle').onchange = () => send({ cmd: 'blocker_toggle_enabled' });
+  if ($('blk-profile-toggle')) {
+    $('blk-profile-toggle').onchange = () => {
+      if (state.active_profile_id) {
+        send({ cmd: 'blocker_toggle_profile', profile_id: state.active_profile_id });
+      }
+    };
+  }
   $('blk-default-mode').onchange = (e) => send({ cmd: 'blocker_set_default_mode', mode: e.target.value });
   $('blk-pend-prev').onclick = () => { if (state.blkPendPage > 1) { state.blkPendPage--; renderBlockerPanel(); } };
   $('blk-pend-next').onclick = () => { state.blkPendPage++; renderBlockerPanel(); };
@@ -2181,9 +2253,42 @@
   $('hist-search').oninput = renderHistory;
   $('hist-profile-filter').onchange = renderHistory;
   $('btn-clear-history').onclick = () => { send({ cmd: 'clear_history' }); showToast('Riwayat dihapus'); };
-  ['set-theme', 'set-tab-layout', 'set-bookmarks-bar', 'set-region', 'set-vpn-adapter', 'set-proxy', 'set-search-engine', 'set-adblock', 'set-save-pw', 'set-restore', 'set-autosleep', 'set-max-tabs', 'set-max-profiles'].forEach((id) => {
+  ['set-theme', 'set-tab-layout', 'set-bookmarks-bar', 'set-homepage', 'set-default-zoom', 'set-region', 'set-vpn-adapter', 'set-proxy', 'set-search-engine', 'set-adblock', 'set-dnt', 'set-save-pw', 'set-clear-history-exit', 'set-restore', 'set-autosleep', 'set-max-tabs', 'set-max-profiles'].forEach((id) => {
     $(id).onchange = pushSettingsUpdate;
   });
+  document.querySelectorAll('[data-set-tab]').forEach((btn) => {
+    btn.onclick = () => {
+      const target = btn.getAttribute('data-set-tab');
+      document.querySelectorAll('[data-set-tab]').forEach((b) => b.classList.toggle('active', b === btn));
+      document.querySelectorAll('.settings-pane').forEach((p) => p.classList.toggle('hidden', p.id !== `set-pane-${target}`));
+    };
+  });
+  $('btn-set-open-vault').onclick = () => openOverlay('vault');
+  $('btn-set-open-blocker').onclick = () => openOverlay('blocker');
+  $('btn-reset-settings').onclick = () => {
+    send({
+      cmd: 'update_settings',
+      settings: {
+        ...state.settings,
+        theme: 'dark',
+        tab_layout: 'vertical',
+        search_engine: 'google',
+        homepage: 'phy://newtab',
+        default_zoom: 1.0,
+        adblock_enabled: true,
+        dnt_enabled: true,
+        ask_save_password: true,
+        clear_history_on_exit: false,
+        show_bookmarks_bar: true,
+        restore_session: true,
+        auto_sleep_minutes: 10,
+        max_active_tabs: 5,
+        max_active_profiles: 2,
+        region: 'auto',
+      },
+    });
+    showToast('Pengaturan dikembalikan ke default');
+  };
   $('btn-refresh-adapters').onclick = () => {
     send({ cmd: 'list_network_adapters' });
     showToast('Daftar adapter diperbarui');
@@ -2202,6 +2307,9 @@
     send({ cmd: 'clear_profile_data', profile_id: prof.id });
     showToast(`Data sesi & cookie profil "${prof.name}" dibersihkan`);
   };
+  if ($('btn-open-log')) {
+    $('btn-open-log').onclick = () => send({ cmd: 'open_log_file' });
+  }
 
   $('cmd-input').oninput = renderCmdPalette;
 
@@ -2233,17 +2341,17 @@
   window.__PHY_RECEIVE__ = function (event) {
     if (!event) return;
     if (event.type === 'state_sync') {
-      state.profiles = event.profiles || [];
-      state.tabs = event.tabs || [];
-      state.active_profile_id = event.active_profile_id || '';
-      state.active_tab_id = event.active_tab_id || null;
-      state.bookmarks = event.bookmarks || [];
-      state.history = event.history || [];
-      state.passwords = event.passwords || [];
-      state.extensions = event.extensions || [];
-      state.blocker = event.blocker || state.blocker;
-      state.settings = event.settings || state.settings;
-      state.pending_password = event.pending_password || null;
+      if (event.profiles !== undefined) state.profiles = event.profiles || [];
+      if (event.tabs !== undefined) state.tabs = event.tabs || [];
+      if (event.active_profile_id !== undefined) state.active_profile_id = event.active_profile_id || '';
+      if (event.active_tab_id !== undefined) state.active_tab_id = event.active_tab_id || null;
+      if (event.bookmarks !== undefined) state.bookmarks = event.bookmarks || [];
+      if (event.history !== undefined) state.history = event.history || [];
+      if (event.passwords !== undefined) state.passwords = event.passwords || [];
+      if (event.extensions !== undefined) state.extensions = event.extensions || [];
+      if (event.blocker !== undefined) state.blocker = event.blocker || state.blocker;
+      if (event.settings !== undefined) state.settings = event.settings || state.settings;
+      if (event.pending_password !== undefined) state.pending_password = event.pending_password || null;
       renderAll();
     } else if (event.type === 'generated_password') {
       $('gen-pw-output').textContent = event.password;
@@ -2269,6 +2377,8 @@
       }
     } else if (event.type === 'edit_bookmark') {
       openEditBookmarkModal(event.bookmark);
+    } else if (event.type === 'rename_tab') {
+      openRenameTabModal(event.tab_id, event.title);
     } else if (event.type === 'network_adapters') {
       activeAdapters = event.adapters || [];
       renderIpPill();

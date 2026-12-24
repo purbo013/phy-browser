@@ -98,10 +98,12 @@ impl Storage {
         let candidates = [path, bak];
         for p in &candidates {
             if let Ok(raw) = fs::read_to_string(p) {
-                if let Ok(mut state) = serde_json::from_str::<PersistedState>(&raw) {
-                    if state.profiles.is_empty() {
-                        continue;
-                    }
+                match serde_json::from_str::<PersistedState>(&raw) {
+                    Ok(mut state) => {
+                        if state.profiles.is_empty() {
+                            crate::logger::log_error("STORAGE", &format!("{} memiliki 0 profil", p.display()));
+                            continue;
+                        }
                     // Strip ephemeral profiles on cold start
                     state.profiles.retain(|pr| !pr.is_ephemeral);
                     if state.profiles.is_empty() {
@@ -143,6 +145,13 @@ impl Storage {
                         state.active_profile_id = state.profiles[0].id.clone();
                     }
                     return state;
+                    }
+                    Err(e) => {
+                        crate::logger::log_error(
+                            "STORAGE",
+                            &format!("Gagal parse {}: {e}", p.display()),
+                        );
+                    }
                 }
             }
         }
@@ -151,7 +160,7 @@ impl Storage {
 
     pub fn save_state(&self, state: &PersistedState) {
         let path = self.base_dir.join("state.json");
-        if let Ok(json) = serde_json::to_string_pretty(state) {
+        if let Ok(json) = serde_json::to_string(state) {
             Self::atomic_write_with_backup(&path, &json);
         }
     }
@@ -161,8 +170,14 @@ impl Storage {
         let bak = path.with_extension("bak");
         for p in [&path, &bak] {
             if let Ok(raw) = fs::read_to_string(p) {
-                if let Ok(entries) = decrypt_json::<Vec<PasswordEntry>>(&raw, &self.vault_key) {
-                    return entries;
+                match decrypt_json::<Vec<PasswordEntry>>(&raw, &self.vault_key) {
+                    Ok(entries) => return entries,
+                    Err(e) => {
+                        crate::logger::log_error(
+                            "VAULT",
+                            &format!("Gagal dekripsi {}: {e}", p.display()),
+                        );
+                    }
                 }
             }
         }
@@ -212,6 +227,7 @@ impl Storage {
                         session_id: format!("app_{}", Uuid::new_v4().simple()),
                     },
                 ],
+                blocker_enabled: true,
                 created_at: now.clone(),
             },
             Profile {
@@ -243,6 +259,7 @@ impl Storage {
                         session_id: format!("app_{}", Uuid::new_v4().simple()),
                     },
                 ],
+                blocker_enabled: true,
                 created_at: now.clone(),
             },
             Profile {
@@ -274,6 +291,7 @@ impl Storage {
                         session_id: format!("app_{}", Uuid::new_v4().simple()),
                     },
                 ],
+                blocker_enabled: true,
                 created_at: now.clone(),
             },
         ];
@@ -290,6 +308,7 @@ impl Storage {
             is_sleeping: false,
             is_isolated: false,
             is_pinned: false,
+            custom_title: None,
             zoom_level: 1.0,
             last_active_at: Utc::now().timestamp(),
             created_at: now,

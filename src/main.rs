@@ -4,7 +4,9 @@ mod blocker;
 mod crypto;
 mod extensions;
 mod lan_share;
+mod logger;
 mod models;
+mod native_menu;
 mod ram;
 mod scripts;
 mod storage;
@@ -42,11 +44,15 @@ use crate::models::{
     Bookmark, HistoryItem, InstalledExtension, PasswordEntry, PendingPasswordPrompt,
     PersistedState, PinnedApp, Profile, ShellCommand, TabInfo, ViewportLayout,
 };
+use crate::native_menu::{
+    attach_webview_context_menu, set_clipboard_text, show_native_bookmark_menu,
+    show_native_profile_menu, show_native_tab_menu,
+};
 use crate::scripts::{build_autofill_script, tab_init_script};
 use crate::storage::Storage;
 
 #[derive(Debug)]
-enum UserEvent {
+pub(crate) enum UserEvent {
     ShellIpc(String),
     TabIpc(String),
     TabTitleChanged { tab_id: String, title: String },
@@ -62,7 +68,7 @@ enum UserEvent {
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
-struct WebContextPayload {
+pub(crate) struct WebContextPayload {
     tab_id: String,
     page_uri: String,
     frame_uri: String,
@@ -94,11 +100,13 @@ struct BrowserApp {
     lan_share: LanShareService,
     extensions: Vec<InstalledExtension>,
     blocker: BlockerEngine,
+    state_dirty: bool,
 }
 
 impl BrowserApp {
     fn new(proxy: EventLoopProxy<UserEvent>) -> Self {
         let storage = Storage::new();
+        logger::init(storage.base_dir().to_path_buf());
         let state = storage.load_state();
         let passwords = storage.load_passwords();
         let extensions = load_extensions(storage.base_dir());
@@ -136,6 +144,7 @@ impl BrowserApp {
             lan_share,
             extensions,
             blocker,
+            state_dirty: false,
         }
     }
 
@@ -164,9 +173,19 @@ impl BrowserApp {
         if is_system_url(url) {
             return false;
         }
+        let profile_blocker_on = self
+            .state
+            .tabs
+            .iter()
+            .find(|t| t.id == tab_id)
+            .and_then(|t| self.state.profiles.iter().find(|p| p.id == t.profile_id))
+            .map(|p| p.blocker_enabled)
+            .unwrap_or(true);
+        if !profile_blocker_on {
+            return false;
+        }
         match self.blocker.check_url(url) {
             BlockDecision::Blocked(reason) => {
-                self.blocker.save(self.storage.base_dir());
                 self.close_tab(window, proxy, tab_id);
                 self.push_event(
                     shell_wv,
@@ -174,10 +193,7 @@ impl BrowserApp {
                 );
                 true
             }
-            BlockDecision::Pending | BlockDecision::Allow => {
-                self.blocker.save(self.storage.base_dir());
-                false
-            }
+            BlockDecision::Pending | BlockDecision::Allow => false,
         }
     }
 
@@ -191,7 +207,16 @@ impl BrowserApp {
             .state
             .tabs
             .iter()
-            .filter(|t| !is_system_url(&t.url))
+            .filter(|t| {
+                !is_system_url(&t.url)
+                    && self
+                        .state
+                        .profiles
+                        .iter()
+                        .find(|p| p.id == t.profile_id)
+                        .map(|p| p.blocker_enabled)
+                        .unwrap_or(true)
+            })
             .map(|t| (t.id.clone(), t.url.clone()))
             .collect();
         let mut closed = 0usize;
@@ -201,7 +226,6 @@ impl BrowserApp {
                 closed += 1;
             }
         }
-        self.blocker.save(self.storage.base_dir());
         if closed > 0 {
             self.push_event(
                 shell_wv,
@@ -211,8 +235,32 @@ impl BrowserApp {
         closed
     }
 
-    fn save_all(&self) {
+    fn mark_dirty(&mut self) {
+        self.state_dirty = true;
+    }
+
+    fn save_all(&mut self) {
         self.storage.save_state(&self.state);
+        self.state_dirty = false;
+    }
+
+    fn save_if_dirty(&mut self) {
+        if self.state_dirty {
+            self.save_all();
+        }
+    }
+
+    fn push_tabs_state(&self, shell_wv: &WebView) {
+        let payload = json!({
+            "type": "state_sync",
+            "tabs": self.state.tabs,
+            "active_profile_id": self.state.active_profile_id,
+            "active_tab_id": self.state.active_tab_id,
+        });
+        let js = format!("window.__PHY_RECEIVE__ && window.__PHY_RECEIVE__({payload});");
+        if let Err(e) = shell_wv.evaluate_script(&js) {
+            logger::log_error("SHELL_EVAL", &format!("{e:?}"));
+        }
     }
 
     fn push_state(&self, shell_wv: &WebView) {
@@ -231,12 +279,16 @@ impl BrowserApp {
             "blocker": self.blocker.config,
         });
         let js = format!("window.__PHY_RECEIVE__ && window.__PHY_RECEIVE__({payload});");
-        let _ = shell_wv.evaluate_script(&js);
+        if let Err(e) = shell_wv.evaluate_script(&js) {
+            logger::log_error("SHELL_EVAL", &format!("{e:?}"));
+        }
     }
 
     fn push_event(&self, shell_wv: &WebView, payload: Value) {
         let js = format!("window.__PHY_RECEIVE__ && window.__PHY_RECEIVE__({payload});");
-        let _ = shell_wv.evaluate_script(&js);
+        if let Err(e) = shell_wv.evaluate_script(&js) {
+            logger::log_error("SHELL_EVAL", &format!("{e:?}"));
+        }
     }
 
     fn push_lan_state(&self, shell_wv: &WebView, unread: bool) {
@@ -256,7 +308,7 @@ impl BrowserApp {
     }
 
     fn push_ram_stats(&mut self, shell_wv: &WebView, force: bool) {
-        if !force && self.last_ram_check.elapsed() < Duration::from_secs(4) {
+        if !force && self.last_ram_check.elapsed() < Duration::from_secs(8) {
             return;
         }
         self.last_ram_check = Instant::now();
@@ -440,8 +492,9 @@ impl BrowserApp {
         let tid_title = tab.id.clone();
         let tid_newwin = tab.id.clone();
 
-        let mut browser_args =
-            String::from("--disable-gpu-shader-disk-cache --renderer-process-limit=4");
+        let mut browser_args = String::from(
+            "--disable-gpu-shader-disk-cache --disk-cache-size=33554432 --media-cache-size=16777216 --renderer-process-limit=4",
+        );
         if let Some(proxy_val) = effective_proxy {
             browser_args.push_str(&format!(" --proxy-server={proxy_val}"));
         }
@@ -542,7 +595,14 @@ impl BrowserApp {
 
         let resolved = url
             .map(|u| self.resolve_url(&u))
-            .unwrap_or_else(|| "phy://newtab".to_string());
+            .unwrap_or_else(|| {
+                let hp = self.state.settings.homepage.trim();
+                if hp.is_empty() {
+                    "phy://newtab".to_string()
+                } else {
+                    self.resolve_url(hp)
+                }
+            });
         let title = if resolved == "phy://newtab" {
             "New Tab".to_string()
         } else {
@@ -561,7 +621,8 @@ impl BrowserApp {
             is_sleeping: false,
             is_isolated: !session_id.starts_with("prof_"),
             is_pinned: false,
-            zoom_level: 1.0,
+            custom_title: None,
+            zoom_level: self.state.settings.default_zoom.clamp(0.5, 2.0),
             last_active_at: Utc::now().timestamp(),
             created_at: Utc::now().to_rfc3339(),
         });
@@ -570,7 +631,7 @@ impl BrowserApp {
         self.state.active_tab_id = Some(tab_id.clone());
         self.layout.content_visible = !resolved.starts_with("phy://");
         self.sync_webview_visibility_and_bounds(window, proxy);
-        self.save_all();
+        self.mark_dirty();
         tab_id
     }
 
@@ -612,7 +673,7 @@ impl BrowserApp {
         }
 
         self.sync_webview_visibility_and_bounds(window, proxy);
-        self.save_all();
+        self.mark_dirty();
     }
 
     fn sleep_tab(&mut self, tab_id: &str) {
@@ -666,7 +727,7 @@ impl BrowserApp {
             for id in to_sleep {
                 self.sleep_tab(&id);
             }
-            self.push_state(shell_wv);
+            self.push_tabs_state(shell_wv);
         }
     }
 
@@ -714,6 +775,47 @@ impl BrowserApp {
                 self.sync_webview_visibility_and_bounds(window, proxy);
                 self.push_ram_stats(shell_wv, true);
                 self.push_lan_state(shell_wv, false);
+            }
+            ShellCommand::LogJsError {
+                message,
+                source,
+                line,
+            } => {
+                logger::log_error(
+                    "UI_JS",
+                    &format!(
+                        "{message} ({}:{})",
+                        source.as_deref().unwrap_or("?"),
+                        line.unwrap_or(0)
+                    ),
+                );
+            }
+            ShellCommand::OpenLogFile => {
+                if let Some(path) = logger::ensure_log_file() {
+                    let _ = std::process::Command::new("notepad.exe")
+                        .arg(&path)
+                        .spawn();
+                }
+            }
+            ShellCommand::RenameTab { tab_id, title } => {
+                let clean = title.trim().to_string();
+                if let Some(tab) = self.state.tabs.iter_mut().find(|t| t.id == tab_id) {
+                    if clean.is_empty() {
+                        tab.custom_title = None;
+                        if tab.url == "phy://newtab" {
+                            tab.title = "New Tab".to_string();
+                        } else if let Some(wv) = self.tab_webviews.get(&tab_id) {
+                            let _ = wv.evaluate_script(
+                                "window.ipc && window.ipc.postMessage(JSON.stringify({type:'title',title:document.title}));",
+                            );
+                        }
+                    } else {
+                        tab.custom_title = Some(clean.clone());
+                        tab.title = clean;
+                    }
+                }
+                self.save_all();
+                self.push_state(shell_wv);
             }
             ShellCommand::UpdateLayout {
                 x,
@@ -775,6 +877,7 @@ impl BrowserApp {
                             session_id: format!("app_{}", Uuid::new_v4().simple()),
                         },
                     ],
+                    blocker_enabled: true,
                     created_at: Utc::now().to_rfc3339(),
                 });
                 self.state.active_profile_id = id.clone();
@@ -966,7 +1069,7 @@ impl BrowserApp {
                 if let Some(t_url) = self.state.tabs.iter().find(|t| t.id == tid).map(|t| t.url.clone()) {
                     let _ = self.enforce_blocker_for_tab(window, proxy, shell_wv, &tid, &t_url);
                 }
-                self.push_state(shell_wv);
+                self.push_tabs_state(shell_wv);
             }
             ShellCommand::ActivateTab { tab_id } => {
                 if let Some(tab) = self.state.tabs.iter_mut().find(|t| t.id == tab_id) {
@@ -975,13 +1078,13 @@ impl BrowserApp {
                     self.state.active_tab_id = Some(tab_id);
                     self.state.active_profile_id = pid;
                     self.sync_webview_visibility_and_bounds(window, proxy);
-                    self.save_all();
-                    self.push_state(shell_wv);
+                    self.mark_dirty();
+                    self.push_tabs_state(shell_wv);
                 }
             }
             ShellCommand::CloseTab { tab_id } => {
                 self.close_tab(window, proxy, &tab_id);
-                self.push_state(shell_wv);
+                self.push_tabs_state(shell_wv);
             }
             ShellCommand::TogglePinTab { tab_id } => {
                 if let Some(t) = self.state.tabs.iter_mut().find(|x| x.id == tab_id) {
@@ -999,8 +1102,8 @@ impl BrowserApp {
                 }
                 pinned.extend(normal);
                 self.state.tabs = pinned;
-                self.save_all();
-                self.push_state(shell_wv);
+                self.mark_dirty();
+                self.push_tabs_state(shell_wv);
             }
             ShellCommand::ReorderTabs { tab_ids } => {
                 let mut reordered = Vec::with_capacity(self.state.tabs.len());
@@ -1023,8 +1126,8 @@ impl BrowserApp {
                 }
                 pinned.extend(normal);
                 self.state.tabs = pinned;
-                self.save_all();
-                self.push_state(shell_wv);
+                self.mark_dirty();
+                self.push_tabs_state(shell_wv);
             }
             ShellCommand::ShowTabMenu { tab_id } => {
                 let Some(tab) = self.state.tabs.iter().find(|t| t.id == tab_id).cloned() else {
@@ -1085,6 +1188,12 @@ impl BrowserApp {
                                 json!({ "type": "toast", "message": "🚫 Halaman tab diblokir & ditutup!" }),
                             );
                         }
+                    }
+                    6 => {
+                        self.push_event(
+                            shell_wv,
+                            json!({ "type": "rename_tab", "tab_id": tab.id, "title": tab.title }),
+                        );
                     }
                     _ => {}
                 }
@@ -1581,6 +1690,18 @@ impl BrowserApp {
                 self.blocker.save(self.storage.base_dir());
                 self.push_state(shell_wv);
             }
+            ShellCommand::BlockerToggleProfile { profile_id } => {
+                let mut turned_on = false;
+                if let Some(prof) = self.state.profiles.iter_mut().find(|p| p.id == profile_id) {
+                    prof.blocker_enabled = !prof.blocker_enabled;
+                    turned_on = prof.blocker_enabled;
+                }
+                if turned_on && self.blocker.config.enabled {
+                    let _ = self.sweep_open_tabs_against_blocker(window, proxy, shell_wv);
+                }
+                self.save_all();
+                self.push_state(shell_wv);
+            }
             ShellCommand::BlockerSetDefaultMode { mode } => {
                 self.blocker.config.default_mode = if mode == "full" {
                     "full".to_string()
@@ -1791,257 +1912,9 @@ fn build_shell_html() -> String {
         .replace("__PHY_ICON_URI__", &icon_uri)
 }
 
-fn attach_webview_context_menu(
-    wv: &WebView,
-    tab_id: String,
-    proxy: EventLoopProxy<UserEvent>,
-) {
-    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_11;
-    use webview2_com::{take_pwstr, ContextMenuRequestedEventHandler};
-    use windows::core::Interface;
-    use windows::Win32::Foundation::{BOOL, POINT};
-    use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
-
-    unsafe {
-        let Ok(core) = wv.controller().CoreWebView2() else {
-            return;
-        };
-        let Ok(core11) = core.cast::<ICoreWebView2_11>() else {
-            return;
-        };
-
-        let mut token = std::mem::zeroed();
-        let handler = ContextMenuRequestedEventHandler::create(Box::new(move |_, args| {
-            let Some(args) = args else {
-                return Ok(());
-            };
-            // Suppress default Edge/Windows menu so our modern glassmorphism menu opens
-            let _ = args.SetHandled(true);
-
-            let target = args.ContextMenuTarget()?;
-
-            let mut page_pw = windows::core::PWSTR::null();
-            let _ = target.PageUri(&mut page_pw);
-            let page_uri = take_pwstr(page_pw);
-
-            let mut is_main = BOOL(1);
-            let _ = target.IsRequestedForMainFrame(&mut is_main);
-            let mut frame_uri = String::new();
-            let mut f_pw = windows::core::PWSTR::null();
-            if target.FrameUri(&mut f_pw).is_ok() {
-                frame_uri = take_pwstr(f_pw);
-            }
-
-            let mut has_link = BOOL(0);
-            let _ = target.HasLinkUri(&mut has_link);
-            let mut link_uri = String::new();
-            if has_link.as_bool() {
-                let mut l_pw = windows::core::PWSTR::null();
-                if target.LinkUri(&mut l_pw).is_ok() {
-                    link_uri = take_pwstr(l_pw);
-                }
-            }
-
-            let mut has_src = BOOL(0);
-            let _ = target.HasSourceUri(&mut has_src);
-            let mut src_uri = String::new();
-            if has_src.as_bool() {
-                let mut src_pw = windows::core::PWSTR::null();
-                if target.SourceUri(&mut src_pw).is_ok() {
-                    src_uri = take_pwstr(src_pw);
-                }
-            }
-
-            let mut has_sel = BOOL(0);
-            let _ = target.HasSelection(&mut has_sel);
-            let mut sel_text = String::new();
-            if has_sel.as_bool() {
-                let mut s_pw = windows::core::PWSTR::null();
-                if target.SelectionText(&mut s_pw).is_ok() {
-                    sel_text = take_pwstr(s_pw);
-                }
-            }
-
-            let mut is_editable = BOOL(0);
-            let _ = target.IsEditable(&mut is_editable);
-
-            let mut pt = POINT::default();
-            let _ = GetCursorPos(&mut pt);
-
-            let _ = proxy.send_event(UserEvent::OpenContextMenu(WebContextPayload {
-                tab_id: tab_id.clone(),
-                page_uri,
-                frame_uri,
-                is_main_frame: is_main.as_bool(),
-                link_uri,
-                src_uri,
-                selection_text: sel_text,
-                is_editable: is_editable.as_bool(),
-                screen_x: pt.x,
-                screen_y: pt.y,
-            }));
-
-            Ok(())
-        }));
-        let _ = core11.add_ContextMenuRequested(&handler, &mut token);
-    }
-}
-
-fn set_clipboard_text(text: &str) {
-    use windows::Win32::Foundation::HANDLE;
-    use windows::Win32::System::DataExchange::{
-        CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
-    };
-    use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
-
-    let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
-    let bytes_len = wide.len() * 2;
-    unsafe {
-        if OpenClipboard(None).is_err() {
-            return;
-        }
-        let _ = EmptyClipboard();
-        if let Ok(hmem) = GlobalAlloc(GMEM_MOVEABLE, bytes_len) {
-            let ptr = GlobalLock(hmem) as *mut u16;
-            if !ptr.is_null() {
-                std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr, wide.len());
-                let _ = GlobalUnlock(hmem);
-                // CF_UNICODETEXT = 13
-                let _ = SetClipboardData(13, HANDLE(hmem.0));
-            }
-        }
-        let _ = CloseClipboard();
-    }
-}
-
 fn load_window_icon() -> Option<Icon> {
     let rgba = include_bytes!("../assets/icon_64.rgba").to_vec();
     Icon::from_rgba(rgba, 64, 64).ok()
-}
-
-fn show_native_bookmark_menu(hwnd_raw: isize) -> u32 {
-    use windows::core::w;
-    use windows::Win32::Foundation::{HWND, POINT};
-    use windows::Win32::UI::WindowsAndMessaging::{
-        AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, SetForegroundWindow,
-        TrackPopupMenu, MF_SEPARATOR, MF_STRING, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-        TPM_TOPALIGN,
-    };
-
-    unsafe {
-        let Ok(hmenu) = CreatePopupMenu() else {
-            return 0;
-        };
-        let _ = AppendMenuW(hmenu, MF_STRING, 1, w!("Buka di Tab Baru"));
-        let _ = AppendMenuW(hmenu, MF_STRING, 2, w!("Edit Bookmark..."));
-        let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
-        let _ = AppendMenuW(hmenu, MF_STRING, 3, w!("Hapus Bookmark"));
-
-        let mut pt = POINT::default();
-        let _ = GetCursorPos(&mut pt);
-        let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
-        let _ = SetForegroundWindow(hwnd);
-        let cmd = TrackPopupMenu(
-            hmenu,
-            TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_RIGHTBUTTON,
-            pt.x,
-            pt.y,
-            0,
-            hwnd,
-            None,
-        );
-        let _ = DestroyMenu(hmenu);
-        cmd.0 as u32
-    }
-}
-
-fn show_native_profile_menu(hwnd_raw: isize, can_delete: bool) -> u32 {
-    use windows::core::w;
-    use windows::Win32::Foundation::{HWND, POINT};
-    use windows::Win32::UI::WindowsAndMessaging::{
-        AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, SetForegroundWindow,
-        TrackPopupMenu, MF_GRAYED, MF_SEPARATOR, MF_STRING, TPM_LEFTALIGN, TPM_RETURNCMD,
-        TPM_RIGHTBUTTON, TPM_TOPALIGN,
-    };
-
-    unsafe {
-        let Ok(hmenu) = CreatePopupMenu() else {
-            return 0;
-        };
-        let _ = AppendMenuW(hmenu, MF_STRING, 1, w!("Edit Profil..."));
-        let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
-        let del_flags = if can_delete {
-            MF_STRING
-        } else {
-            MF_STRING | MF_GRAYED
-        };
-        let _ = AppendMenuW(hmenu, del_flags, 2, w!("Hapus Profil Permanen..."));
-
-        let mut pt = POINT::default();
-        let _ = GetCursorPos(&mut pt);
-        let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
-        let _ = SetForegroundWindow(hwnd);
-        let cmd = TrackPopupMenu(
-            hmenu,
-            TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_RIGHTBUTTON,
-            pt.x,
-            pt.y,
-            0,
-            hwnd,
-            None,
-        );
-        let _ = DestroyMenu(hmenu);
-        cmd.0 as u32
-    }
-}
-
-fn show_native_tab_menu(hwnd_raw: isize, is_pinned: bool, can_sleep: bool) -> u32 {
-    use windows::core::w;
-    use windows::Win32::Foundation::{HWND, POINT};
-    use windows::Win32::UI::WindowsAndMessaging::{
-        AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, SetForegroundWindow,
-        TrackPopupMenu, MF_GRAYED, MF_SEPARATOR, MF_STRING, TPM_LEFTALIGN, TPM_RETURNCMD,
-        TPM_RIGHTBUTTON, TPM_TOPALIGN,
-    };
-
-    unsafe {
-        let Ok(hmenu) = CreatePopupMenu() else {
-            return 0;
-        };
-        let pin_label = if is_pinned {
-            w!("Unpin Tab")
-        } else {
-            w!("Pin Tab (Ikon Saja)")
-        };
-        let _ = AppendMenuW(hmenu, MF_STRING, 1, pin_label);
-        let sleep_flags = if can_sleep {
-            MF_STRING
-        } else {
-            MF_STRING | MF_GRAYED
-        };
-        let _ = AppendMenuW(hmenu, sleep_flags, 2, w!("Tidurkan Tab (Hemat RAM)"));
-        let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
-        let _ = AppendMenuW(hmenu, MF_STRING, 4, w!("Blokir Domain Tab Ini"));
-        let _ = AppendMenuW(hmenu, MF_STRING, 5, w!("Blokir Halaman Tab Ini (URL)"));
-        let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
-        let _ = AppendMenuW(hmenu, MF_STRING, 3, w!("Tutup Tab"));
-
-        let mut pt = POINT::default();
-        let _ = GetCursorPos(&mut pt);
-        let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
-        let _ = SetForegroundWindow(hwnd);
-        let cmd = TrackPopupMenu(
-            hmenu,
-            TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_RIGHTBUTTON,
-            pt.x,
-            pt.y,
-            0,
-            hwnd,
-            None,
-        );
-        let _ = DestroyMenu(hmenu);
-        cmd.0 as u32
-    }
 }
 
 fn main() -> wry::Result<()> {
@@ -2064,8 +1937,9 @@ fn main() -> wry::Result<()> {
 
     let shell_html = build_shell_html();
     let shell_proxy = proxy.clone();
-    let mut shell_args =
-        String::from("--disable-gpu-shader-disk-cache --renderer-process-limit=2");
+    let mut shell_args = String::from(
+        "--disable-gpu-shader-disk-cache --disk-cache-size=8388608 --renderer-process-limit=2",
+    );
     if let Some(proxy_val) = app.effective_proxy_server() {
         shell_args.push_str(&format!(" --proxy-server={proxy_val}"));
     }
@@ -2078,7 +1952,7 @@ fn main() -> wry::Result<()> {
         })
         .build(&window)?;
 
-    // Floating glassmorphism context menu window (reuses shell_context -> 0 extra WebView2 env!)
+    // Floating glassmorphism context menu window (built lazily on first right-click so startup never blocks)
     let ctx_window = WindowBuilder::new()
         .with_decorations(false)
         .with_transparent(true)
@@ -2090,15 +1964,9 @@ fn main() -> wry::Result<()> {
         .build(&event_loop)
         .expect("Failed to create context menu window");
 
-    let ctx_html = include_str!("ui/context_menu.html");
-    let ctx_proxy = proxy.clone();
-    let ctx_wv = WebViewBuilder::with_web_context(&mut shell_context)
-        .with_html(ctx_html)
-        .with_transparent(true)
-        .with_ipc_handler(move |req| {
-            let _ = ctx_proxy.send_event(UserEvent::CtxIpc(req.body().to_string()));
-        })
-        .build(&ctx_window)?;
+    let mut ctx_wv: Option<WebView> = None;
+    let mut last_state_save = Instant::now();
+    let mut last_blocker_save = Instant::now();
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_secs(4));
@@ -2107,11 +1975,20 @@ fn main() -> wry::Result<()> {
             Event::NewEvents(StartCause::ResumeTimeReached { .. }) => {
                 app.check_auto_sleep(&shell_wv);
                 app.push_ram_stats(&shell_wv, false);
+                if last_state_save.elapsed() >= Duration::from_secs(15) {
+                    app.save_if_dirty();
+                    last_state_save = Instant::now();
+                }
+                if last_blocker_save.elapsed() >= Duration::from_secs(20) {
+                    app.blocker.save_if_dirty(app.storage.base_dir());
+                    last_blocker_save = Instant::now();
+                }
             }
             Event::UserEvent(user_ev) => match user_ev {
                 UserEvent::ShellIpc(body) => {
-                    if let Ok(cmd) = serde_json::from_str::<ShellCommand>(&body) {
-                        app.handle_shell_command(cmd, &window, &shell_wv, &proxy);
+                    match serde_json::from_str::<ShellCommand>(&body) {
+                        Ok(cmd) => app.handle_shell_command(cmd, &window, &shell_wv, &proxy),
+                        Err(e) => logger::log_error("SHELL_IPC", &format!("Invalid cmd ({e}): {body}")),
                     }
                 }
                 UserEvent::TabIpc(body) => {
@@ -2119,9 +1996,10 @@ fn main() -> wry::Result<()> {
                 }
                 UserEvent::TabTitleChanged { tab_id, title } => {
                     if let Some(tab) = app.state.tabs.iter_mut().find(|t| t.id == tab_id) {
-                        if !title.is_empty() && tab.title != title {
+                        if tab.custom_title.is_none() && !title.is_empty() && tab.title != title {
                             tab.title = title;
-                            app.push_state(&shell_wv);
+                            app.mark_dirty();
+                            app.push_tabs_state(&shell_wv);
                         }
                     }
                 }
@@ -2294,10 +2172,27 @@ fn main() -> wry::Result<()> {
                         "profiles": profiles_list,
                         "has_lan_peers": has_lan_peers,
                     });
+                    if ctx_wv.is_none() {
+                        let ctx_html = include_str!("ui/context_menu.html");
+                        let ctx_proxy = proxy.clone();
+                        match WebViewBuilder::with_web_context(&mut shell_context)
+                            .with_html(ctx_html)
+                            .with_transparent(true)
+                            .with_ipc_handler(move |req| {
+                                let _ = ctx_proxy.send_event(UserEvent::CtxIpc(req.body().to_string()));
+                            })
+                            .build(&ctx_window)
+                        {
+                            Ok(wv) => ctx_wv = Some(wv),
+                            Err(e) => logger::log_error("CTX_WEBVIEW", &format!("{e:?}")),
+                        }
+                    }
                     let js = format!(
                         "window.__PHY_SHOW_CTX__ && window.__PHY_SHOW_CTX__({payload});"
                     );
-                    let _ = ctx_wv.evaluate_script(&js);
+                    if let Some(wv) = &ctx_wv {
+                        let _ = wv.evaluate_script(&js);
+                    }
                 }
                 UserEvent::CtxIpc(raw) => {
                     if let Ok(val) = serde_json::from_str::<Value>(&raw) {
@@ -2475,7 +2370,11 @@ fn main() -> wry::Result<()> {
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
+                if app.state.settings.clear_history_on_exit {
+                    app.state.history.clear();
+                }
                 app.save_all();
+                app.blocker.save_if_dirty(app.storage.base_dir());
                 *control_flow = ControlFlow::Exit;
             }
             Event::WindowEvent {

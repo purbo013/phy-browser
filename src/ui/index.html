@@ -114,6 +114,9 @@
           <button class="nav-btn" id="btn-reload" title="Muat Ulang (Ctrl+R)">
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
           </button>
+          <button class="nav-btn" id="btn-adblock-toggle" title="Ad-Blocker Aktif">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          </button>
         </div>
 
         <!-- Smart Omnibox -->
@@ -144,9 +147,6 @@
         <div class="tools-group">
           <button class="nav-btn" id="btn-cmd-palette" title="Command Palette (Ctrl+K)">
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-          </button>
-          <button class="nav-btn" id="btn-adblock-toggle" title="Ad-Blocker Aktif">
-            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
           </button>
           <button class="nav-btn" id="btn-open-blocker" title="Kelola Tab Blocker (Domain, URL &amp; Kata Kunci)">
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><line x1="9" y1="9" x2="15" y2="15"/><line x1="15" y1="9" x2="9" y2="15"/></svg>
@@ -454,6 +454,18 @@
               </div>
             </div>
 
+            <!-- Per-Profile Blocker Toggle -->
+            <div class="blk-box" style="flex-direction:row;align-items:center;justify-content:space-between;padding:10px 14px;margin-bottom:10px;">
+              <div style="display:flex;align-items:center;gap:8px;font-size:12.5px;">
+                <span>🛡️ Status di Profil Aktif:</span>
+                <strong id="blk-profile-name" style="color:var(--accent)">Personal</strong>
+              </div>
+              <label class="switch" title="Aktifkan / Nonaktifkan Tab Blocker khusus untuk profil ini">
+                <input type="checkbox" id="blk-profile-toggle" checked />
+                <span class="slider"></span>
+              </label>
+            </div>
+
             <!-- Pending Detected Tabs -->
             <div class="blk-box">
               <div class="blk-box-head">
@@ -500,135 +512,235 @@
             <div class="panel-header">
               <div>
                 <h2>⚙️ Pengaturan PhyBrowser</h2>
-                <p class="panel-sub">Kustomisasi tampilan, privasi, mesin pencari, dan manajemen memori</p>
+                <p class="panel-sub">Kelola tampilan, privasi, jaringan VPN, performa RAM, dan sistem</p>
               </div>
               <button class="btn-close-panel" data-close-overlay>✕</button>
             </div>
-            <div class="settings-grid">
-              <div class="setting-row">
-                <div>
-                  <div class="setting-title">Tema Tampilan</div>
-                  <div class="setting-desc">Pilih mode gelap obsidian atau mode terang modern</div>
+            <div class="settings-shell">
+              <nav class="settings-nav" id="settings-nav">
+                <button class="settings-nav-btn active" data-set-tab="general">🎨 Tampilan &amp; Umum</button>
+                <button class="settings-nav-btn" data-set-tab="privacy">🛡️ Privasi &amp; Keamanan</button>
+                <button class="settings-nav-btn" data-set-tab="network">🌐 Jaringan &amp; VPN</button>
+                <button class="settings-nav-btn" data-set-tab="performance">⚡ Performa &amp; RAM</button>
+                <button class="settings-nav-btn" data-set-tab="system">🔧 Sistem &amp; Data</button>
+              </nav>
+
+              <div class="settings-content">
+                <!-- 1. Tampilan & Umum -->
+                <div class="settings-pane settings-grid" id="set-pane-general">
+                  <div class="settings-section-label">Antarmuka &amp; Navigasi</div>
+                  <div class="setting-row">
+                    <div>
+                      <div class="setting-title">Tema Tampilan</div>
+                      <div class="setting-desc">Pilih mode gelap obsidian atau mode terang modern</div>
+                    </div>
+                    <select id="set-theme" class="panel-select">
+                      <option value="dark">Dark (Obsidian Glass)</option>
+                      <option value="light">Light (Clean Frost)</option>
+                    </select>
+                  </div>
+                  <div class="setting-row">
+                    <div>
+                      <div class="setting-title">Tata Letak Tab (Tab Layout)</div>
+                      <div class="setting-desc">Pilih tampilan tab vertikal di sidebar kiri (ala Arc) atau horisontal di atas (ala Chrome)</div>
+                    </div>
+                    <select id="set-tab-layout" class="panel-select">
+                      <option value="vertical">Vertikal (Sidebar Kiri)</option>
+                      <option value="horizontal">Horisontal (Bar Atas)</option>
+                    </select>
+                  </div>
+                  <div class="setting-row">
+                    <div>
+                      <div class="setting-title">Tampilkan Bookmark Bar</div>
+                      <div class="setting-desc">Munculkan bilah bookmark cepat di bawah address bar (Ctrl+Shift+B)</div>
+                    </div>
+                    <label class="switch"><input type="checkbox" id="set-bookmarks-bar" /><span class="slider"></span></label>
+                  </div>
+                  <div class="setting-row">
+                    <div>
+                      <div class="setting-title">Mesin Pencari Default</div>
+                      <div class="setting-desc">Digunakan saat mengetik kata kunci di omnibox</div>
+                    </div>
+                    <select id="set-search-engine" class="panel-select">
+                      <option value="google">Google</option>
+                      <option value="duckduckgo">DuckDuckGo (Privasi)</option>
+                      <option value="bing">Bing</option>
+                      <option value="brave">Brave Search</option>
+                    </select>
+                  </div>
+                  <div class="setting-row">
+                    <div>
+                      <div class="setting-title">Halaman Awal Tab Baru (Homepage)</div>
+                      <div class="setting-desc">Gunakan <code>phy://newtab</code> untuk dashboard PhyBrowser, atau masukkan URL kustom</div>
+                    </div>
+                    <input type="text" id="set-homepage" class="panel-search" placeholder="phy://newtab" style="width:220px" />
+                  </div>
+                  <div class="setting-row">
+                    <div>
+                      <div class="setting-title">Zoom Default Halaman</div>
+                      <div class="setting-desc">Skala zoom awal setiap kali membuka tab baru</div>
+                    </div>
+                    <select id="set-default-zoom" class="panel-select">
+                      <option value="0.8">80%</option>
+                      <option value="0.9">90%</option>
+                      <option value="1">100% (Normal)</option>
+                      <option value="1.1">110%</option>
+                      <option value="1.25">125%</option>
+                      <option value="1.5">150%</option>
+                    </select>
+                  </div>
                 </div>
-                <select id="set-theme" class="panel-select">
-                  <option value="dark">Dark (Obsidian Glass)</option>
-                  <option value="light">Light (Clean Frost)</option>
-                </select>
-              </div>
-              <div class="setting-row">
-                <div>
-                  <div class="setting-title">Tata Letak Tab (Tab Layout)</div>
-                  <div class="setting-desc">Pilih tampilan tab vertikal di sidebar kiri (ala Arc) atau horisontal di atas (ala Chrome)</div>
+
+                <!-- 2. Privasi & Keamanan -->
+                <div class="settings-pane settings-grid hidden" id="set-pane-privacy">
+                  <div class="settings-section-label">Perlindungan &amp; Kredensial</div>
+                  <div class="setting-row">
+                    <div>
+                      <div class="setting-title">Ad-Blocker &amp; Tracker Shield</div>
+                      <div class="setting-desc">Blokir elemen iklan &amp; banner pengganggu secara ringan</div>
+                    </div>
+                    <label class="switch"><input type="checkbox" id="set-adblock" /><span class="slider"></span></label>
+                  </div>
+                  <div class="setting-row">
+                    <div>
+                      <div class="setting-title">Do Not Track (DNT)</div>
+                      <div class="setting-desc">Kirim sinyal agar situs tidak melacak aktivitas browsing Anda</div>
+                    </div>
+                    <label class="switch"><input type="checkbox" id="set-dnt" /><span class="slider"></span></label>
+                  </div>
+                  <div class="setting-row">
+                    <div>
+                      <div class="setting-title">Tawarkan Simpan Password</div>
+                      <div class="setting-desc">Deteksi form login dan tawarkan simpan ke Password Vault terenkripsi</div>
+                    </div>
+                    <label class="switch"><input type="checkbox" id="set-save-pw" /><span class="slider"></span></label>
+                  </div>
+                  <div class="setting-row">
+                    <div>
+                      <div class="setting-title">Hapus Riwayat Otomatis Saat Tutup</div>
+                      <div class="setting-desc">Bersihkan daftar riwayat kunjungan secara otomatis saat PhyBrowser ditutup</div>
+                    </div>
+                    <label class="switch"><input type="checkbox" id="set-clear-history-exit" /><span class="slider"></span></label>
+                  </div>
+                  <div class="setting-row">
+                    <div>
+                      <div class="setting-title">Kelola Vault &amp; Tab Blocker</div>
+                      <div class="setting-desc">Akses cepat ke brankas sandi dan aturan blokir domain/URL</div>
+                    </div>
+                    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                      <button class="btn-ghost-sm" id="btn-set-open-vault">🔐 Password Vault</button>
+                      <button class="btn-ghost-sm" id="btn-set-open-blocker">🚫 Tab Blocker</button>
+                    </div>
+                  </div>
                 </div>
-                <select id="set-tab-layout" class="panel-select">
-                  <option value="vertical">Vertikal (Sidebar Kiri)</option>
-                  <option value="horizontal">Horisontal (Bar Atas)</option>
-                </select>
-              </div>
-              <div class="setting-row">
-                <div>
-                  <div class="setting-title">Mesin Pencari Default</div>
-                  <div class="setting-desc">Digunakan saat mengetik kata kunci di omnibox</div>
+
+                <!-- 3. Jaringan & VPN -->
+                <div class="settings-pane settings-grid hidden" id="set-pane-network">
+                  <div class="settings-section-label">Region, VPN &amp; Proxy</div>
+                  <div class="setting-row">
+                    <div>
+                      <div class="setting-title">Lokasi / Region Browser</div>
+                      <div class="setting-desc">Ubah deteksi lokasi (Geolocation, Timezone &amp; Bahasa) di situs web</div>
+                    </div>
+                    <select id="set-region" class="panel-select">
+                      <option value="auto">🌐 Asli (Auto)</option>
+                      <option value="JP">🇯🇵 Japan (Tokyo)</option>
+                      <option value="ID">🇮🇩 Indonesia (Jakarta)</option>
+                      <option value="SG">🇸🇬 Singapore</option>
+                      <option value="US">🇺🇸 USA (New York)</option>
+                      <option value="GB">🇬🇧 UK (London)</option>
+                      <option value="DE">🇩🇪 Germany (Berlin)</option>
+                      <option value="KR">🇰🇷 Korea (Seoul)</option>
+                      <option value="AU">🇦🇺 Australia (Sydney)</option>
+                    </select>
+                  </div>
+                  <div class="setting-row">
+                    <div>
+                      <div class="setting-title">VPN Adapter Khusus PhyBrowser (SoftEther / VPN Gate)</div>
+                      <div class="setting-desc">Ikat koneksi PhyBrowser ke adapter VPN tertentu (restart PhyBrowser saat pertama kali aktifkan; lalu klik <b>Pisahkan Routing</b> agar aplikasi Windows lain tetap pakai internet normal)</div>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                      <select id="set-vpn-adapter" class="panel-select" style="min-width:190px">
+                        <option value="">Nonaktif (Koneksi Normal)</option>
+                      </select>
+                      <button class="btn-ghost-sm" id="btn-refresh-adapters" title="Muat ulang daftar adapter">🔄</button>
+                      <button class="btn-primary-sm" id="btn-set-vpn-metric">Pisahkan Routing (Metric 500)</button>
+                    </div>
+                  </div>
+                  <div class="setting-row">
+                    <div>
+                      <div class="setting-title">Proxy Server (Khusus PhyBrowser)</div>
+                      <div class="setting-desc">Contoh: <code>http://ip:port</code> atau <code>socks5://127.0.0.1:1080</code> (kosongkan untuk koneksi langsung; restart browser setelah ubah)</div>
+                    </div>
+                    <input type="text" id="set-proxy" class="panel-search" placeholder="socks5://127.0.0.1:1080" style="width:220px" />
+                  </div>
                 </div>
-                <select id="set-search-engine" class="panel-select">
-                  <option value="google">Google</option>
-                  <option value="duckduckgo">DuckDuckGo (Privasi)</option>
-                  <option value="bing">Bing</option>
-                  <option value="brave">Brave Search</option>
-                </select>
-              </div>
-              <div class="setting-row">
-                <div>
-                  <div class="setting-title">Tampilkan Bookmark Bar</div>
-                  <div class="setting-desc">Munculkan bilah bookmark cepat di bawah address bar (Ctrl+Shift+B)</div>
+
+                <!-- 4. Performa & RAM -->
+                <div class="settings-pane settings-grid hidden" id="set-pane-performance">
+                  <div class="settings-section-label">Sesi &amp; Penghematan Memori</div>
+                  <div class="setting-row">
+                    <div>
+                      <div class="setting-title">Pulihkan Sesi Terakhir (Session Restore)</div>
+                      <div class="setting-desc">Buka kembali tab &amp; profil terakhir (tab latar belakang otomatis sleep agar ringan)</div>
+                    </div>
+                    <label class="switch"><input type="checkbox" id="set-restore" /><span class="slider"></span></label>
+                  </div>
+                  <div class="setting-row">
+                    <div>
+                      <div class="setting-title">Auto-Sleep Tab Tidak Aktif (Menit)</div>
+                      <div class="setting-desc">Bebaskan RAM WebView2 secara otomatis (0 = nonaktif)</div>
+                    </div>
+                    <input type="number" id="set-autosleep" class="panel-select" min="0" max="240" style="width:90px" />
+                  </div>
+                  <div class="setting-row">
+                    <div>
+                      <div class="setting-title">Maksimal Tab Aktif Bersamaan</div>
+                      <div class="setting-desc">Tab di atas batas ini otomatis tidur (💤) agar RAM tetap hemat meski punya ratusan tab</div>
+                    </div>
+                    <input type="number" id="set-max-tabs" class="panel-select" min="1" max="30" style="width:90px" />
+                  </div>
+                  <div class="setting-row">
+                    <div>
+                      <div class="setting-title">Maksimal Profil Aktif di RAM</div>
+                      <div class="setting-desc">Profil lama otomatis di-unload dari RAM saat pindah profil (login tetap aman di disk)</div>
+                    </div>
+                    <input type="number" id="set-max-profiles" class="panel-select" min="1" max="10" style="width:90px" />
+                  </div>
                 </div>
-                <label class="switch"><input type="checkbox" id="set-bookmarks-bar" /><span class="slider"></span></label>
-              </div>
-              <div class="setting-row">
-                <div>
-                  <div class="setting-title">Lokasi / Region Browser</div>
-                  <div class="setting-desc">Ubah deteksi lokasi (Geolocation, Timezone & Bahasa) di situs web</div>
+
+                <!-- 5. Sistem & Data -->
+                <div class="settings-pane settings-grid hidden" id="set-pane-system">
+                  <div class="settings-section-label">Pemeliharaan, Log &amp; Reset</div>
+                  <div class="setting-row">
+                    <div>
+                      <div class="setting-title">Bersihkan Data Sesi Profil Aktif</div>
+                      <div class="setting-desc">Hapus cookie, login, dan cache untuk profil yang sedang dipilih</div>
+                    </div>
+                    <button class="btn-danger-sm" id="btn-clear-profile-data">Reset Sesi Profil Aktif</button>
+                  </div>
+                  <div class="setting-row">
+                    <div>
+                      <div class="setting-title">Log Error Aplikasi (Debug Ringan)</div>
+                      <div class="setting-desc">Catat error Rust/JS &amp; panic ke file lokal (0 beban saat normal, maks 512 KB)</div>
+                    </div>
+                    <button class="btn-ghost-sm" id="btn-open-log">📄 Buka Log Error</button>
+                  </div>
+                  <div class="setting-row">
+                    <div>
+                      <div class="setting-title">Reset Pengaturan ke Default</div>
+                      <div class="setting-desc">Kembalikan seluruh preferensi pengaturan ke bawaan awal (profil, tab &amp; password aman)</div>
+                    </div>
+                    <button class="btn-ghost-sm" id="btn-reset-settings">↺ Reset Pengaturan</button>
+                  </div>
+                  <div class="setting-row">
+                    <div>
+                      <div class="setting-title">Tentang PhyBrowser</div>
+                      <div class="setting-desc">PhyBrowser v0.1.0 — Multi-Account Browser berbasis Native Rust &amp; WebView2</div>
+                    </div>
+                    <span class="item-tag">v0.1.0</span>
+                  </div>
                 </div>
-                <select id="set-region" class="panel-select">
-                  <option value="auto">🌐 Asli (Auto)</option>
-                  <option value="JP">🇯🇵 Japan (Tokyo)</option>
-                  <option value="ID">🇮🇩 Indonesia (Jakarta)</option>
-                  <option value="SG">🇸🇬 Singapore</option>
-                  <option value="US">🇺🇸 USA (New York)</option>
-                  <option value="GB">🇬🇧 UK (London)</option>
-                  <option value="DE">🇩🇪 Germany (Berlin)</option>
-                  <option value="KR">🇰🇷 Korea (Seoul)</option>
-                  <option value="AU">🇦🇺 Australia (Sydney)</option>
-                </select>
-              </div>
-              <div class="setting-row">
-                <div>
-                  <div class="setting-title">VPN Adapter Khusus PhyBrowser (SoftEther / VPN Gate)</div>
-                  <div class="setting-desc">Ikat koneksi PhyBrowser ke adapter VPN tertentu (restart PhyBrowser saat pertama kali aktifkan; lalu klik <b>Pisahkan Routing</b> agar aplikasi Windows lain tetap pakai internet normal)</div>
-                </div>
-                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                  <select id="set-vpn-adapter" class="panel-select" style="min-width:190px">
-                    <option value="">Nonaktif (Koneksi Normal)</option>
-                  </select>
-                  <button class="btn-ghost-sm" id="btn-refresh-adapters" title="Muat ulang daftar adapter">🔄</button>
-                  <button class="btn-primary-sm" id="btn-set-vpn-metric">Pisahkan Routing (Metric 500)</button>
-                </div>
-              </div>
-              <div class="setting-row">
-                <div>
-                  <div class="setting-title">Proxy Server (Khusus PhyBrowser)</div>
-                  <div class="setting-desc">Contoh: <code>http://ip:port</code> atau <code>socks5://127.0.0.1:1080</code> (kosongkan untuk koneksi langsung; restart browser setelah ubah)</div>
-                </div>
-                <input type="text" id="set-proxy" class="panel-search" placeholder="socks5://127.0.0.1:1080" style="width:220px" />
-              </div>
-              <div class="setting-row">
-                <div>
-                  <div class="setting-title">Ad-Blocker & Tracker Shield</div>
-                  <div class="setting-desc">Blokir elemen iklan & banner pengganggu secara ringan</div>
-                </div>
-                <label class="switch"><input type="checkbox" id="set-adblock" /><span class="slider"></span></label>
-              </div>
-              <div class="setting-row">
-                <div>
-                  <div class="setting-title">Tawarkan Simpan Password</div>
-                  <div class="setting-desc">Deteksi form login dan tawarkan simpan ke Password Vault</div>
-                </div>
-                <label class="switch"><input type="checkbox" id="set-save-pw" /><span class="slider"></span></label>
-              </div>
-              <div class="setting-row">
-                <div>
-                  <div class="setting-title">Pulihkan Sesi Terakhir (Session Restore)</div>
-                  <div class="setting-desc">Buka kembali tab & profil terakhir (tab latar belakang otomatis sleep agar ringan)</div>
-                </div>
-                <label class="switch"><input type="checkbox" id="set-restore" /><span class="slider"></span></label>
-              </div>
-              <div class="setting-row">
-                <div>
-                  <div class="setting-title">Auto-Sleep Tab Tidak Aktif (Menit)</div>
-                  <div class="setting-desc">Bebaskan RAM WebView2 secara otomatis (0 = nonaktif)</div>
-                </div>
-                <input type="number" id="set-autosleep" class="panel-select" min="0" max="240" style="width:90px" />
-              </div>
-              <div class="setting-row">
-                <div>
-                  <div class="setting-title">Maksimal Tab Aktif Bersamaan</div>
-                  <div class="setting-desc">Tab di atas batas ini otomatis tidur (💤) agar RAM tetap hemat meski punya ratusan tab</div>
-                </div>
-                <input type="number" id="set-max-tabs" class="panel-select" min="1" max="30" style="width:90px" />
-              </div>
-              <div class="setting-row">
-                <div>
-                  <div class="setting-title">Maksimal Profil Aktif di RAM</div>
-                  <div class="setting-desc">Profil lama otomatis di-unload dari RAM saat pindah profil (login tetap aman di disk)</div>
-                </div>
-                <input type="number" id="set-max-profiles" class="panel-select" min="1" max="10" style="width:90px" />
-              </div>
-              <div class="setting-row">
-                <div>
-                  <div class="setting-title">Bersihkan Data Sesi Profil Aktif</div>
-                  <div class="setting-desc">Hapus cookie, login, dan cache untuk profil yang sedang dipilih</div>
-                </div>
-                <button class="btn-danger-sm" id="btn-clear-profile-data">Reset Sesi Profil Aktif</button>
               </div>
             </div>
           </div>
@@ -738,6 +850,27 @@
               <div style="flex:1"></div>
               <button class="btn-ghost" data-close-overlay>Batal</button>
               <button class="btn-primary" id="spm-confirm-btn">Ya, Pindah Profil</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 11. Rename Tab Modal -->
+        <section class="internal-view modal-backdrop hidden" id="view-rename-tab-modal">
+          <div class="modal-card">
+            <div class="panel-header">
+              <h3>✏️ Rename Tab</h3>
+              <button class="btn-close-panel" data-close-overlay>✕</button>
+            </div>
+            <div class="modal-body">
+              <label class="field-label">Nama Tab Kustom</label>
+              <input type="text" id="rtm-title" class="panel-search" placeholder="Masukkan nama tab sesuai kebutuhan..." />
+              <p class="panel-sub" style="margin-top:6px;">Kosongkan atau klik <b>Reset Auto</b> untuk kembali mengikuti judul asli halaman web.</p>
+            </div>
+            <div class="modal-footer">
+              <button class="btn-ghost-sm" id="rtm-reset">Reset Auto</button>
+              <div style="flex:1"></div>
+              <button class="btn-ghost" data-close-overlay>Batal</button>
+              <button class="btn-primary" id="rtm-save">Simpan</button>
             </div>
           </div>
         </section>
