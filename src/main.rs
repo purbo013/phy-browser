@@ -18,10 +18,10 @@ use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use chrono::Utc;
 use serde_json::{json, Value};
 use tao::{
-    dpi::LogicalSize,
+    dpi::{LogicalSize, PhysicalPosition},
     event::{Event, StartCause, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy},
-    platform::windows::WindowExtWindows,
+    platform::windows::{WindowBuilderExtWindows, WindowExtWindows},
     window::{Icon, Window, WindowBuilder},
 };
 use uuid::Uuid;
@@ -52,6 +52,27 @@ enum UserEvent {
     TabTitleChanged { tab_id: String, title: String },
     TabNewWindow { tab_id: String, url: String },
     LanEvent(LanEvent),
+    WebContextAction {
+        tab_id: String,
+        action: String,
+        value: String,
+    },
+    OpenContextMenu(WebContextPayload),
+    CtxIpc(String),
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+struct WebContextPayload {
+    tab_id: String,
+    page_uri: String,
+    frame_uri: String,
+    is_main_frame: bool,
+    link_uri: String,
+    src_uri: String,
+    selection_text: String,
+    is_editable: bool,
+    screen_x: i32,
+    screen_y: i32,
 }
 
 struct BrowserApp {
@@ -451,6 +472,7 @@ impl BrowserApp {
 
         if let Ok(wv) = builder.build_as_child(window) {
             let _ = wv.zoom(tab.zoom_level);
+            attach_webview_context_menu(&wv, tab.id.clone(), proxy.clone());
             self.tab_webviews.insert(tab.id.clone(), wv);
             if let Some(t) = self.state.tabs.iter_mut().find(|x| x.id == tab_id) {
                 t.is_sleeping = false;
@@ -1039,6 +1061,30 @@ impl BrowserApp {
                     3 => {
                         self.close_tab(window, proxy, &tab_id);
                         self.push_state(shell_wv);
+                    }
+                    4 => {
+                        if !is_system_url(&tab.url) {
+                            self.blocker.add_block(&tab.url, "domain");
+                            self.blocker.save(self.storage.base_dir());
+                            self.close_tab(window, proxy, &tab_id);
+                            self.push_state(shell_wv);
+                            self.push_event(
+                                shell_wv,
+                                json!({ "type": "toast", "message": "🚫 Domain tab diblokir & ditutup!" }),
+                            );
+                        }
+                    }
+                    5 => {
+                        if !is_system_url(&tab.url) {
+                            self.blocker.add_block(&tab.url, "full");
+                            self.blocker.save(self.storage.base_dir());
+                            self.close_tab(window, proxy, &tab_id);
+                            self.push_state(shell_wv);
+                            self.push_event(
+                                shell_wv,
+                                json!({ "type": "toast", "message": "🚫 Halaman tab diblokir & ditutup!" }),
+                            );
+                        }
                     }
                     _ => {}
                 }
@@ -1745,6 +1791,129 @@ fn build_shell_html() -> String {
         .replace("__PHY_ICON_URI__", &icon_uri)
 }
 
+fn attach_webview_context_menu(
+    wv: &WebView,
+    tab_id: String,
+    proxy: EventLoopProxy<UserEvent>,
+) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_11;
+    use webview2_com::{take_pwstr, ContextMenuRequestedEventHandler};
+    use windows::core::Interface;
+    use windows::Win32::Foundation::{BOOL, POINT};
+    use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+
+    unsafe {
+        let Ok(core) = wv.controller().CoreWebView2() else {
+            return;
+        };
+        let Ok(core11) = core.cast::<ICoreWebView2_11>() else {
+            return;
+        };
+
+        let mut token = std::mem::zeroed();
+        let handler = ContextMenuRequestedEventHandler::create(Box::new(move |_, args| {
+            let Some(args) = args else {
+                return Ok(());
+            };
+            // Suppress default Edge/Windows menu so our modern glassmorphism menu opens
+            let _ = args.SetHandled(true);
+
+            let target = args.ContextMenuTarget()?;
+
+            let mut page_pw = windows::core::PWSTR::null();
+            let _ = target.PageUri(&mut page_pw);
+            let page_uri = take_pwstr(page_pw);
+
+            let mut is_main = BOOL(1);
+            let _ = target.IsRequestedForMainFrame(&mut is_main);
+            let mut frame_uri = String::new();
+            let mut f_pw = windows::core::PWSTR::null();
+            if target.FrameUri(&mut f_pw).is_ok() {
+                frame_uri = take_pwstr(f_pw);
+            }
+
+            let mut has_link = BOOL(0);
+            let _ = target.HasLinkUri(&mut has_link);
+            let mut link_uri = String::new();
+            if has_link.as_bool() {
+                let mut l_pw = windows::core::PWSTR::null();
+                if target.LinkUri(&mut l_pw).is_ok() {
+                    link_uri = take_pwstr(l_pw);
+                }
+            }
+
+            let mut has_src = BOOL(0);
+            let _ = target.HasSourceUri(&mut has_src);
+            let mut src_uri = String::new();
+            if has_src.as_bool() {
+                let mut src_pw = windows::core::PWSTR::null();
+                if target.SourceUri(&mut src_pw).is_ok() {
+                    src_uri = take_pwstr(src_pw);
+                }
+            }
+
+            let mut has_sel = BOOL(0);
+            let _ = target.HasSelection(&mut has_sel);
+            let mut sel_text = String::new();
+            if has_sel.as_bool() {
+                let mut s_pw = windows::core::PWSTR::null();
+                if target.SelectionText(&mut s_pw).is_ok() {
+                    sel_text = take_pwstr(s_pw);
+                }
+            }
+
+            let mut is_editable = BOOL(0);
+            let _ = target.IsEditable(&mut is_editable);
+
+            let mut pt = POINT::default();
+            let _ = GetCursorPos(&mut pt);
+
+            let _ = proxy.send_event(UserEvent::OpenContextMenu(WebContextPayload {
+                tab_id: tab_id.clone(),
+                page_uri,
+                frame_uri,
+                is_main_frame: is_main.as_bool(),
+                link_uri,
+                src_uri,
+                selection_text: sel_text,
+                is_editable: is_editable.as_bool(),
+                screen_x: pt.x,
+                screen_y: pt.y,
+            }));
+
+            Ok(())
+        }));
+        let _ = core11.add_ContextMenuRequested(&handler, &mut token);
+    }
+}
+
+fn set_clipboard_text(text: &str) {
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+    };
+    use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+
+    let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+    let bytes_len = wide.len() * 2;
+    unsafe {
+        if OpenClipboard(None).is_err() {
+            return;
+        }
+        let _ = EmptyClipboard();
+        if let Ok(hmem) = GlobalAlloc(GMEM_MOVEABLE, bytes_len) {
+            let ptr = GlobalLock(hmem) as *mut u16;
+            if !ptr.is_null() {
+                std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr, wide.len());
+                let _ = GlobalUnlock(hmem);
+                // CF_UNICODETEXT = 13
+                let _ = SetClipboardData(13, HANDLE(hmem.0));
+            }
+        }
+        let _ = CloseClipboard();
+    }
+}
+
 fn load_window_icon() -> Option<Icon> {
     let rgba = include_bytes!("../assets/icon_64.rgba").to_vec();
     Icon::from_rgba(rgba, 64, 64).ok()
@@ -1852,6 +2021,9 @@ fn show_native_tab_menu(hwnd_raw: isize, is_pinned: bool, can_sleep: bool) -> u3
         };
         let _ = AppendMenuW(hmenu, sleep_flags, 2, w!("Tidurkan Tab (Hemat RAM)"));
         let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
+        let _ = AppendMenuW(hmenu, MF_STRING, 4, w!("Blokir Domain Tab Ini"));
+        let _ = AppendMenuW(hmenu, MF_STRING, 5, w!("Blokir Halaman Tab Ini (URL)"));
+        let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
         let _ = AppendMenuW(hmenu, MF_STRING, 3, w!("Tutup Tab"));
 
         let mut pt = POINT::default();
@@ -1905,6 +2077,28 @@ fn main() -> wry::Result<()> {
             let _ = shell_proxy.send_event(UserEvent::ShellIpc(req.body().to_string()));
         })
         .build(&window)?;
+
+    // Floating glassmorphism context menu window (reuses shell_context -> 0 extra WebView2 env!)
+    let ctx_window = WindowBuilder::new()
+        .with_decorations(false)
+        .with_transparent(true)
+        .with_always_on_top(true)
+        .with_visible(false)
+        .with_skip_taskbar(true)
+        .with_owner_window(window.hwnd())
+        .with_inner_size(LogicalSize::new(280.0, 360.0))
+        .build(&event_loop)
+        .expect("Failed to create context menu window");
+
+    let ctx_html = include_str!("ui/context_menu.html");
+    let ctx_proxy = proxy.clone();
+    let ctx_wv = WebViewBuilder::with_web_context(&mut shell_context)
+        .with_html(ctx_html)
+        .with_transparent(true)
+        .with_ipc_handler(move |req| {
+            let _ = ctx_proxy.send_event(UserEvent::CtxIpc(req.body().to_string()));
+        })
+        .build(&ctx_window)?;
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_secs(4));
@@ -1967,7 +2161,316 @@ fn main() -> wry::Result<()> {
                         app.push_event(&shell_wv, json!({ "type": "toast", "message": msg }));
                     }
                 },
+                UserEvent::WebContextAction {
+                    tab_id,
+                    action,
+                    value,
+                } => {
+                    match action.as_str() {
+                        "block_page" => {
+                            if !is_system_url(&value) {
+                                app.blocker.add_block(&value, "full");
+                                app.blocker.save(app.storage.base_dir());
+                                app.close_tab(&window, &proxy, &tab_id);
+                                app.push_state(&shell_wv);
+                                app.push_event(
+                                    &shell_wv,
+                                    json!({ "type": "toast", "message": "🚫 Halaman diblokir & tab ditutup!" }),
+                                );
+                            }
+                        }
+                        "block_domain" => {
+                            if !is_system_url(&value) {
+                                app.blocker.add_block(&value, "domain");
+                                app.blocker.save(app.storage.base_dir());
+                                app.close_tab(&window, &proxy, &tab_id);
+                                app.push_state(&shell_wv);
+                                app.push_event(
+                                    &shell_wv,
+                                    json!({ "type": "toast", "message": "🚫 Domain diblokir & tab ditutup!" }),
+                                );
+                            }
+                        }
+                        "block_frame" => {
+                            if !is_system_url(&value) {
+                                app.blocker.add_block(&value, "domain");
+                                app.blocker.save(app.storage.base_dir());
+                                let dom = crate::blocker::to_domain_url(&value);
+                                if let Some(wv) = app.tab_webviews.get(&tab_id) {
+                                    let dom_json = serde_json::to_string(&dom).unwrap_or_else(|_| "\"\"".to_string());
+                                    let js = format!(
+                                        "(function(){{const d={dom_json};document.querySelectorAll('iframe').forEach(f=>{{try{{if(f.src && f.src.toLowerCase().startsWith(d)) f.remove();}}catch(_){{}}}});}})();"
+                                    );
+                                    let _ = wv.evaluate_script(&js);
+                                }
+                                app.push_state(&shell_wv);
+                                app.push_event(
+                                    &shell_wv,
+                                    json!({ "type": "toast", "message": format!("🖼️ Frame diblokir: {dom}") }),
+                                );
+                            }
+                        }
+                        "block_link" => {
+                            if !is_system_url(&value) {
+                                app.blocker.add_block(&value, "full");
+                                app.blocker.save(app.storage.base_dir());
+                                app.push_state(&shell_wv);
+                                app.push_event(
+                                    &shell_wv,
+                                    json!({ "type": "toast", "message": "🔗 URL link ditambahkan ke daftar blokir" }),
+                                );
+                            }
+                        }
+                        "block_keyword" => {
+                            if app.blocker.add_keyword(&value) {
+                                let _ = app.sweep_open_tabs_against_blocker(&window, &proxy, &shell_wv);
+                                app.blocker.save(app.storage.base_dir());
+                                app.push_state(&shell_wv);
+                                app.push_event(
+                                    &shell_wv,
+                                    json!({ "type": "toast", "message": format!("🔤 Kata kunci diblokir: {}", value.trim()) }),
+                                );
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                UserEvent::OpenContextMenu(p) => {
+                    let active_prof = app
+                        .state
+                        .profiles
+                        .iter()
+                        .find(|pr| pr.id == app.state.active_profile_id);
+                    let accent = active_prof
+                        .map(|pr| pr.color.clone())
+                        .unwrap_or_else(|| "#6366f1".to_string());
+                    let domain = url::Url::parse(&p.page_uri)
+                        .ok()
+                        .and_then(|u| u.host_str().map(|h| h.to_ascii_lowercase()))
+                        .unwrap_or_default();
+                    let pw_count = if domain.is_empty() {
+                        0
+                    } else {
+                        app.passwords
+                            .iter()
+                            .filter(|pw| {
+                                !pw.domain.is_empty()
+                                    && (domain == pw.domain
+                                        || domain.ends_with(&format!(".{}", pw.domain))
+                                        || pw.domain.ends_with(&format!(".{domain}")))
+                            })
+                            .count()
+                    };
+                    let is_bookmarked = app.state.tabs.iter().find(|t| t.id == p.tab_id).is_some_and(|t| {
+                        app.state
+                            .bookmarks
+                            .iter()
+                            .any(|b| b.url == p.page_uri && b.profile_id == t.profile_id)
+                    });
+                    let profiles_list: Vec<Value> = app
+                        .state
+                        .profiles
+                        .iter()
+                        .filter(|pr| !pr.is_ephemeral && pr.id != app.state.active_profile_id)
+                        .map(|pr| json!({ "id": pr.id, "name": pr.name }))
+                        .collect();
+                    let has_lan_peers = !app.lan_share.peers().is_empty();
+
+                    let payload = json!({
+                        "tab_id": p.tab_id,
+                        "page_uri": p.page_uri,
+                        "frame_uri": p.frame_uri,
+                        "is_main_frame": p.is_main_frame,
+                        "link_uri": p.link_uri,
+                        "src_uri": p.src_uri,
+                        "selection_text": p.selection_text,
+                        "is_editable": p.is_editable,
+                        "screen_x": p.screen_x,
+                        "screen_y": p.screen_y,
+                        "theme": app.state.settings.theme,
+                        "accent": accent,
+                        "password_count": pw_count,
+                        "is_bookmarked": is_bookmarked,
+                        "profiles": profiles_list,
+                        "has_lan_peers": has_lan_peers,
+                    });
+                    let js = format!(
+                        "window.__PHY_SHOW_CTX__ && window.__PHY_SHOW_CTX__({payload});"
+                    );
+                    let _ = ctx_wv.evaluate_script(&js);
+                }
+                UserEvent::CtxIpc(raw) => {
+                    if let Ok(val) = serde_json::from_str::<Value>(&raw) {
+                        let cmd = val.get("cmd").and_then(|v| v.as_str()).unwrap_or("");
+                        if cmd == "close" {
+                            ctx_window.set_visible(false);
+                        } else if cmd == "resize" {
+                            let w = val.get("width").and_then(|v| v.as_f64()).unwrap_or(280.0).clamp(240.0, 360.0);
+                            let h = val.get("height").and_then(|v| v.as_f64()).unwrap_or(300.0).clamp(100.0, 720.0);
+                            let sx = val.get("screen_x").and_then(|v| v.as_i64()).unwrap_or(200) as i32;
+                            let sy = val.get("screen_y").and_then(|v| v.as_i64()).unwrap_or(200) as i32;
+                            let scale = window.scale_factor();
+                            let pw = (w * scale) as i32;
+                            let ph = (h * scale) as i32;
+                            let mut fx = sx;
+                            let mut fy = sy;
+                            if let Some(mon) = window.current_monitor().or_else(|| window.primary_monitor()) {
+                                let mp = mon.position();
+                                let ms = mon.size();
+                                if fx + pw > mp.x + ms.width as i32 - 8 {
+                                    fx = (sx - pw).max(mp.x + 8);
+                                }
+                                if fy + ph > mp.y + ms.height as i32 - 8 {
+                                    fy = (sy - ph).max(mp.y + 8);
+                                }
+                            }
+                            ctx_window.set_inner_size(LogicalSize::new(w, h));
+                            ctx_window.set_outer_position(PhysicalPosition::new(fx, fy));
+                            ctx_window.set_visible(true);
+                            ctx_window.set_focus();
+                        } else if cmd == "action" {
+                            ctx_window.set_visible(false);
+                            let tab_id = val.get("tab_id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                            let action = val.get("action").and_then(|v| v.as_str()).unwrap_or("");
+                            let value = val.get("value").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                            let extra = val.get("extra").and_then(|v| v.as_str()).unwrap_or("").to_string();
+
+                            match action {
+                                "back" => {
+                                    if let Some(wv) = app.tab_webviews.get(&tab_id) {
+                                        let _ = wv.evaluate_script("window.history.back();");
+                                    }
+                                }
+                                "forward" => {
+                                    if let Some(wv) = app.tab_webviews.get(&tab_id) {
+                                        let _ = wv.evaluate_script("window.history.forward();");
+                                    }
+                                }
+                                "reload" => {
+                                    if let Some(wv) = app.tab_webviews.get(&tab_id) {
+                                        let _ = wv.evaluate_script("window.location.reload();");
+                                    }
+                                }
+                                "bookmark" => {
+                                    if let Some(tab) = app.state.tabs.iter().find(|t| t.id == tab_id).cloned() {
+                                        app.handle_shell_command(
+                                            ShellCommand::ToggleBookmark {
+                                                title: tab.title,
+                                                url: tab.url,
+                                                profile_id: tab.profile_id,
+                                                favicon: tab.favicon,
+                                            },
+                                            &window,
+                                            &shell_wv,
+                                            &proxy,
+                                        );
+                                    }
+                                }
+                                "inspect" => {
+                                    if let Some(wv) = app.tab_webviews.get(&tab_id) {
+                                        if wv.is_devtools_open() {
+                                            wv.close_devtools();
+                                        } else {
+                                            wv.open_devtools();
+                                        }
+                                    }
+                                }
+                                "copy_text" => {
+                                    set_clipboard_text(&value);
+                                    app.push_event(&shell_wv, json!({ "type": "toast", "message": "📋 Disalin ke clipboard" }));
+                                }
+                                "paste" => {
+                                    if let Some(wv) = app.tab_webviews.get(&tab_id) {
+                                        let _ = wv.evaluate_script("document.execCommand('paste');");
+                                    }
+                                }
+                                "open_tab" => {
+                                    let _ = app.create_tab(&window, &proxy, None, Some(value), None, None);
+                                    app.push_state(&shell_wv);
+                                }
+                                "open_isolated" => {
+                                    let _ = app.create_tab(&window, &proxy, None, Some(value), Some(true), None);
+                                    app.push_state(&shell_wv);
+                                }
+                                "open_in_profile" => {
+                                    let _ = app.create_tab(&window, &proxy, Some(extra), Some(value), Some(false), None);
+                                    app.push_state(&shell_wv);
+                                }
+                                "search_selection" => {
+                                    let _ = app.create_tab(&window, &proxy, None, Some(value), None, None);
+                                    app.push_state(&shell_wv);
+                                }
+                                "autofill" => {
+                                    let domain = url::Url::parse(&value)
+                                        .ok()
+                                        .and_then(|u| u.host_str().map(|h| h.to_ascii_lowercase()))
+                                        .unwrap_or_default();
+                                    let tab_prof = app
+                                        .state
+                                        .tabs
+                                        .iter()
+                                        .find(|t| t.id == tab_id)
+                                        .map(|t| t.profile_id.clone())
+                                        .unwrap_or_default();
+                                    let entry = app
+                                        .passwords
+                                        .iter()
+                                        .filter(|pw| {
+                                            !pw.domain.is_empty()
+                                                && (domain == pw.domain
+                                                    || domain.ends_with(&format!(".{}", pw.domain))
+                                                    || pw.domain.ends_with(&format!(".{domain}")))
+                                        })
+                                        .find(|pw| pw.profile_id == tab_prof)
+                                        .or_else(|| {
+                                            app.passwords.iter().find(|pw| {
+                                                !pw.domain.is_empty()
+                                                    && (domain == pw.domain
+                                                        || domain.ends_with(&format!(".{}", pw.domain)))
+                                            })
+                                        })
+                                        .cloned();
+                                    if let Some(e) = entry {
+                                        if let Some(wv) = app.tab_webviews.get(&tab_id) {
+                                            let js = build_autofill_script(&e.username, &e.password);
+                                            let _ = wv.evaluate_script(&js);
+                                            app.push_event(&shell_wv, json!({ "type": "toast", "message": format!("🔑 Autofill: {}", e.username) }));
+                                        }
+                                    }
+                                }
+                                "lan_send_url" | "lan_send_text" => {
+                                    if let Some(peer) = app.lan_share.peers().into_iter().next() {
+                                        app.lan_share.send_note(peer.ip, peer.tcp_port, peer.name, value);
+                                    }
+                                }
+                                "allow_domain" => {
+                                    if !is_system_url(&value) {
+                                        app.blocker.add_whitelist(&value);
+                                        app.blocker.sanitize_pending();
+                                        app.blocker.save(app.storage.base_dir());
+                                        app.push_state(&shell_wv);
+                                        app.push_event(&shell_wv, json!({ "type": "toast", "message": "✅ Domain diizinkan (Whitelist)" }));
+                                    }
+                                }
+                                other => {
+                                    let _ = proxy.send_event(UserEvent::WebContextAction {
+                                        tab_id,
+                                        action: other.to_string(),
+                                        value,
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
             },
+            Event::WindowEvent {
+                window_id,
+                event: WindowEvent::Focused(false),
+                ..
+            } if window_id == ctx_window.id() => {
+                ctx_window.set_visible(false);
+            }
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
                 ..

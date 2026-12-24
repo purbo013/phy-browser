@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <style>
+    :root {
+      --accent: #6366f1;
+      --accent-soft: rgba(99, 102, 241, 0.18);
+      --bg: rgba(17, 20, 28, 0.94);
+      --bg-hover: rgba(255, 255, 255, 0.09);
+      --border: rgba(255, 255, 255, 0.12);
+      --sep: rgba(255, 255, 255, 0.08);
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --danger: #f87171;
+      --danger-bg: rgba(239, 68, 68, 0.16);
+      --success: #34d399;
+    }
+    [data-theme="light"] {
+      --bg: rgba(255, 255, 255, 0.95);
+      --bg-hover: rgba(15, 23, 42, 0.07);
+      --border: rgba(15, 23, 42, 0.12);
+      --sep: rgba(15, 23, 42, 0.08);
+      --text: #0f172a;
+      --muted: #64748b;
+      --danger: #dc2626;
+      --danger-bg: rgba(239, 68, 68, 0.11);
+      --success: #059669;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      background: transparent !important;
+      font-family: 'Segoe UI Variable', 'Segoe UI', -apple-system, sans-serif;
+      color: var(--text);
+      overflow: hidden;
+      user-select: none;
+      -webkit-font-smoothing: antialiased;
+    }
+    .menu-shell {
+      width: 268px;
+      margin: 4px;
+      background: var(--bg);
+      backdrop-filter: blur(18px) saturate(160%);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 6px;
+      box-shadow: 0 14px 38px rgba(0, 0, 0, 0.48), 0 0 0 1px rgba(255,255,255,0.03);
+      animation: ctxIn .11s cubic-bezier(.16, 1, .3, 1);
+    }
+    @keyframes ctxIn {
+      from { opacity: 0; transform: scale(0.96) translateY(-3px); }
+      to { opacity: 1; transform: scale(1) translateY(0); }
+    }
+    .quick-bar {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 4px;
+      padding-bottom: 6px;
+      margin-bottom: 5px;
+      border-bottom: 1px solid var(--sep);
+    }
+    .q-btn {
+      height: 32px;
+      border-radius: 9px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: all .12s ease;
+    }
+    .q-btn:hover { background: var(--bg-hover); border-color: var(--border); }
+    .q-btn.active { color: #f59e0b; }
+    .q-btn.active svg { fill: #f59e0b; }
+
+    .m-list { display: flex; flex-direction: column; gap: 2px; }
+    .m-sep { height: 1px; background: var(--sep); margin: 4px 6px; }
+    .m-item {
+      width: 100%;
+      border: none;
+      background: transparent;
+      color: var(--text);
+      padding: 7px 9px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 500;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      cursor: pointer;
+      text-align: left;
+      transition: background .1s ease;
+    }
+    .m-item:hover { background: var(--bg-hover); }
+    .m-item.accent:hover { background: var(--accent-soft); }
+    .m-item.danger { color: var(--danger); }
+    .m-item.danger:hover { background: var(--danger-bg); }
+    .m-item.good { color: var(--success); }
+    .m-ic {
+      width: 15px; height: 15px; flex-shrink: 0;
+      display: flex; align-items: center; justify-content: center; opacity: 0.9;
+    }
+    .m-lbl { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .m-kbd { font-size: 10.5px; color: var(--muted); flex-shrink: 0; }
+    .m-sub-wrap {
+      display: none; flex-wrap: wrap; gap: 4px;
+      padding: 4px 8px 6px 28px;
+    }
+    .m-sub-wrap.open { display: flex; }
+    .m-prof-pill {
+      border: 1px solid var(--border); background: var(--bg-hover);
+      color: var(--text); border-radius: 7px; padding: 3px 8px;
+      font-size: 11px; font-weight: 600; cursor: pointer;
+    }
+    .m-prof-pill:hover { border-color: var(--accent); background: var(--accent-soft); }
+  </style>
+</head>
+<body>
+  <div class="menu-shell" id="menu-shell">
+    <div class="quick-bar" id="quick-bar">
+      <button class="q-btn" data-act="back" title="Kembali (Alt+Left)">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+      </button>
+      <button class="q-btn" data-act="forward" title="Maju (Alt+Right)">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+      </button>
+      <button class="q-btn" data-act="reload" title="Muat Ulang (Ctrl+R)">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+      </button>
+      <button class="q-btn" id="q-bookmark" data-act="bookmark" title="Simpan Bookmark">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+      </button>
+      <button class="q-btn" data-act="inspect" title="Inspect Element (DevTools)">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+      </button>
+    </div>
+    <div class="m-list" id="m-list"></div>
+  </div>
+
+  <script>
+    const ICONS = {
+      copy: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
+      paste: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/></svg>',
+      tab: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
+      lock: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>',
+      search: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>',
+      key: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="8" cy="15" r="4"/><path d="M10.85 12.15 19 4"/><path d="m18 5 2 2"/></svg>',
+      lan: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M22 2L11 13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>',
+      img: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>',
+      block: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><line x1="5.6" y1="5.6" x2="18.4" y2="18.4"/></svg>',
+      frame: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/></svg>',
+      allow: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="20 6 9 17 4 12"/></svg>',
+      users: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/></svg>',
+    };
+
+    let currentPayload = null;
+
+    function send(obj) {
+      window.ipc.postMessage(JSON.stringify(obj));
+    }
+
+    function addItem(list, { icon, label, kbd = '', cls = '', onClick }) {
+      const btn = document.createElement('button');
+      btn.className = 'm-item ' + cls;
+      btn.innerHTML = `<span class="m-ic">${ICONS[icon] || ''}</span><span class="m-lbl"></span>${kbd ? `<span class="m-kbd">${kbd}</span>` : ''}`;
+      btn.querySelector('.m-lbl').textContent = label;
+      btn.onclick = onClick;
+      list.appendChild(btn);
+      return btn;
+    }
+
+    function addSep(list) {
+      const d = document.createElement('div');
+      d.className = 'm-sep';
+      list.appendChild(d);
+    }
+
+    function reportSize() {
+      const shell = document.getElementById('menu-shell');
+      const rect = shell.getBoundingClientRect();
+      send({
+        cmd: 'resize',
+        width: Math.ceil(rect.width) + 8,
+        height: Math.ceil(rect.height) + 8,
+        screen_x: currentPayload ? currentPayload.screen_x : 0,
+        screen_y: currentPayload ? currentPayload.screen_y : 0,
+      });
+    }
+
+    document.querySelectorAll('.q-btn').forEach((b) => {
+      b.onclick = () => {
+        if (!currentPayload) return;
+        send({ cmd: 'action', tab_id: currentPayload.tab_id, action: b.getAttribute('data-act'), value: currentPayload.page_uri || '' });
+      };
+    });
+
+    window.__PHY_SHOW_CTX__ = function (p) {
+      currentPayload = p;
+      document.documentElement.setAttribute('data-theme', p.theme || 'dark');
+      if (p.accent) {
+        document.documentElement.style.setProperty('--accent', p.accent);
+      }
+      document.getElementById('q-bookmark').classList.toggle('active', !!p.is_bookmarked);
+
+      const list = document.getElementById('m-list');
+      list.innerHTML = '';
+
+      // 1. Editable / Selection
+      if (p.is_editable) {
+        addItem(list, { icon: 'paste', label: 'Tempel (Paste)', kbd: 'Ctrl+V', onClick: () => send({ cmd: 'action', tab_id: p.tab_id, action: 'paste', value: '' }) });
+      }
+      if (p.selection_text) {
+        const shortSel = p.selection_text.length > 22 ? p.selection_text.slice(0, 22) + '…' : p.selection_text;
+        addItem(list, { icon: 'copy', label: 'Salin Teks', kbd: 'Ctrl+C', onClick: () => send({ cmd: 'action', tab_id: p.tab_id, action: 'copy_text', value: p.selection_text }) });
+        addItem(list, { icon: 'search', label: `Cari "${shortSel}"`, cls: 'accent', onClick: () => send({ cmd: 'action', tab_id: p.tab_id, action: 'search_selection', value: p.selection_text }) });
+        if (p.has_lan_peers) {
+          addItem(list, { icon: 'lan', label: 'Kirim Teks ke LAN', onClick: () => send({ cmd: 'action', tab_id: p.tab_id, action: 'lan_send_text', value: p.selection_text }) });
+        }
+        addItem(list, { icon: 'block', label: `Blokir Kata "${shortSel}"`, cls: 'danger', onClick: () => send({ cmd: 'action', tab_id: p.tab_id, action: 'block_keyword', value: p.selection_text }) });
+      }
+
+      // 2. Link actions
+      if (p.link_uri) {
+        if (list.children.length) addSep(list);
+        addItem(list, { icon: 'tab', label: 'Buka Link di Tab Baru', cls: 'accent', onClick: () => send({ cmd: 'action', tab_id: p.tab_id, action: 'open_tab', value: p.link_uri }) });
+        addItem(list, { icon: 'lock', label: 'Buka di Tab Terisolasi', cls: 'accent', onClick: () => send({ cmd: 'action', tab_id: p.tab_id, action: 'open_isolated', value: p.link_uri }) });
+
+        if (p.profiles && p.profiles.length > 1) {
+          const profWrap = document.createElement('div');
+          profWrap.className = 'm-sub-wrap';
+          for (const pr of p.profiles) {
+            const pill = document.createElement('button');
+            pill.className = 'm-prof-pill';
+            pill.textContent = pr.name;
+            pill.onclick = () => send({ cmd: 'action', tab_id: p.tab_id, action: 'open_in_profile', value: p.link_uri, extra: pr.id });
+            profWrap.appendChild(pill);
+          }
+          addItem(list, {
+            icon: 'users',
+            label: 'Buka di Profil Lain',
+            kbd: '▾',
+            onClick: () => { profWrap.classList.toggle('open'); reportSize(); },
+          });
+          list.appendChild(profWrap);
+        }
+
+        addItem(list, { icon: 'copy', label: 'Salin Alamat Link', onClick: () => send({ cmd: 'action', tab_id: p.tab_id, action: 'copy_text', value: p.link_uri }) });
+        addItem(list, { icon: 'block', label: 'Blokir URL Link Ini', cls: 'danger', onClick: () => send({ cmd: 'action', tab_id: p.tab_id, action: 'block_link', value: p.link_uri }) });
+      }
+
+      // 3. Media / Image actions
+      if (p.src_uri) {
+        if (list.children.length) addSep(list);
+        addItem(list, { icon: 'img', label: 'Buka Media di Tab Baru', onClick: () => send({ cmd: 'action', tab_id: p.tab_id, action: 'open_tab', value: p.src_uri }) });
+        addItem(list, { icon: 'copy', label: 'Salin URL Media', onClick: () => send({ cmd: 'action', tab_id: p.tab_id, action: 'copy_text', value: p.src_uri }) });
+      }
+
+      // 4. Smart PhyBrowser Page Actions
+      if (list.children.length) addSep(list);
+      if (p.password_count > 0) {
+        addItem(list, { icon: 'key', label: `Isi Password Tersimpan (${p.password_count})`, cls: 'good', onClick: () => send({ cmd: 'action', tab_id: p.tab_id, action: 'autofill', value: p.page_uri || '' }) });
+      }
+      if (p.page_uri) {
+        addItem(list, { icon: 'copy', label: 'Salin URL Halaman', onClick: () => send({ cmd: 'action', tab_id: p.tab_id, action: 'copy_text', value: p.page_uri }) });
+        if (p.has_lan_peers) {
+          addItem(list, { icon: 'lan', label: 'Kirim Halaman ke LAN', onClick: () => send({ cmd: 'action', tab_id: p.tab_id, action: 'lan_send_url', value: p.page_uri }) });
+        }
+      }
+
+      // 5. Blocker Controls
+      if (p.page_uri) {
+        addSep(list);
+        addItem(list, { icon: 'block', label: 'Blokir Halaman Ini (URL)', cls: 'danger', onClick: () => send({ cmd: 'action', tab_id: p.tab_id, action: 'block_page', value: p.page_uri }) });
+        addItem(list, { icon: 'block', label: 'Blokir Domain Ini', cls: 'danger', onClick: () => send({ cmd: 'action', tab_id: p.tab_id, action: 'block_domain', value: p.page_uri }) });
+        const frameTarget = (!p.is_main_frame && p.frame_uri) ? p.frame_uri : p.page_uri;
+        addItem(list, { icon: 'frame', label: 'Blokir Frame Ini', cls: 'danger', onClick: () => send({ cmd: 'action', tab_id: p.tab_id, action: 'block_frame', value: frameTarget }) });
+        addItem(list, { icon: 'allow', label: 'Izinkan Domain (Whitelist)', cls: 'good', onClick: () => send({ cmd: 'action', tab_id: p.tab_id, action: 'allow_domain', value: p.page_uri }) });
+      }
+
+      reportSize();
+    };
+
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') send({ cmd: 'close' });
+    });
+  </script>
+</body>
+</html>

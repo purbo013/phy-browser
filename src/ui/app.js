@@ -203,7 +203,6 @@
     // Bookmarks bar toggle
     const showBmBar = state.settings.show_bookmarks_bar !== false;
     $('bookmarks-bar').classList.toggle('hidden', !showBmBar);
-    $('btn-toggle-bmbar').classList.toggle('active', showBmBar);
 
     // Adblock toggle active state
     $('btn-adblock-toggle').classList.toggle('active', !!state.settings.adblock_enabled);
@@ -1449,7 +1448,7 @@
     const actions = [];
 
     actions.push({ icon: '➕', title: 'New Tab (Profil Aktif)', sub: 'Ctrl+T', run: () => { closeOverlay(); send({ cmd: 'new_tab', isolated: false }); } });
-    actions.push({ icon: '⭐', title: 'Tampilkan / Sembunyikan Bookmark Bar', sub: 'Ctrl+Shift+B', run: () => { closeOverlay(); $('btn-toggle-bmbar').click(); } });
+    actions.push({ icon: '⭐', title: 'Tampilkan / Sembunyikan Bookmark Bar', sub: 'Ctrl+Shift+B', run: () => { closeOverlay(); toggleBookmarksBar(); } });
     actions.push({ icon: '🔑', title: 'Buka Password Vault', sub: `${state.passwords.length} tersimpan`, run: () => openOverlay('vault') });
     actions.push({ icon: '💤', title: 'Tidurkan Semua Tab Tidak Aktif', sub: 'Hemat RAM', run: () => { closeOverlay(); send({ cmd: 'sleep_inactive_tabs' }); showToast('Tab tidak aktif ditidurkan'); } });
     actions.push({ icon: '⚙️', title: 'Buka Pengaturan', sub: 'Settings', run: () => openOverlay('settings') });
@@ -1613,12 +1612,12 @@
   $('btn-toggle-sidebar').onclick = () => {
     send({ cmd: 'update_settings', settings: { ...state.settings, sidebar_collapsed: !state.settings.sidebar_collapsed } });
   };
-  $('btn-toggle-bmbar').onclick = () => {
+  function toggleBookmarksBar() {
     const next = !(state.settings.show_bookmarks_bar !== false);
     send({ cmd: 'update_settings', settings: { ...state.settings, show_bookmarks_bar: next } });
     showToast(next ? 'Bookmark Bar ditampilkan' : 'Bookmark Bar disembunyikan');
-  };
-  $('btn-bmbar-hide').onclick = () => $('btn-toggle-bmbar').click();
+  }
+  $('btn-bmbar-hide').onclick = toggleBookmarksBar;
 
   // Bookmark context menu & edit modal listeners
   window.addEventListener('click', () => hideBmContextMenu());
@@ -1942,7 +1941,6 @@
   $('btn-open-history').onclick = () => state.overlay === 'history' ? closeOverlay() : openOverlay('history');
   $('btn-open-settings').onclick = () => state.overlay === 'settings' ? closeOverlay() : openOverlay('settings');
   $('btn-cmd-palette').onclick = () => state.overlay === 'cmd-palette' ? closeOverlay() : openOverlay('cmd-palette');
-  $('btn-sleep-all').onclick = () => { send({ cmd: 'sleep_inactive_tabs' }); };
   $('btn-ram-monitor').onclick = () => { send({ cmd: 'sleep_inactive_tabs' }); };
 
   document.querySelectorAll('[data-close-overlay]').forEach((b) => (b.onclick = closeOverlay));
@@ -1966,8 +1964,6 @@
     showToast('Password disimpan terenkripsi AES-256!');
   };
   $('sp-dismiss').onclick = () => send({ cmd: 'dismiss_password_prompt' });
-
-  $('btn-quick-block').onclick = () => send({ cmd: 'blocker_block_active_tab' });
 
   // Tab Blocker actions
   $('blk-enabled-toggle').onchange = () => send({ cmd: 'blocker_toggle_enabled' });
@@ -2223,7 +2219,7 @@
       else if (k === 'l') { e.preventDefault(); $('url-input').focus(); $('url-input').select(); }
       else if (k === 'k') { e.preventDefault(); state.overlay === 'cmd-palette' ? closeOverlay() : openOverlay('cmd-palette'); }
       else if (k === 'b' && !e.shiftKey) { e.preventDefault(); $('btn-toggle-sidebar').click(); }
-      else if (k === 'b' && e.shiftKey) { e.preventDefault(); $('btn-toggle-bmbar').click(); }
+      else if (k === 'b' && e.shiftKey) { e.preventDefault(); toggleBookmarksBar(); }
       else if (k === 'r') { e.preventDefault(); send({ cmd: 'reload' }); }
     }
   });
@@ -2259,7 +2255,7 @@
       if (event.action === 'focus_url') { $('url-input').focus(); $('url-input').select(); }
       else if (event.action === 'command_palette') { openOverlay('cmd-palette'); }
       else if (event.action === 'toggle_sidebar') { $('btn-toggle-sidebar').click(); }
-      else if (event.action === 'toggle_bmbar') { $('btn-toggle-bmbar').click(); }
+      else if (event.action === 'toggle_bmbar') { toggleBookmarksBar(); }
     } else if (event.type === 'ram_stats') {
       const mb = event.total_mb || 0;
       const pill = $('btn-ram-monitor');
