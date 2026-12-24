@@ -168,39 +168,14 @@
     return state.tabs.find((t) => t.id === state.active_tab_id) || null;
   }
 
-  const FLOATING_OVERLAYS = new Set([
-    'switch-profile-modal',
-    'vault-unlock-modal',
-    'profile-modal',
-    'cmd-palette',
-    'bookmark-modal',
-    'delete-profile-modal',
-  ]);
-
-  function notifyFloatWindowState() {
-    const blockerOpen = state.overlay === 'blocker';
-    const shellOverlayOpen = !!state.overlay && state.overlay !== 'blocker';
-    const floatOpacity = Math.max(40, Math.min(100, Number(state.settings.floating_opacity ?? 78)));
-    send({
-      cmd: 'set_float_state',
-      blocker_open: blockerOpen,
-      shell_overlay_open: shellOverlayOpen,
-      floating_opacity: floatOpacity,
-    });
-  }
-  window.__PHY_CLOSE_BLOCKER__ = () => {
-    if (state.overlay === 'blocker') closeOverlay();
-  };
-
   function isContentVisible() {
-    if (state.overlay && state.overlay !== 'blocker' && !FLOATING_OVERLAYS.has(state.overlay)) return false;
+    if (state.overlay && state.overlay !== 'blocker') return false;
     const tab = getActiveTab();
     if (!tab) return false;
     if (!tab.url || tab.url.startsWith('phy://')) return false;
     return true;
   }
 
-  let _lastLayoutPayload = '';
   function syncViewportLayout() {
     const host = $('viewport-host');
     if (!host) return;
@@ -209,17 +184,21 @@
     if (vw <= 0 || vh <= 0) return;
     const rect = host.getBoundingClientRect();
     const cutouts = [];
-    if (state.overlay && state.overlay !== 'blocker' && FLOATING_OVERLAYS.has(state.overlay)) {
-      const modalEl = $(`view-${state.overlay}`);
-      const cardEl = modalEl && (modalEl.querySelector('.modal-card') || modalEl.querySelector('.cmd-card'));
-      if (cardEl && !modalEl.classList.contains('hidden')) {
-        const cr = cardEl.getBoundingClientRect();
-        if (cr.width > 0 && cr.height > 0) {
-          cutouts.push({ x: cr.left, y: cr.top, width: cr.width, height: cr.height });
-        }
+    const sb = $('tab-sidebar');
+    if (sb && sb.classList.contains('floating') && !sb.classList.contains('collapsed') && state.settings.tab_layout !== 'horizontal') {
+      const sbRect = sb.getBoundingClientRect();
+      if (sbRect.width > 0 && sbRect.height > 0) {
+        cutouts.push({ x: sbRect.left, y: sbRect.top, width: sbRect.width, height: sbRect.height });
       }
     }
-    const payload = {
+    const blk = $('view-blocker');
+    if (state.overlay === 'blocker' && blk && !blk.classList.contains('hidden')) {
+      const blkRect = blk.getBoundingClientRect();
+      if (blkRect.width > 0 && blkRect.height > 0) {
+        cutouts.push({ x: blkRect.left, y: blkRect.top, width: blkRect.width, height: blkRect.height });
+      }
+    }
+    send({
       cmd: 'update_layout',
       x: rect.left,
       y: rect.top,
@@ -229,11 +208,7 @@
       vh,
       cutouts,
       content_visible: isContentVisible(),
-    };
-    const key = JSON.stringify(payload);
-    if (key === _lastLayoutPayload) return;
-    _lastLayoutPayload = key;
-    send(payload);
+    });
   }
 
   let _layoutRaf = 0;
@@ -264,7 +239,6 @@
     }
     state.overlay = name;
     renderOverlays();
-    notifyFloatWindowState();
     syncViewportLayout();
   }
 
@@ -272,60 +246,52 @@
     state.overlay = null;
     state.vaultUnlocked = false;
     renderOverlays();
-    notifyFloatWindowState();
     syncViewportLayout();
   }
 
-  function renderAll(scope) {
+  function renderAll() {
     const prof = getActiveProfile();
     const tab = getActiveTab();
-    const all = !scope;
+
+    // Theme & dynamic profile accent
+    document.documentElement.setAttribute('data-theme', state.settings.theme || 'dark');
+    const floatPct = Math.max(40, Math.min(100, Number(state.settings.floating_opacity ?? 78)));
+    document.documentElement.style.setProperty('--floating-alpha', `${floatPct}%`);
+    if (prof) {
+      document.documentElement.style.setProperty('--accent', prof.color);
+      document.documentElement.style.setProperty('--accent-soft', hexToRgba(prof.color, 0.16));
+    }
+
+    // Tab Layout: vertical (sidebar) vs horizontal (top strip)
     const isHorizontal = state.settings.tab_layout === 'horizontal';
+    const isFloating = !isHorizontal && !!state.settings.sidebar_floating;
+    $('horizontal-tabbar').classList.toggle('hidden', !isHorizontal);
+    $('tab-sidebar').classList.toggle('floating', isFloating);
+    $('tab-sidebar').classList.toggle('collapsed', isHorizontal || !!state.settings.sidebar_collapsed);
+    $('btn-toggle-sidebar').classList.toggle('hidden', isHorizontal);
+
+    // Bookmarks bar toggle
     const showBmBar = state.settings.show_bookmarks_bar !== false;
+    $('bookmarks-bar').classList.toggle('hidden', !showBmBar);
 
-    if (all || scope.settings || scope.profiles || scope.active_profile_id) {
-      document.documentElement.setAttribute('data-theme', state.settings.theme || 'dark');
-      const floatPct = Math.max(40, Math.min(100, Number(state.settings.floating_opacity ?? 78)));
-      document.documentElement.style.setProperty('--floating-alpha', `${floatPct}%`);
-      if (prof) {
-        document.documentElement.style.setProperty('--accent', prof.color);
-        document.documentElement.style.setProperty('--accent-soft', hexToRgba(prof.color, 0.16));
-      }
+    // Adblock toggle active state
+    $('btn-adblock-toggle').classList.toggle('active', !!state.settings.adblock_enabled);
+    $('btn-adblock-toggle').title = state.settings.adblock_enabled
+      ? 'Ad-Blocker Aktif (Klik untuk nonaktifkan)'
+      : 'Ad-Blocker Nonaktif (Klik untuk aktifkan)';
 
-      const isFloating = !isHorizontal && !!state.settings.sidebar_floating;
-      $('horizontal-tabbar').classList.toggle('hidden', !isHorizontal);
-      $('tab-sidebar').classList.toggle('floating', isFloating);
-      $('tab-sidebar').classList.toggle('collapsed', isHorizontal || isFloating || !!state.settings.sidebar_collapsed);
-      $('btn-toggle-sidebar').classList.toggle('hidden', isHorizontal);
-      $('bookmarks-bar').classList.toggle('hidden', !showBmBar);
+    // Region selector
+    const activeRegion = state.settings.region || 'auto';
+    $('region-select').value = activeRegion;
+    $('region-select').classList.toggle('spoofed', activeRegion !== 'auto');
 
-      $('btn-adblock-toggle').classList.toggle('active', !!state.settings.adblock_enabled);
-      $('btn-adblock-toggle').title = state.settings.adblock_enabled
-        ? 'Ad-Blocker Aktif (Klik untuk nonaktifkan)'
-        : 'Ad-Blocker Nonaktif (Klik untuk aktifkan)';
-
-      const activeRegion = state.settings.region || 'auto';
-      $('region-select').value = activeRegion;
-      $('region-select').classList.toggle('spoofed', activeRegion !== 'auto');
-    }
-
-    if (all || scope.profiles || scope.tabs || scope.active_profile_id) {
-      renderProfiles();
-      renderSidebar(prof, tab);
-      if (isHorizontal) renderHorizontalTabbar(prof, tab);
-    }
-    if (showBmBar && (all || scope.bookmarks || scope.active_profile_id || scope.settings)) {
-      renderBookmarksBar(prof);
-    }
-    if (all || scope.tabs || scope.profiles || scope.passwords || scope.bookmarks || scope.active_tab_id || scope.active_profile_id) {
-      renderTopbar(prof, tab);
-    }
-    if (all || scope.pending_password) {
-      renderSavePasswordBanner();
-    }
-    if (all || state.overlay || !tab || !tab.url || tab.url.startsWith('phy://')) {
-      renderOverlays();
-    }
+    renderProfiles();
+    renderSidebar(prof, tab);
+    if (isHorizontal) renderHorizontalTabbar(prof, tab);
+    if (showBmBar) renderBookmarksBar(prof);
+    renderTopbar(prof, tab);
+    renderSavePasswordBanner();
+    renderOverlays();
     syncViewportLayout();
   }
 
@@ -803,19 +769,14 @@
     $('btn-open-history').classList.toggle('active', state.overlay === 'history');
     $('btn-open-settings').classList.toggle('active', state.overlay === 'settings');
 
-    if (state.overlay && FLOATING_OVERLAYS.has(state.overlay)) {
-      const tab = getActiveTab();
-      if (!tab || !tab.url || tab.url.startsWith('phy://')) {
-        $('view-newtab').classList.remove('hidden');
-        renderNewTab();
-      }
-    }
     if (state.overlay === 'blocker') {
       const tab = getActiveTab();
       if (!tab || !tab.url || tab.url.startsWith('phy://')) {
         $('view-newtab').classList.remove('hidden');
         renderNewTab();
       }
+      $('view-blocker').classList.remove('hidden');
+      renderBlockerPanel();
     } else if (state.overlay === 'ext') {
       $('view-ext').classList.remove('hidden');
       renderExtensionsPanel();
@@ -2592,12 +2553,6 @@
     const v = Math.max(40, Math.min(100, parseInt($('set-floating-opacity').value || '78', 10)));
     $('set-floating-opacity-val').textContent = `${v}%`;
     document.documentElement.style.setProperty('--floating-alpha', `${v}%`);
-    send({
-      cmd: 'set_float_state',
-      blocker_open: state.overlay === 'blocker',
-      shell_overlay_open: !!state.overlay && state.overlay !== 'blocker',
-      floating_opacity: v,
-    });
   };
   ['set-theme', 'set-tab-layout', 'set-sidebar-floating', 'set-floating-opacity', 'set-bookmarks-bar', 'set-homepage', 'set-default-zoom', 'set-region', 'set-vpn-adapter', 'set-proxy', 'set-search-engine', 'set-adblock', 'set-dnt', 'set-save-pw', 'set-clear-history-exit', 'set-restore', 'set-autosleep', 'set-max-tabs', 'set-max-profiles'].forEach((id) => {
     $(id).onchange = pushSettingsUpdate;
@@ -2748,31 +2703,18 @@
   window.__PHY_RECEIVE__ = function (event) {
     if (!event) return;
     if (event.type === 'state_sync') {
-      const scope = {
-        profiles: event.profiles !== undefined,
-        tabs: event.tabs !== undefined,
-        active_profile_id: event.active_profile_id !== undefined,
-        active_tab_id: event.active_tab_id !== undefined,
-        bookmarks: event.bookmarks !== undefined,
-        history: event.history !== undefined,
-        passwords: event.passwords !== undefined,
-        extensions: event.extensions !== undefined,
-        blocker: event.blocker !== undefined,
-        settings: event.settings !== undefined,
-        pending_password: event.pending_password !== undefined,
-      };
-      if (scope.profiles) state.profiles = event.profiles || [];
-      if (scope.tabs) state.tabs = event.tabs || [];
-      if (scope.active_profile_id) state.active_profile_id = event.active_profile_id || '';
-      if (scope.active_tab_id) state.active_tab_id = event.active_tab_id || null;
-      if (scope.bookmarks) state.bookmarks = event.bookmarks || [];
-      if (scope.history) state.history = event.history || [];
-      if (scope.passwords) state.passwords = event.passwords || [];
-      if (scope.extensions) state.extensions = event.extensions || [];
-      if (scope.blocker) state.blocker = event.blocker || state.blocker;
-      if (scope.settings) state.settings = event.settings || state.settings;
-      if (scope.pending_password) state.pending_password = event.pending_password || null;
-      renderAll(scope);
+      if (event.profiles !== undefined) state.profiles = event.profiles || [];
+      if (event.tabs !== undefined) state.tabs = event.tabs || [];
+      if (event.active_profile_id !== undefined) state.active_profile_id = event.active_profile_id || '';
+      if (event.active_tab_id !== undefined) state.active_tab_id = event.active_tab_id || null;
+      if (event.bookmarks !== undefined) state.bookmarks = event.bookmarks || [];
+      if (event.history !== undefined) state.history = event.history || [];
+      if (event.passwords !== undefined) state.passwords = event.passwords || [];
+      if (event.extensions !== undefined) state.extensions = event.extensions || [];
+      if (event.blocker !== undefined) state.blocker = event.blocker || state.blocker;
+      if (event.settings !== undefined) state.settings = event.settings || state.settings;
+      if (event.pending_password !== undefined) state.pending_password = event.pending_password || null;
+      renderAll();
     } else if (event.type === 'generated_password') {
       $('gen-pw-output').textContent = event.password;
       $('gen-banner').classList.remove('hidden');

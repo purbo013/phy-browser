@@ -148,7 +148,7 @@ pub fn tab_init_script(tab_id: &str, adblock_enabled: bool, region: &str) -> Str
     applyModernScrollbar();
   }});
   window.addEventListener('load', () => reportMeta(true));
-  setInterval(() => reportMeta(false), 3000);
+  setInterval(() => reportMeta(false), 1800);
 
   // ---- Password Capture (Chrome-style Save Password detection) ----
   let lastCapturedKey = '';

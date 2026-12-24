@@ -65,8 +65,6 @@ pub(crate) enum UserEvent {
     },
     OpenContextMenu(WebContextPayload),
     CtxIpc(String),
-    FloatIpc(String),
-    BlockerIpc(String),
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -96,8 +94,6 @@ struct BrowserApp {
     session_lru: Vec<String>,
     // Active (non-sleeping) child WebViews keyed by tab_id
     tab_webviews: HashMap<String, WebView>,
-    applied_bounds_cache: Option<(String, i32, i32, i32, i32, Vec<(i32, i32, i32, i32)>)>,
-    applied_visible_tabs: HashMap<String, bool>,
     last_sleep_check: Instant,
     last_ram_check: Instant,
     vpn_adapter_shared: Arc<RwLock<String>>,
@@ -106,12 +102,6 @@ struct BrowserApp {
     extensions: Vec<InstalledExtension>,
     blocker: BlockerEngine,
     state_dirty: bool,
-    float_wv: Option<WebView>,
-    float_ready: bool,
-    blocker_wv: Option<WebView>,
-    blocker_ready: bool,
-    float_blocker_open: bool,
-    float_shell_overlay_open: bool,
 }
 
 impl BrowserApp {
@@ -152,8 +142,6 @@ impl BrowserApp {
             web_contexts: HashMap::new(),
             session_lru: Vec::new(),
             tab_webviews: HashMap::new(),
-            applied_bounds_cache: None,
-            applied_visible_tabs: HashMap::new(),
             last_sleep_check: Instant::now(),
             last_ram_check: Instant::now() - Duration::from_secs(10),
             vpn_adapter_shared,
@@ -162,12 +150,6 @@ impl BrowserApp {
             extensions,
             blocker,
             state_dirty: false,
-            float_wv: None,
-            float_ready: false,
-            blocker_wv: None,
-            blocker_ready: false,
-            float_blocker_open: false,
-            float_shell_overlay_open: false,
         }
     }
 
@@ -319,19 +301,6 @@ impl BrowserApp {
         }
     }
 
-    fn eval_float(&self, js: &str) {
-        if self.float_ready {
-            if let Some(ref fwv) = self.float_wv {
-                let _ = fwv.evaluate_script(js);
-            }
-        }
-        if self.blocker_ready {
-            if let Some(ref bwv) = self.blocker_wv {
-                let _ = bwv.evaluate_script(js);
-            }
-        }
-    }
-
     fn push_tabs_state(&self, shell_wv: &WebView) {
         let payload = json!({
             "type": "state_sync",
@@ -343,60 +312,6 @@ impl BrowserApp {
         if let Err(e) = shell_wv.evaluate_script(&js) {
             logger::log_error("SHELL_EVAL", &format!("{e:?}"));
         }
-        self.eval_float(&js);
-    }
-
-    fn push_bookmarks_state(&self, shell_wv: &WebView) {
-        self.push_event(
-            shell_wv,
-            json!({
-                "type": "state_sync",
-                "bookmarks": self.state.bookmarks,
-            }),
-        );
-    }
-
-    fn push_history_state(&self, shell_wv: &WebView) {
-        self.push_event(
-            shell_wv,
-            json!({
-                "type": "state_sync",
-                "history": self.state.history,
-            }),
-        );
-    }
-
-    fn push_passwords_state(&self, shell_wv: &WebView) {
-        self.push_event(
-            shell_wv,
-            json!({
-                "type": "state_sync",
-                "passwords": self.passwords,
-                "pending_password": self.pending_password,
-            }),
-        );
-    }
-
-    fn push_extensions_state(&self, shell_wv: &WebView) {
-        self.push_event(
-            shell_wv,
-            json!({
-                "type": "state_sync",
-                "extensions": self.extensions,
-            }),
-        );
-    }
-
-    fn push_blocker_state(&self, shell_wv: &WebView) {
-        let payload = json!({
-            "type": "state_sync",
-            "blocker": self.blocker.config,
-        });
-        let js = format!("window.__PHY_RECEIVE__ && window.__PHY_RECEIVE__({payload});");
-        if let Err(e) = shell_wv.evaluate_script(&js) {
-            logger::log_error("SHELL_EVAL", &format!("{e:?}"));
-        }
-        self.eval_float(&js);
     }
 
     fn push_state(&self, shell_wv: &WebView) {
@@ -417,21 +332,6 @@ impl BrowserApp {
         let js = format!("window.__PHY_RECEIVE__ && window.__PHY_RECEIVE__({payload});");
         if let Err(e) = shell_wv.evaluate_script(&js) {
             logger::log_error("SHELL_EVAL", &format!("{e:?}"));
-        }
-        if self.float_ready || self.blocker_ready {
-            let fpayload = json!({
-                "type": "state_sync",
-                "profiles": self.state.profiles,
-                "tabs": self.state.tabs,
-                "active_profile_id": self.state.active_profile_id,
-                "active_tab_id": self.state.active_tab_id,
-                "settings": self.state.settings,
-                "blocker": self.blocker.config,
-                "blocker_open": self.float_blocker_open,
-                "shell_overlay_open": self.float_shell_overlay_open,
-            });
-            let fjs = format!("window.__PHY_RECEIVE__ && window.__PHY_RECEIVE__({fpayload});");
-            self.eval_float(&fjs);
         }
     }
 
@@ -752,8 +652,6 @@ impl BrowserApp {
             let _ = wv.zoom(tab.zoom_level);
             attach_webview_context_menu(&wv, tab.id.clone(), proxy.clone());
             self.tab_webviews.insert(tab.id.clone(), wv);
-            self.applied_bounds_cache = None;
-            self.applied_visible_tabs.remove(&tab.id);
             if let Some(t) = self.state.tabs.iter_mut().find(|x| x.id == tab_id) {
                 t.is_sleeping = false;
                 t.last_active_at = Utc::now().timestamp();
@@ -785,29 +683,16 @@ impl BrowserApp {
             let show = self.layout.content_visible && Some(tid.as_str()) == active_id.as_deref();
             if show {
                 if let Some((x, y, w, h)) = phys_bounds {
-                    let next_key = (tid.clone(), x, y, w, h, cutouts.clone());
-                    if self.applied_bounds_cache.as_ref() != Some(&next_key) {
-                        let hwnd_top = windows::Win32::UI::WindowsAndMessaging::HWND_TOP;
-                        apply_webview_physical_bounds(wv, x, y, w, h, Some(hwnd_top));
-                        apply_webview_region(wv, w, h, &cutouts, corner_radius);
-                        self.applied_bounds_cache = Some(next_key);
-                    }
+                    let hwnd_top = windows::Win32::UI::WindowsAndMessaging::HWND_TOP;
+                    apply_webview_physical_bounds(wv, x, y, w, h, Some(hwnd_top));
+                    apply_webview_region(wv, w, h, &cutouts, corner_radius);
                 }
-                if self.applied_visible_tabs.get(tid).copied() != Some(true) {
-                    let _ = wv.set_visible(true);
-                    let _ = wv.set_memory_usage_level(MemoryUsageLevel::Normal);
-                    self.applied_visible_tabs.insert(tid.clone(), true);
-                }
-            } else if self.applied_visible_tabs.get(tid).copied() != Some(false) {
+                let _ = wv.set_visible(true);
+                let _ = wv.set_memory_usage_level(MemoryUsageLevel::Normal);
+            } else {
                 let _ = wv.set_visible(false);
                 let _ = wv.set_memory_usage_level(MemoryUsageLevel::Low);
-                self.applied_visible_tabs.insert(tid.clone(), false);
             }
-        }
-        self.applied_visible_tabs
-            .retain(|tid, _| self.tab_webviews.contains_key(tid));
-        if !self.layout.content_visible {
-            self.applied_bounds_cache = None;
         }
     }
 
@@ -1600,7 +1485,7 @@ impl BrowserApp {
                             let _ = wv.zoom(t.zoom_level);
                         }
                     }
-                    self.push_tabs_state(shell_wv);
+                    self.push_state(shell_wv);
                 }
             }
             ShellCommand::ToggleDevtools => {
@@ -1642,7 +1527,7 @@ impl BrowserApp {
                     );
                 }
                 self.save_all();
-                self.push_bookmarks_state(shell_wv);
+                self.push_state(shell_wv);
             }
             ShellCommand::UpdateBookmark {
                 bookmark_id,
@@ -1654,12 +1539,12 @@ impl BrowserApp {
                     bm.url = url;
                 }
                 self.save_all();
-                self.push_bookmarks_state(shell_wv);
+                self.push_state(shell_wv);
             }
             ShellCommand::DeleteBookmark { bookmark_id } => {
                 self.state.bookmarks.retain(|b| b.id != bookmark_id);
                 self.save_all();
-                self.push_bookmarks_state(shell_wv);
+                self.push_state(shell_wv);
             }
             ShellCommand::ReorderBookmark {
                 bookmark_id,
@@ -1687,7 +1572,7 @@ impl BrowserApp {
                             self.state.bookmarks.insert(fallback, bm);
                         }
                         self.save_all();
-                        self.push_bookmarks_state(shell_wv);
+                        self.push_state(shell_wv);
                     }
                 }
             }
@@ -1722,12 +1607,12 @@ impl BrowserApp {
             ShellCommand::DeleteHistoryItem { history_id } => {
                 self.state.history.retain(|h| h.id != history_id);
                 self.save_all();
-                self.push_history_state(shell_wv);
+                self.push_state(shell_wv);
             }
             ShellCommand::ClearHistory => {
                 self.state.history.clear();
                 self.save_all();
-                self.push_history_state(shell_wv);
+                self.push_state(shell_wv);
             }
             ShellCommand::SavePassword {
                 id,
@@ -1770,12 +1655,12 @@ impl BrowserApp {
                 }
                 self.pending_password = None;
                 self.storage.save_passwords(&self.passwords);
-                self.push_passwords_state(shell_wv);
+                self.push_state(shell_wv);
             }
             ShellCommand::DeletePassword { password_id } => {
                 self.passwords.retain(|p| p.id != password_id);
                 self.storage.save_passwords(&self.passwords);
-                self.push_passwords_state(shell_wv);
+                self.push_state(shell_wv);
             }
             ShellCommand::AutofillPassword { password_id } => {
                 if let Some(entry) = self.passwords.iter().find(|p| p.id == password_id) {
@@ -1796,7 +1681,7 @@ impl BrowserApp {
             }
             ShellCommand::DismissPasswordPrompt => {
                 self.pending_password = None;
-                self.push_passwords_state(shell_wv);
+                self.push_state(shell_wv);
             }
             ShellCommand::SetVaultPasscode {
                 current_passcode,
@@ -1853,26 +1738,6 @@ impl BrowserApp {
                         json!({ "type": "vault_passcode_error", "message": "Passcode salah! Coba lagi." }),
                     );
                 }
-            }
-            ShellCommand::SetFloatState {
-                blocker_open,
-                shell_overlay_open,
-                floating_opacity,
-            } => {
-                self.float_blocker_open = blocker_open;
-                self.float_shell_overlay_open = shell_overlay_open;
-                if let Some(op) = floating_opacity {
-                    self.state.settings.floating_opacity = op.clamp(40, 100);
-                }
-                let fpayload = json!({
-                    "type": "float_sync",
-                    "blocker_open": self.float_blocker_open,
-                    "shell_overlay_open": self.float_shell_overlay_open,
-                    "floating_opacity": self.state.settings.floating_opacity,
-                });
-                self.eval_float(&format!(
-                    "window.__PHY_RECEIVE__ && window.__PHY_RECEIVE__({fpayload});"
-                ));
             }
             ShellCommand::UpdateSettings { mut settings } => {
                 let region_changed = self.state.settings.region != settings.region;
@@ -2033,7 +1898,7 @@ impl BrowserApp {
                     ext.enabled = !ext.enabled;
                 }
                 save_extensions(self.storage.base_dir(), &self.extensions);
-                self.push_extensions_state(shell_wv);
+                self.push_state(shell_wv);
             }
             ShellCommand::ExtReload { ext_id } => {
                 if let Some(ext) = self.extensions.iter_mut().find(|e| e.id == ext_id) {
@@ -2047,7 +1912,7 @@ impl BrowserApp {
                                 ext.popup_path = fresh.popup_path;
                                 ext.script_count = fresh.script_count;
                                 save_extensions(self.storage.base_dir(), &self.extensions);
-                                self.push_extensions_state(shell_wv);
+                                self.push_state(shell_wv);
                                 self.push_event(
                                     shell_wv,
                                     json!({ "type": "toast", "message": "Extension di-reload dari folder! Refresh tab web." }),
@@ -2063,7 +1928,7 @@ impl BrowserApp {
             ShellCommand::ExtRemove { ext_id } => {
                 self.extensions.retain(|e| e.id != ext_id);
                 save_extensions(self.storage.base_dir(), &self.extensions);
-                self.push_extensions_state(shell_wv);
+                self.push_state(shell_wv);
             }
             ShellCommand::ExtOpenPopup { ext_id } => {
                 if let Some(ext) = self.extensions.iter().find(|e| e.id == ext_id).cloned() {
@@ -2081,7 +1946,7 @@ impl BrowserApp {
                     let _ = self.sweep_open_tabs_against_blocker(window, proxy, shell_wv);
                 }
                 self.blocker.save(self.storage.base_dir());
-                self.push_blocker_state(shell_wv);
+                self.push_state(shell_wv);
             }
             ShellCommand::BlockerToggleProfile { profile_id } => {
                 let mut turned_on = false;
@@ -2102,7 +1967,7 @@ impl BrowserApp {
                     "domain".to_string()
                 };
                 self.blocker.save(self.storage.base_dir());
-                self.push_blocker_state(shell_wv);
+                self.push_state(shell_wv);
             }
             ShellCommand::BlockerBlockUrl {
                 url,
@@ -2112,24 +1977,23 @@ impl BrowserApp {
                 self.blocker.add_block(&url, &mode);
                 if let Some(tid) = close_tab_id {
                     self.close_tab(window, proxy, &tid);
-                    self.push_tabs_state(shell_wv);
                 } else {
                     let _ = self.sweep_open_tabs_against_blocker(window, proxy, shell_wv);
                 }
                 self.blocker.save(self.storage.base_dir());
-                self.push_blocker_state(shell_wv);
+                self.push_state(shell_wv);
             }
             ShellCommand::BlockerAllowUrl { url } => {
                 self.blocker.add_whitelist(&url);
                 self.blocker.sanitize_pending();
                 self.blocker.save(self.storage.base_dir());
-                self.push_blocker_state(shell_wv);
+                self.push_state(shell_wv);
             }
             ShellCommand::BlockerAddKeyword { keyword } => {
                 if self.blocker.add_keyword(&keyword) {
                     let _ = self.sweep_open_tabs_against_blocker(window, proxy, shell_wv);
                     self.blocker.save(self.storage.base_dir());
-                    self.push_blocker_state(shell_wv);
+                    self.push_state(shell_wv);
                 }
             }
             ShellCommand::BlockerRemoveEntry {
@@ -2140,17 +2004,17 @@ impl BrowserApp {
                 self.blocker
                     .remove_entry(&list_type, &value, mode.as_deref());
                 self.blocker.save(self.storage.base_dir());
-                self.push_blocker_state(shell_wv);
+                self.push_state(shell_wv);
             }
             ShellCommand::BlockerDismissPending { url } => {
                 self.blocker.dismiss_pending(&url);
                 self.blocker.save(self.storage.base_dir());
-                self.push_blocker_state(shell_wv);
+                self.push_state(shell_wv);
             }
             ShellCommand::BlockerClearPending => {
                 self.blocker.clear_pending();
                 self.blocker.save(self.storage.base_dir());
-                self.push_blocker_state(shell_wv);
+                self.push_state(shell_wv);
             }
             ShellCommand::BlockerBlockActiveTab => {
                 let active_tab = self
@@ -2215,16 +2079,15 @@ impl BrowserApp {
                 }
                 if let Some(pid) = profile_id_for_hist {
                     self.record_history(&pid, title, url);
-                    self.mark_dirty();
+                    self.save_all();
                     if self.enforce_blocker_for_tab(window, proxy, shell_wv, tab_id, url) {
-                        self.push_tabs_state(shell_wv);
-                        self.push_blocker_state(shell_wv);
+                        self.push_state(shell_wv);
                         return;
                     }
-                    self.push_tabs_state(shell_wv);
-                    self.push_history_state(shell_wv);
-                } else if changed {
-                    self.push_tabs_state(shell_wv);
+                    changed = true;
+                }
+                if changed {
+                    self.push_state(shell_wv);
                 }
             }
             "password_capture" => {
@@ -2553,168 +2416,6 @@ fn build_shell_html() -> String {
         .replace("__PHY_ICON_URI__", &icon_uri)
 }
 
-fn build_float_html(mode: &str) -> String {
-    let html = include_str!("ui/float_overlay.html");
-    let css = include_str!("ui/styles.css");
-    let icon_png = include_bytes!("../assets/icon_64.png");
-    let icon_uri = format!("data:image/png;base64,{}", B64.encode(icon_png));
-
-    html.replace("/*__PHY_CSS__*/", css)
-        .replace("__PHY_ICON_URI__", &icon_uri)
-        .replace("__PHY_FLOAT_MODE__", mode)
-}
-
-fn position_overlay_window(
-    win: &Window,
-    wv_opt: Option<&WebView>,
-    screen_x: i32,
-    screen_y: i32,
-    w: i32,
-    h: i32,
-) {
-    use windows::Win32::Foundation::{HWND, RECT};
-    use windows::Win32::UI::WindowsAndMessaging::{
-        SetWindowPos, ShowWindow, HWND_TOP, SWP_NOACTIVATE, SW_SHOWNOACTIVATE,
-    };
-
-    let hwnd = HWND(win.hwnd() as _);
-    let pw = w.max(1);
-    let ph = h.max(1);
-    unsafe {
-        let _ = SetWindowPos(hwnd, HWND_TOP, screen_x, screen_y, pw, ph, SWP_NOACTIVATE);
-        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-    }
-    if let Some(wv) = wv_opt {
-        let controller = wv.controller();
-        unsafe {
-            let _ = controller.SetBounds(RECT {
-                left: 0,
-                top: 0,
-                right: pw,
-                bottom: ph,
-            });
-            let _ = controller.NotifyParentWindowPositionChanged();
-        }
-    }
-}
-
-fn sync_float_window_geometry(
-    main_window: &Window,
-    float_window: &Window,
-    blocker_window: &Window,
-    app: &BrowserApp,
-) {
-    use windows::Win32::Foundation::{HWND, POINT};
-    use windows::Win32::Graphics::Gdi::ClientToScreen;
-    use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE};
-
-    let float_hwnd = HWND(float_window.hwnd() as _);
-    let blocker_hwnd = HWND(blocker_window.hwnd() as _);
-    let can_show = !main_window.is_minimized() && main_window.is_visible();
-    let (cw, ch) = window_client_physical_size(main_window);
-    if !can_show || cw <= 0 || ch <= 0 {
-        unsafe {
-            let _ = ShowWindow(float_hwnd, SW_HIDE);
-            let _ = ShowWindow(blocker_hwnd, SW_HIDE);
-        }
-        return;
-    }
-
-    let main_hwnd = HWND(main_window.hwnd() as _);
-    let mut pt = POINT { x: 0, y: 0 };
-    unsafe {
-        if !ClientToScreen(main_hwnd, &mut pt).as_bool() {
-            return;
-        }
-    }
-    let scale = main_window.scale_factor().max(0.5);
-
-    let show_sidebar = app.float_ready
-        && !app.float_shell_overlay_open
-        && app.state.settings.sidebar_floating
-        && !app.state.settings.sidebar_collapsed
-        && app.state.settings.tab_layout != "horizontal";
-    if show_sidebar {
-        let sx = pt.x + (64.0 * scale).round() as i32;
-        let sy = pt.y + (58.0 * scale).round() as i32;
-        let sw = (232.0 * scale).round() as i32;
-        let sh = (ch - (68.0 * scale).round() as i32).max((180.0 * scale).round() as i32);
-        position_overlay_window(float_window, app.float_wv.as_ref(), sx, sy, sw, sh);
-    } else {
-        unsafe {
-            let _ = ShowWindow(float_hwnd, SW_HIDE);
-        }
-    }
-
-    let show_blocker = app.blocker_ready && app.float_blocker_open;
-    if show_blocker {
-        let is_horiz = app.state.settings.tab_layout == "horizontal";
-        let show_bm = app.state.settings.show_bookmarks_bar;
-        let top_log = if is_horiz {
-            if show_bm { 132.0 } else { 100.0 }
-        } else if show_bm {
-            92.0
-        } else {
-            60.0
-        };
-        let cw_log = (cw as f64) / scale;
-        let bw_log = 370.0_f64.min((cw_log - 20.0).max(220.0));
-        let bx = pt.x + cw - ((bw_log + 10.0) * scale).round() as i32;
-        let by = pt.y + (top_log * scale).round() as i32;
-        let bw = (bw_log * scale).round() as i32;
-        let bh = (ch - ((top_log + 10.0) * scale).round() as i32).max((220.0 * scale).round() as i32);
-        position_overlay_window(blocker_window, app.blocker_wv.as_ref(), bx, by, bw, bh);
-    } else {
-        unsafe {
-            let _ = ShowWindow(blocker_hwnd, SW_HIDE);
-        }
-    }
-}
-
-fn ensure_float_webview(
-    app: &mut BrowserApp,
-    shell_context: &mut WebContext,
-    float_window: &Window,
-    blocker_window: &Window,
-    proxy: &EventLoopProxy<UserEvent>,
-) {
-    if app.float_wv.is_none()
-        && app.state.settings.sidebar_floating
-        && !app.state.settings.sidebar_collapsed
-        && app.state.settings.tab_layout != "horizontal"
-    {
-        let float_html = build_float_html("sidebar");
-        let float_proxy = proxy.clone();
-        match WebViewBuilder::with_web_context(shell_context)
-            .with_html(&float_html)
-            .with_transparent(true)
-            .with_ipc_handler(move |req| {
-                let _ = float_proxy.send_event(UserEvent::FloatIpc(req.body().to_string()));
-            })
-            .build(float_window)
-        {
-            Ok(wv) => app.float_wv = Some(wv),
-            Err(e) => logger::log_error("FLOAT_WEBVIEW", &format!("{e:?}")),
-        }
-    }
-
-    if app.blocker_wv.is_none() && app.float_blocker_open {
-        let blocker_html = build_float_html("blocker");
-        let blocker_proxy = proxy.clone();
-        match WebViewBuilder::with_web_context(shell_context)
-            .with_html(&blocker_html)
-            .with_transparent(true)
-            .with_ipc_handler(move |req| {
-                let _ = blocker_proxy.send_event(UserEvent::BlockerIpc(req.body().to_string()));
-            })
-            .build(blocker_window)
-        {
-            Ok(wv) => app.blocker_wv = Some(wv),
-            Err(e) => logger::log_error("BLOCKER_WEBVIEW", &format!("{e:?}")),
-        }
-    }
-}
-
 fn load_window_icon() -> Option<Icon> {
     let rgba = include_bytes!("../assets/icon_64.rgba").to_vec();
     Icon::from_rgba(rgba, 64, 64).ok()
@@ -2777,33 +2478,11 @@ fn main() -> wry::Result<()> {
 
     let mut ctx_wv: Option<WebView> = None;
     let mut pending_ctx_payload: Option<Value> = None;
-
-    // Top-level transparent overlay windows for real alpha-blended floating sidebar & Tab Blocker
-    let float_window = WindowBuilder::new()
-        .with_decorations(false)
-        .with_transparent(true)
-        .with_visible(false)
-        .with_skip_taskbar(true)
-        .with_owner_window(window.hwnd())
-        .with_inner_size(LogicalSize::new(232.0, 720.0))
-        .build(&event_loop)
-        .expect("Failed to create floating sidebar window");
-
-    let blocker_window = WindowBuilder::new()
-        .with_decorations(false)
-        .with_transparent(true)
-        .with_visible(false)
-        .with_skip_taskbar(true)
-        .with_owner_window(window.hwnd())
-        .with_inner_size(LogicalSize::new(370.0, 700.0))
-        .build(&event_loop)
-        .expect("Failed to create floating blocker window");
-
     let mut last_state_save = Instant::now();
     let mut last_blocker_save = Instant::now();
 
     event_loop.run(move |event, _, control_flow| {
-        *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_secs(8));
+        *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_secs(4));
 
         match event {
             Event::NewEvents(StartCause::ResumeTimeReached { .. }) => {
@@ -2821,43 +2500,8 @@ fn main() -> wry::Result<()> {
             Event::UserEvent(user_ev) => match user_ev {
                 UserEvent::ShellIpc(body) => {
                     match serde_json::from_str::<ShellCommand>(&body) {
-                        Ok(cmd) => {
-                            app.handle_shell_command(cmd, &window, &shell_wv, &proxy);
-                            ensure_float_webview(&mut app, &mut shell_context, &float_window, &blocker_window, &proxy);
-                            sync_float_window_geometry(&window, &float_window, &blocker_window, &app);
-                        }
+                        Ok(cmd) => app.handle_shell_command(cmd, &window, &shell_wv, &proxy),
                         Err(e) => logger::log_error("SHELL_IPC", &format!("Invalid cmd ({e}): {body}")),
-                    }
-                }
-                UserEvent::FloatIpc(ref body) | UserEvent::BlockerIpc(ref body) => {
-                    let is_blocker = matches!(user_ev, UserEvent::BlockerIpc(_));
-                    if let Ok(val) = serde_json::from_str::<Value>(body) {
-                        let cmd = val.get("cmd").and_then(|v| v.as_str()).unwrap_or("");
-                        if cmd == "ready" {
-                            if is_blocker {
-                                app.blocker_ready = true;
-                            } else {
-                                app.float_ready = true;
-                            }
-                            app.push_state(&shell_wv);
-                            sync_float_window_geometry(&window, &float_window, &blocker_window, &app);
-                        } else if cmd == "close_blocker" {
-                            app.float_blocker_open = false;
-                            let _ = shell_wv.evaluate_script("window.__PHY_CLOSE_BLOCKER__ && window.__PHY_CLOSE_BLOCKER__();");
-                            let fpayload = json!({ "type": "float_sync", "blocker_open": false });
-                            app.eval_float(&format!("window.__PHY_RECEIVE__ && window.__PHY_RECEIVE__({fpayload});"));
-                            sync_float_window_geometry(&window, &float_window, &blocker_window, &app);
-                        } else if cmd == "open_edit_active_profile" {
-                            let _ = shell_wv.evaluate_script("document.getElementById('btn-edit-profile')?.click();");
-                        } else if cmd == "shell_cmd" {
-                            if let Some(inner) = val.get("payload") {
-                                if let Ok(sc) = serde_json::from_value::<ShellCommand>(inner.clone()) {
-                                    app.handle_shell_command(sc, &window, &shell_wv, &proxy);
-                                    ensure_float_webview(&mut app, &mut shell_context, &float_window, &blocker_window, &proxy);
-                                    sync_float_window_geometry(&window, &float_window, &blocker_window, &app);
-                                }
-                            }
-                        }
                     }
                 }
                 UserEvent::TabIpc(body) => {
@@ -3270,7 +2914,6 @@ fn main() -> wry::Result<()> {
                 if size.width > 0 && size.height > 0 {
                     on_main_window_geometry_changed(&window, &shell_wv, &mut app, &proxy);
                 }
-                sync_float_window_geometry(&window, &float_window, &blocker_window, &app);
             }
             Event::WindowEvent {
                 window_id,
@@ -3278,7 +2921,6 @@ fn main() -> wry::Result<()> {
                 ..
             } if window_id == window.id() => {
                 on_main_window_geometry_changed(&window, &shell_wv, &mut app, &proxy);
-                sync_float_window_geometry(&window, &float_window, &blocker_window, &app);
             }
             Event::WindowEvent {
                 window_id,
@@ -3286,7 +2928,6 @@ fn main() -> wry::Result<()> {
                 ..
             } if window_id == window.id() => {
                 app.notify_active_webview_moved(&shell_wv);
-                sync_float_window_geometry(&window, &float_window, &blocker_window, &app);
             }
             _ => {}
         }

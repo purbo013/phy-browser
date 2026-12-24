@@ -432,12 +432,6 @@ pub enum ShellCommand {
     UnlockVault {
         passcode: String,
     },
-    SetFloatState {
-        blocker_open: bool,
-        shell_overlay_open: bool,
-        #[serde(default)]
-        floating_opacity: Option<u32>,
-    },
     // Settings
     UpdateSettings {
         settings: BrowserSettings,
