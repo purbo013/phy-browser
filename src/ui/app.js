@@ -29,6 +29,7 @@
       max_active_profiles: 2,
       sidebar_collapsed: false,
       sidebar_floating: false,
+      profile_rail_autohide: false,
       floating_opacity: 78,
       show_bookmarks_bar: true,
       restore_session: true,
@@ -184,6 +185,13 @@
     if (vw <= 0 || vh <= 0) return;
     const rect = host.getBoundingClientRect();
     const cutouts = [];
+    const rail = $('profile-rail');
+    if (state.settings.profile_rail_autohide && rail && rail.classList.contains('rail-open')) {
+      const rw = rail.offsetWidth || 56;
+      if (rw > 0 && vh > 0) {
+        cutouts.push({ x: 0, y: 0, width: rw, height: vh, sharp: true });
+      }
+    }
     const sb = $('tab-sidebar');
     if (sb && sb.classList.contains('floating') && !sb.classList.contains('collapsed') && state.settings.tab_layout !== 'horizontal') {
       const sbRect = sb.getBoundingClientRect();
@@ -255,12 +263,16 @@
 
     // Theme & dynamic profile accent
     document.documentElement.setAttribute('data-theme', state.settings.theme || 'dark');
-    const floatPct = Math.max(40, Math.min(100, Number(state.settings.floating_opacity ?? 78)));
-    document.documentElement.style.setProperty('--floating-alpha', `${floatPct}%`);
     if (prof) {
       document.documentElement.style.setProperty('--accent', prof.color);
       document.documentElement.style.setProperty('--accent-soft', hexToRgba(prof.color, 0.16));
     }
+
+    const railAutoHide = !!state.settings.profile_rail_autohide;
+    $('app').classList.toggle('rail-autohide', railAutoHide);
+    $('profile-rail').classList.toggle('autohide', railAutoHide);
+    $('profile-rail-hotzone').classList.toggle('hidden', !railAutoHide);
+    if (!railAutoHide) $('profile-rail').classList.remove('rail-open');
 
     // Tab Layout: vertical (sidebar) vs horizontal (top strip)
     const isHorizontal = state.settings.tab_layout === 'horizontal';
@@ -1257,26 +1269,36 @@
 
     rList.innerHTML = '';
     const slice = activeItems.slice((state.blkListPage - 1) * perPage, state.blkListPage * perPage);
+    const wrap = document.createElement('div');
+    wrap.className = 'blk-table-wrap';
+    const table = document.createElement('table');
+    table.className = 'blk-table';
+    table.innerHTML = `
+      <thead>
+        <tr>
+          <th>Rule</th>
+          <th style="width:44px;text-align:center;">Hit</th>
+          <th style="width:54px;text-align:right;">Aksi</th>
+        </tr>
+      </thead>
+      <tbody></tbody>
+    `;
+    const tbody = table.querySelector('tbody');
     for (const item of slice) {
-      const card = document.createElement('div');
-      card.className = 'item-card';
+      const tr = document.createElement('tr');
       const icon = item.type === 'whitelist' ? '✅' : item.type === 'keyword' ? '🔤' : '🚫';
-      card.innerHTML = `
-        <div class="item-main">
-          <div class="item-title">
-            <span>${icon} ${escapeHtml(item.label)}</span>
-            <span class="item-tag">Deteksi: ${item.hits}x</span>
-          </div>
-        </div>
-        <div class="item-actions">
-          <button class="btn-danger-sm act-del">Hapus</button>
-        </div>
+      tr.innerHTML = `
+        <td class="blk-td-rule" title="${escapeHtml(item.label)}">${icon} ${escapeHtml(item.label)}</td>
+        <td class="blk-td-hits">${item.hits}x</td>
+        <td class="blk-td-act"><button class="btn-danger-sm act-del">Hapus</button></td>
       `;
-      card.querySelector('.act-del').onclick = () => {
+      tr.querySelector('.act-del').onclick = () => {
         send({ cmd: 'blocker_remove_entry', list_type: item.type, value: item.label, mode: item.mode });
       };
-      rList.appendChild(card);
+      tbody.appendChild(tr);
     }
+    wrap.appendChild(table);
+    rList.appendChild(wrap);
   }
 
   function renderExtensionsPanel() {
@@ -1576,9 +1598,7 @@
     $('set-theme').value = state.settings.theme || 'dark';
     $('set-tab-layout').value = state.settings.tab_layout || 'vertical';
     $('set-sidebar-floating').checked = !!state.settings.sidebar_floating;
-    const floatVal = Math.max(40, Math.min(100, Number(state.settings.floating_opacity ?? 78)));
-    $('set-floating-opacity').value = String(floatVal);
-    $('set-floating-opacity-val').textContent = `${floatVal}%`;
+    $('set-profile-rail-autohide').checked = !!state.settings.profile_rail_autohide;
     $('set-bookmarks-bar').checked = state.settings.show_bookmarks_bar !== false;
     $('set-homepage').value = state.settings.homepage || 'phy://newtab';
     const zoomStr = String(state.settings.default_zoom ?? 1);
@@ -1608,7 +1628,7 @@
       theme: $('set-theme').value,
       tab_layout: $('set-tab-layout').value,
       sidebar_floating: $('set-sidebar-floating').checked,
-      floating_opacity: Math.max(40, Math.min(100, parseInt($('set-floating-opacity').value || '78', 10))),
+      profile_rail_autohide: $('set-profile-rail-autohide').checked,
       show_bookmarks_bar: $('set-bookmarks-bar').checked,
       homepage: ($('set-homepage').value || '').trim() || 'phy://newtab',
       default_zoom: parseFloat($('set-default-zoom').value || '1') || 1.0,
@@ -2549,12 +2569,32 @@
 
   $('hist-search').oninput = renderHistory;
   $('btn-clear-history').onclick = () => { send({ cmd: 'clear_history' }); showToast('Riwayat dihapus'); };
-  $('set-floating-opacity').oninput = () => {
-    const v = Math.max(40, Math.min(100, parseInt($('set-floating-opacity').value || '78', 10)));
-    $('set-floating-opacity-val').textContent = `${v}%`;
-    document.documentElement.style.setProperty('--floating-alpha', `${v}%`);
-  };
-  ['set-theme', 'set-tab-layout', 'set-sidebar-floating', 'set-floating-opacity', 'set-bookmarks-bar', 'set-homepage', 'set-default-zoom', 'set-region', 'set-vpn-adapter', 'set-proxy', 'set-search-engine', 'set-adblock', 'set-dnt', 'set-save-pw', 'set-clear-history-exit', 'set-restore', 'set-autosleep', 'set-max-tabs', 'set-max-profiles'].forEach((id) => {
+  let railHideTimer = 0;
+  function showAutoHideRail() {
+    if (!state.settings.profile_rail_autohide) return;
+    if (railHideTimer) { clearTimeout(railHideTimer); railHideTimer = 0; }
+    const rail = $('profile-rail');
+    if (!rail.classList.contains('rail-open')) {
+      rail.classList.add('rail-open');
+      scheduleViewportLayoutSync();
+    }
+  }
+  function scheduleHideAutoHideRail() {
+    if (railHideTimer) clearTimeout(railHideTimer);
+    railHideTimer = setTimeout(() => {
+      railHideTimer = 0;
+      const rail = $('profile-rail');
+      if (rail.classList.contains('rail-open')) {
+        rail.classList.remove('rail-open');
+        scheduleViewportLayoutSync();
+      }
+    }, 180);
+  }
+  $('profile-rail-hotzone').addEventListener('mouseenter', showAutoHideRail);
+  $('profile-rail').addEventListener('mouseenter', showAutoHideRail);
+  $('profile-rail').addEventListener('mouseleave', scheduleHideAutoHideRail);
+
+  ['set-theme', 'set-tab-layout', 'set-sidebar-floating', 'set-profile-rail-autohide', 'set-bookmarks-bar', 'set-homepage', 'set-default-zoom', 'set-region', 'set-vpn-adapter', 'set-proxy', 'set-search-engine', 'set-adblock', 'set-dnt', 'set-save-pw', 'set-clear-history-exit', 'set-restore', 'set-autosleep', 'set-max-tabs', 'set-max-profiles'].forEach((id) => {
     $(id).onchange = pushSettingsUpdate;
   });
   document.querySelectorAll('[data-set-tab]').forEach((btn) => {

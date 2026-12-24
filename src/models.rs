@@ -120,6 +120,8 @@ pub struct BrowserSettings {
     pub sidebar_collapsed: bool,
     #[serde(default)]
     pub sidebar_floating: bool,
+    #[serde(default)]
+    pub profile_rail_autohide: bool,
     #[serde(default = "default_floating_opacity")]
     pub floating_opacity: u32,
     #[serde(default = "default_true")]
@@ -195,6 +197,7 @@ impl Default for BrowserSettings {
             max_active_profiles: 2,
             sidebar_collapsed: false,
             sidebar_floating: false,
+            profile_rail_autohide: false,
             floating_opacity: default_floating_opacity(),
             show_bookmarks_bar: true,
             restore_session: true,
@@ -248,6 +251,8 @@ pub struct LayoutCutout {
     pub y: f64,
     pub width: f64,
     pub height: f64,
+    #[serde(default)]
+    pub sharp: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

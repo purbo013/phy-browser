@@ -9,6 +9,7 @@
 </head>
 <body>
   <div id="app" class="app-shell">
+    <div class="rail-hotzone hidden" id="profile-rail-hotzone" title="Arahkan kursor ke tepi kiri untuk menampilkan daftar profil"></div>
     <!-- Far-Left Profile/Workspace Rail (Shift-style) -->
     <aside class="profile-rail" id="profile-rail">
       <div class="brand-logo" title="PhyBrowser — Multi-Account Rust Browser" id="btn-home-logo">
@@ -565,13 +566,10 @@
                   </div>
                   <div class="setting-row">
                     <div>
-                      <div class="setting-title">Transparansi Panel Melayang</div>
-                      <div class="setting-desc">Atur tingkat opasitas sidebar melayang &amp; Tab Blocker (40% – 100%)</div>
+                      <div class="setting-title">Sembunyikan Otomatis List Profil (Auto-Hide)</div>
+                      <div class="setting-desc">Sembunyikan bilah profil di sisi kiri dan munculkan otomatis saat kursor diarahkan ke tepi kiri</div>
                     </div>
-                    <div style="display:flex;align-items:center;gap:10px;">
-                      <input type="range" id="set-floating-opacity" min="40" max="100" step="2" style="width:130px;accent-color:var(--accent);cursor:pointer;" />
-                      <span id="set-floating-opacity-val" class="item-tag" style="min-width:44px;text-align:center;">78%</span>
-                    </div>
+                    <label class="switch"><input type="checkbox" id="set-profile-rail-autohide" /><span class="slider"></span></label>
                   </div>
                   <div class="setting-row">
                     <div>

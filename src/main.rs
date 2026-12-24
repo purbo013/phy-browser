@@ -427,7 +427,7 @@ impl BrowserApp {
         window: &Window,
         tab_x: i32,
         tab_y: i32,
-    ) -> Vec<(i32, i32, i32, i32)> {
+    ) -> Vec<(i32, i32, i32, i32, bool)> {
         if self.layout.cutouts.is_empty() {
             return Vec::new();
         }
@@ -448,7 +448,7 @@ impl BrowserApp {
                 let right = ((c.x + c.width) * sx).round() as i32 - tab_x;
                 let bottom = ((c.y + c.height) * sy).round() as i32 - tab_y;
                 if right > left && bottom > top {
-                    Some((left, top, right, bottom))
+                    Some((left, top, right, bottom, c.sharp))
                 } else {
                     None
                 }
@@ -2348,7 +2348,7 @@ fn apply_webview_region(
     wv: &WebView,
     width: i32,
     height: i32,
-    cutouts: &[(i32, i32, i32, i32)],
+    cutouts: &[(i32, i32, i32, i32, bool)],
     corner_radius: i32,
 ) {
     use windows::Win32::Foundation::HWND;
@@ -2373,13 +2373,13 @@ fn apply_webview_region(
             return;
         }
         let r = corner_radius.max(0);
-        for &(l, t, right, b) in cutouts {
+        for &(l, t, right, b, sharp) in cutouts {
             let cl = l.max(0);
             let ct = t.max(0);
             let cr = right.min(w);
             let cb = b.min(h);
             if cr > cl && cb > ct {
-                let hole = if r > 0 {
+                let hole = if !sharp && r > 0 {
                     CreateRoundRectRgn(cl, ct, cr, cb, r, r)
                 } else {
                     CreateRectRgn(cl, ct, cr, cb)
