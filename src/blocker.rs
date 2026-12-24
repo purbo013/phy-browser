@@ -1,0 +1,419 @@
+use std::collections::HashSet;
+use std::fs;
+use std::path::Path;
+
+use chrono::Utc;
+use serde::{Deserialize, Serialize};
+use url::Url;
+
+const MAX_PENDING: usize = 50;
+const MAX_LIST_SIZE: usize = 1000;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BlockEntry {
+    pub url: String,
+    #[serde(default = "default_mode_full")]
+    pub mode: String, // "domain" | "full"
+    #[serde(default)]
+    pub hits: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WhitelistEntry {
+    pub url: String,
+    #[serde(default)]
+    pub hits: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct KeywordEntry {
+    pub keyword: String,
+    #[serde(default)]
+    pub hits: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PendingEntry {
+    pub url: String,
+    pub timestamp: i64,
+    #[serde(default)]
+    pub hits: u64,
+}
+
+fn default_mode_full() -> String {
+    "full".to_string()
+}
+fn default_mode_domain() -> String {
+    "domain".to_string()
+}
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BlockerConfig {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default = "default_mode_domain")]
+    pub default_mode: String, // "domain" | "full"
+    #[serde(default)]
+    pub blocked: Vec<BlockEntry>,
+    #[serde(default)]
+    pub whitelist: Vec<WhitelistEntry>,
+    #[serde(default)]
+    pub keywords: Vec<KeywordEntry>,
+    #[serde(default)]
+    pub pending: Vec<PendingEntry>,
+}
+
+impl Default for BlockerConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            default_mode: "domain".to_string(),
+            blocked: Vec::new(),
+            whitelist: Vec::new(),
+            keywords: Vec::new(),
+            pending: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum BlockDecision {
+    Allow,
+    Blocked(String),
+    Pending,
+}
+
+pub fn is_system_url(url: &str) -> bool {
+    let s = url.trim();
+    s.is_empty()
+        || s.starts_with("phy://")
+        || s.starts_with("about:")
+        || s.starts_with("chrome://")
+        || s.starts_with("edge://")
+        || s.starts_with("devtools://")
+        || s.starts_with("file://")
+        || s.starts_with("data:")
+}
+
+pub fn normalize_url(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let candidate = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        trimmed.to_string()
+    } else {
+        format!("https://{trimmed}")
+    };
+    if let Ok(mut parsed) = Url::parse(&candidate) {
+        if let Some(host) = parsed.host_str() {
+            let lower = host.to_ascii_lowercase();
+            let _ = parsed.set_host(Some(&lower));
+        }
+        let origin = parsed.origin().ascii_serialization();
+        let path = parsed.path();
+        let query = parsed
+            .query()
+            .map(|q| format!("?{q}"))
+            .unwrap_or_default();
+        let mut norm = format!("{origin}{path}{query}");
+        if norm.ends_with('/') && path != "/" {
+            norm.pop();
+        }
+        norm
+    } else {
+        trimmed.to_ascii_lowercase().trim_end_matches('/').to_string()
+    }
+}
+
+pub fn to_domain_url(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let candidate = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        trimmed.to_string()
+    } else {
+        format!("https://{trimmed}")
+    };
+    if let Ok(mut parsed) = Url::parse(&candidate) {
+        if let Some(host) = parsed.host_str() {
+            let lower = host.to_ascii_lowercase();
+            let _ = parsed.set_host(Some(&lower));
+        }
+        parsed.origin().ascii_serialization()
+    } else {
+        trimmed.to_ascii_lowercase()
+    }
+}
+
+pub fn normalize_keyword(kw: &str) -> String {
+    kw.trim().to_ascii_lowercase()
+}
+
+pub struct BlockerEngine {
+    pub config: BlockerConfig,
+}
+
+impl BlockerEngine {
+    pub fn load(base_dir: &Path) -> Self {
+        let path = base_dir.join("blocker.json");
+        let config = fs::read_to_string(&path)
+            .ok()
+            .and_then(|raw| serde_json::from_str::<BlockerConfig>(&raw).ok())
+            .unwrap_or_default();
+        Self { config }
+    }
+
+    pub fn save(&self, base_dir: &Path) {
+        let path = base_dir.join("blocker.json");
+        if let Ok(json) = serde_json::to_string_pretty(&self.config) {
+            let tmp = path.with_extension("tmp");
+            if fs::write(&tmp, &json).is_ok() {
+                if fs::rename(&tmp, &path).is_err() {
+                    let _ = fs::write(&path, &json);
+                    let _ = fs::remove_file(&tmp);
+                }
+            }
+        }
+    }
+
+    /// Evaluates a URL using the exact Tab Blocker priority order:
+    /// 1. System URLs -> Allow
+    /// 2. Keyword match -> Blocked (overrides whitelist!)
+    /// 3. Whitelist domain -> Allow
+    /// 4. Domain or Full URL block -> Blocked
+    /// 5. Otherwise -> record in Pending (if not already there)
+    pub fn check_url(&mut self, raw_url: &str) -> BlockDecision {
+        if !self.config.enabled || is_system_url(raw_url) {
+            return BlockDecision::Allow;
+        }
+
+        let normalized = normalize_url(raw_url);
+        let domain = to_domain_url(raw_url);
+        let haystack = normalized.to_ascii_lowercase();
+
+        // 2. Keyword blocks (override whitelist)
+        let mut kw_hit: Option<String> = None;
+        for kw in &mut self.config.keywords {
+            if !kw.keyword.is_empty() && haystack.contains(&kw.keyword) {
+                kw.hits += 1;
+                if kw_hit.is_none() {
+                    kw_hit = Some(kw.keyword.clone());
+                }
+            }
+        }
+        if let Some(k) = kw_hit {
+            return BlockDecision::Blocked(format!("Kata kunci: {k}"));
+        }
+
+        // 3. Whitelist domain
+        if let Some(wl) = self.config.whitelist.iter_mut().find(|w| w.url == domain) {
+            wl.hits += 1;
+            return BlockDecision::Allow;
+        }
+
+        // 4. Domain block (or subdomain match) / Full URL block
+        if let Some(entry) = self
+            .config
+            .blocked
+            .iter_mut()
+            .find(|b| b.mode == "domain" && b.url == domain)
+        {
+            entry.hits += 1;
+            return BlockDecision::Blocked(format!("Domain: {}", entry.url));
+        }
+        if let Some(entry) = self
+            .config
+            .blocked
+            .iter_mut()
+            .find(|b| b.mode != "domain" && b.url == normalized)
+        {
+            entry.hits += 1;
+            return BlockDecision::Blocked(format!("URL: {}", entry.url));
+        }
+
+        // 5. Record in Pending ("Tab Baru Terdeteksi")
+        let now = Utc::now().timestamp_millis();
+        if let Some(pos) = self.config.pending.iter().position(|p| p.url == normalized) {
+            let mut item = self.config.pending.remove(pos);
+            item.hits += 1;
+            item.timestamp = now;
+            self.config.pending.insert(0, item);
+        } else {
+            self.config.pending.insert(
+                0,
+                PendingEntry {
+                    url: normalized,
+                    timestamp: now,
+                    hits: 1,
+                },
+            );
+            if self.config.pending.len() > MAX_PENDING {
+                self.config.pending.truncate(MAX_PENDING);
+            }
+        }
+
+        BlockDecision::Pending
+    }
+
+    pub fn add_block(&mut self, raw_url: &str, mode: &str) -> bool {
+        if is_system_url(raw_url) {
+            return false;
+        }
+        let target = if mode == "domain" {
+            to_domain_url(raw_url)
+        } else {
+            normalize_url(raw_url)
+        };
+        let norm_mode = if mode == "domain" { "domain" } else { "full" };
+
+        // Remove from whitelist if blocking domain
+        if norm_mode == "domain" {
+            self.config.whitelist.retain(|w| w.url != target);
+        }
+        // Remove matching items from pending
+        self.config.pending.retain(|p| {
+            if norm_mode == "domain" {
+                to_domain_url(&p.url) != target
+            } else {
+                p.url != target
+            }
+        });
+
+        if self
+            .config
+            .blocked
+            .iter()
+            .any(|b| b.url == target && b.mode == norm_mode)
+        {
+            return false;
+        }
+        if self.config.blocked.len() >= MAX_LIST_SIZE {
+            self.config.blocked.pop();
+        }
+        self.config.blocked.insert(
+            0,
+            BlockEntry {
+                url: target,
+                mode: norm_mode.to_string(),
+                hits: 0,
+            },
+        );
+        true
+    }
+
+    pub fn add_whitelist(&mut self, raw_url: &str) -> bool {
+        if is_system_url(raw_url) {
+            return false;
+        }
+        let domain = to_domain_url(raw_url);
+        // Remove domain block & pending items for this domain
+        self.config
+            .blocked
+            .retain(|b| !(b.mode == "domain" && b.url == domain));
+        self.config
+            .pending
+            .retain(|p| to_domain_url(&p.url) != domain);
+
+        if self.config.whitelist.iter().any(|w| w.url == domain) {
+            return false;
+        }
+        if self.config.whitelist.len() >= MAX_LIST_SIZE {
+            self.config.whitelist.pop();
+        }
+        self.config.whitelist.insert(
+            0,
+            WhitelistEntry {
+                url: domain,
+                hits: 0,
+            },
+        );
+        true
+    }
+
+    pub fn add_keyword(&mut self, raw_kw: &str) -> bool {
+        let kw = normalize_keyword(raw_kw);
+        if kw.is_empty() || self.config.keywords.iter().any(|k| k.keyword == kw) {
+            return false;
+        }
+        if self.config.keywords.len() >= MAX_LIST_SIZE {
+            self.config.keywords.pop();
+        }
+        self.config
+            .keywords
+            .insert(0, KeywordEntry { keyword: kw, hits: 0 });
+        true
+    }
+
+    pub fn remove_entry(&mut self, list_type: &str, value: &str, mode: Option<&str>) {
+        match list_type {
+            "blocked" => {
+                let m = mode.unwrap_or("full");
+                self.config
+                    .blocked
+                    .retain(|b| !(b.url == value && b.mode == m));
+            }
+            "whitelist" => {
+                self.config.whitelist.retain(|w| w.url != value);
+            }
+            "keyword" => {
+                self.config.keywords.retain(|k| k.keyword != value);
+            }
+            _ => {}
+        }
+    }
+
+    pub fn dismiss_pending(&mut self, url: &str) {
+        self.config.pending.retain(|p| p.url != url);
+    }
+
+    pub fn clear_pending(&mut self) {
+        self.config.pending.clear();
+    }
+
+    pub fn sanitize_pending(&mut self) {
+        let wl: HashSet<String> = self.config.whitelist.iter().map(|w| w.url.clone()).collect();
+        self.config
+            .pending
+            .retain(|p| !wl.contains(&to_domain_url(&p.url)));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_blocker_priority_rules() {
+        let mut engine = BlockerEngine {
+            config: BlockerConfig::default(),
+        };
+        assert_eq!(engine.check_url("phy://newtab"), BlockDecision::Allow);
+
+        // Whitelist youtube.com, but block keyword "shorts"
+        assert!(engine.add_whitelist("https://www.youtube.com/watch?v=123"));
+        assert!(engine.add_keyword("shorts"));
+
+        assert_eq!(
+            engine.check_url("https://www.youtube.com/watch?v=123"),
+            BlockDecision::Allow
+        );
+        assert!(matches!(
+            engine.check_url("https://www.youtube.com/shorts/abc"),
+            BlockDecision::Blocked(_)
+        ));
+
+        // Domain block
+        assert!(engine.add_block("https://facebook.com/feed", "domain"));
+        assert!(matches!(
+            engine.check_url("https://facebook.com/profile"),
+            BlockDecision::Blocked(_)
+        ));
+
+        // Unmatched URL goes to pending
+        assert_eq!(
+            engine.check_url("https://example.com/docs/"),
+            BlockDecision::Pending
+        );
+        assert_eq!(engine.config.pending.len(), 1);
+        assert_eq!(engine.config.pending[0].url, "https://example.com/docs");
+    }
+}

@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod blocker;
 mod crypto;
+mod extensions;
 mod lan_share;
 mod models;
 mod ram;
@@ -29,11 +31,16 @@ use wry::{
     WebViewExtWindows,
 };
 
+use crate::blocker::{is_system_url, BlockDecision, BlockerEngine};
 use crate::crypto::generate_strong_password;
+use crate::extensions::{
+    build_extensions_init_script, load_extensions, load_unpacked_from_folder, pick_folder_dialog,
+    save_extensions,
+};
 use crate::lan_share::{open_path_in_shell, pick_file_dialog, LanEvent, LanShareService};
 use crate::models::{
-    Bookmark, HistoryItem, PasswordEntry, PendingPasswordPrompt, PersistedState, PinnedApp,
-    Profile, ShellCommand, TabInfo, ViewportLayout,
+    Bookmark, HistoryItem, InstalledExtension, PasswordEntry, PendingPasswordPrompt,
+    PersistedState, PinnedApp, Profile, ShellCommand, TabInfo, ViewportLayout,
 };
 use crate::scripts::{build_autofill_script, tab_init_script};
 use crate::storage::Storage;
@@ -64,6 +71,8 @@ struct BrowserApp {
     vpn_adapter_shared: Arc<RwLock<String>>,
     local_proxy_port: Option<u16>,
     lan_share: LanShareService,
+    extensions: Vec<InstalledExtension>,
+    blocker: BlockerEngine,
 }
 
 impl BrowserApp {
@@ -71,6 +80,8 @@ impl BrowserApp {
         let storage = Storage::new();
         let state = storage.load_state();
         let passwords = storage.load_passwords();
+        let extensions = load_extensions(storage.base_dir());
+        let blocker = BlockerEngine::load(storage.base_dir());
         let vpn_adapter_shared = Arc::new(RwLock::new(state.settings.vpn_adapter.clone()));
         let local_proxy_port = vpn_proxy::start_local_proxy(Arc::clone(&vpn_adapter_shared)).ok();
         let lan_proxy = proxy.clone();
@@ -102,6 +113,8 @@ impl BrowserApp {
             vpn_adapter_shared,
             local_proxy_port,
             lan_share,
+            extensions,
+            blocker,
         }
     }
 
@@ -117,6 +130,64 @@ impl BrowserApp {
         } else {
             None
         }
+    }
+
+    fn enforce_blocker_for_tab(
+        &mut self,
+        window: &Window,
+        proxy: &EventLoopProxy<UserEvent>,
+        shell_wv: &WebView,
+        tab_id: &str,
+        url: &str,
+    ) -> bool {
+        if is_system_url(url) {
+            return false;
+        }
+        match self.blocker.check_url(url) {
+            BlockDecision::Blocked(reason) => {
+                self.blocker.save(self.storage.base_dir());
+                self.close_tab(window, proxy, tab_id);
+                self.push_event(
+                    shell_wv,
+                    json!({ "type": "toast", "message": format!("🚫 Tab ditutup oleh Blocker ({reason})") }),
+                );
+                true
+            }
+            BlockDecision::Pending | BlockDecision::Allow => {
+                self.blocker.save(self.storage.base_dir());
+                false
+            }
+        }
+    }
+
+    fn sweep_open_tabs_against_blocker(
+        &mut self,
+        window: &Window,
+        proxy: &EventLoopProxy<UserEvent>,
+        shell_wv: &WebView,
+    ) -> usize {
+        let candidates: Vec<(String, String)> = self
+            .state
+            .tabs
+            .iter()
+            .filter(|t| !is_system_url(&t.url))
+            .map(|t| (t.id.clone(), t.url.clone()))
+            .collect();
+        let mut closed = 0usize;
+        for (tid, url) in candidates {
+            if matches!(self.blocker.check_url(&url), BlockDecision::Blocked(_)) {
+                self.close_tab(window, proxy, &tid);
+                closed += 1;
+            }
+        }
+        self.blocker.save(self.storage.base_dir());
+        if closed > 0 {
+            self.push_event(
+                shell_wv,
+                json!({ "type": "toast", "message": format!("🚫 {closed} tab cocok aturan blokir ditutup otomatis") }),
+            );
+        }
+        closed
     }
 
     fn save_all(&self) {
@@ -135,6 +206,8 @@ impl BrowserApp {
             "passwords": self.passwords,
             "settings": self.state.settings,
             "pending_password": self.pending_password,
+            "extensions": self.extensions,
+            "blocker": self.blocker.config,
         });
         let js = format!("window.__PHY_RECEIVE__ && window.__PHY_RECEIVE__({payload});");
         let _ = shell_wv.evaluate_script(&js);
@@ -322,11 +395,16 @@ impl BrowserApp {
         }
 
         let session_dir = self.storage.session_data_dir(&session_key);
-        let init_js = tab_init_script(
+        let mut init_js = tab_init_script(
             &tab.id,
             self.state.settings.adblock_enabled,
             &self.state.settings.region,
         );
+        let ext_js = build_extensions_init_script(&self.extensions);
+        if !ext_js.is_empty() {
+            init_js.push('\n');
+            init_js.push_str(&ext_js);
+        }
         let rect = self.content_rect();
 
         let effective_proxy = self.effective_proxy_server();
@@ -862,7 +940,10 @@ impl BrowserApp {
                 isolated,
                 session_id,
             } => {
-                let _ = self.create_tab(window, proxy, profile_id, url, isolated, session_id);
+                let tid = self.create_tab(window, proxy, profile_id, url, isolated, session_id);
+                if let Some(t_url) = self.state.tabs.iter().find(|t| t.id == tid).map(|t| t.url.clone()) {
+                    let _ = self.enforce_blocker_for_tab(window, proxy, shell_wv, &tid, &t_url);
+                }
                 self.push_state(shell_wv);
             }
             ShellCommand::ActivateTab { tab_id } => {
@@ -983,6 +1064,11 @@ impl BrowserApp {
                 let resolved = self.resolve_url(&input);
                 let target_id = tab_id.or_else(|| self.state.active_tab_id.clone());
                 let Some(tid) = target_id else { return };
+
+                if self.enforce_blocker_for_tab(window, proxy, shell_wv, &tid, &resolved) {
+                    self.push_state(shell_wv);
+                    return;
+                }
 
                 let mut nav_profile_id = None;
                 if let Some(t) = self.state.tabs.iter_mut().find(|x| x.id == tid) {
@@ -1335,6 +1421,197 @@ impl BrowserApp {
                 self.lan_share.clear_items();
                 self.push_lan_state(shell_wv, false);
             }
+            ShellCommand::ExtPickUnpacked => {
+                if let Some(folder) = pick_folder_dialog(window.hwnd()) {
+                    match load_unpacked_from_folder(&folder) {
+                        Ok(ext) => {
+                            let name = ext.name.clone();
+                            self.extensions.insert(0, ext);
+                            save_extensions(self.storage.base_dir(), &self.extensions);
+                            self.push_state(shell_wv);
+                            self.push_event(
+                                shell_wv,
+                                json!({ "type": "toast", "message": format!("Extension '{name}' dipasang! Reload tab agar aktif.") }),
+                            );
+                        }
+                        Err(e) => {
+                            self.push_event(shell_wv, json!({ "type": "toast", "message": e }));
+                        }
+                    }
+                }
+            }
+            ShellCommand::ExtAddUserscript {
+                name,
+                matches,
+                custom_js,
+                custom_css,
+            } => {
+                let clean_name = if name.trim().is_empty() {
+                    "Custom Userscript".to_string()
+                } else {
+                    name.trim().to_string()
+                };
+                self.extensions.insert(
+                    0,
+                    InstalledExtension {
+                        id: Uuid::new_v4().to_string(),
+                        kind: "userscript".to_string(),
+                        name: clean_name.clone(),
+                        version: "1.0".to_string(),
+                        description: "Userscript kustom".to_string(),
+                        folder_path: String::new(),
+                        popup_path: String::new(),
+                        matches: if matches.trim().is_empty() {
+                            "*://*/*".to_string()
+                        } else {
+                            matches.trim().to_string()
+                        },
+                        custom_js,
+                        custom_css,
+                        script_count: 1,
+                        enabled: true,
+                        created_at: Utc::now().to_rfc3339(),
+                    },
+                );
+                save_extensions(self.storage.base_dir(), &self.extensions);
+                self.push_state(shell_wv);
+                self.push_event(
+                    shell_wv,
+                    json!({ "type": "toast", "message": format!("Userscript '{clean_name}' ditambahkan!") }),
+                );
+            }
+            ShellCommand::ExtToggle { ext_id } => {
+                if let Some(ext) = self.extensions.iter_mut().find(|e| e.id == ext_id) {
+                    ext.enabled = !ext.enabled;
+                }
+                save_extensions(self.storage.base_dir(), &self.extensions);
+                self.push_state(shell_wv);
+            }
+            ShellCommand::ExtReload { ext_id } => {
+                if let Some(ext) = self.extensions.iter_mut().find(|e| e.id == ext_id) {
+                    if ext.kind == "unpacked" && !ext.folder_path.is_empty() {
+                        let folder = std::path::PathBuf::from(&ext.folder_path);
+                        match load_unpacked_from_folder(&folder) {
+                            Ok(fresh) => {
+                                ext.name = fresh.name;
+                                ext.version = fresh.version;
+                                ext.description = fresh.description;
+                                ext.popup_path = fresh.popup_path;
+                                ext.script_count = fresh.script_count;
+                                save_extensions(self.storage.base_dir(), &self.extensions);
+                                self.push_state(shell_wv);
+                                self.push_event(
+                                    shell_wv,
+                                    json!({ "type": "toast", "message": "Extension di-reload dari folder! Refresh tab web." }),
+                                );
+                            }
+                            Err(e) => {
+                                self.push_event(shell_wv, json!({ "type": "toast", "message": e }));
+                            }
+                        }
+                    }
+                }
+            }
+            ShellCommand::ExtRemove { ext_id } => {
+                self.extensions.retain(|e| e.id != ext_id);
+                save_extensions(self.storage.base_dir(), &self.extensions);
+                self.push_state(shell_wv);
+            }
+            ShellCommand::ExtOpenPopup { ext_id } => {
+                if let Some(ext) = self.extensions.iter().find(|e| e.id == ext_id).cloned() {
+                    if !ext.popup_path.is_empty() {
+                        let norm = ext.popup_path.replace('\\', "/");
+                        let url = format!("file:///{norm}");
+                        let _ = self.create_tab(window, proxy, None, Some(url), None, None);
+                        self.push_state(shell_wv);
+                    }
+                }
+            }
+            ShellCommand::BlockerToggleEnabled => {
+                self.blocker.config.enabled = !self.blocker.config.enabled;
+                if self.blocker.config.enabled {
+                    let _ = self.sweep_open_tabs_against_blocker(window, proxy, shell_wv);
+                }
+                self.blocker.save(self.storage.base_dir());
+                self.push_state(shell_wv);
+            }
+            ShellCommand::BlockerSetDefaultMode { mode } => {
+                self.blocker.config.default_mode = if mode == "full" {
+                    "full".to_string()
+                } else {
+                    "domain".to_string()
+                };
+                self.blocker.save(self.storage.base_dir());
+                self.push_state(shell_wv);
+            }
+            ShellCommand::BlockerBlockUrl {
+                url,
+                mode,
+                close_tab_id,
+            } => {
+                self.blocker.add_block(&url, &mode);
+                if let Some(tid) = close_tab_id {
+                    self.close_tab(window, proxy, &tid);
+                } else {
+                    let _ = self.sweep_open_tabs_against_blocker(window, proxy, shell_wv);
+                }
+                self.blocker.save(self.storage.base_dir());
+                self.push_state(shell_wv);
+            }
+            ShellCommand::BlockerAllowUrl { url } => {
+                self.blocker.add_whitelist(&url);
+                self.blocker.sanitize_pending();
+                self.blocker.save(self.storage.base_dir());
+                self.push_state(shell_wv);
+            }
+            ShellCommand::BlockerAddKeyword { keyword } => {
+                if self.blocker.add_keyword(&keyword) {
+                    let _ = self.sweep_open_tabs_against_blocker(window, proxy, shell_wv);
+                    self.blocker.save(self.storage.base_dir());
+                    self.push_state(shell_wv);
+                }
+            }
+            ShellCommand::BlockerRemoveEntry {
+                list_type,
+                value,
+                mode,
+            } => {
+                self.blocker
+                    .remove_entry(&list_type, &value, mode.as_deref());
+                self.blocker.save(self.storage.base_dir());
+                self.push_state(shell_wv);
+            }
+            ShellCommand::BlockerDismissPending { url } => {
+                self.blocker.dismiss_pending(&url);
+                self.blocker.save(self.storage.base_dir());
+                self.push_state(shell_wv);
+            }
+            ShellCommand::BlockerClearPending => {
+                self.blocker.clear_pending();
+                self.blocker.save(self.storage.base_dir());
+                self.push_state(shell_wv);
+            }
+            ShellCommand::BlockerBlockActiveTab => {
+                let active_tab = self
+                    .state
+                    .active_tab_id
+                    .as_ref()
+                    .and_then(|aid| self.state.tabs.iter().find(|t| &t.id == aid))
+                    .cloned();
+                if let Some(tab) = active_tab {
+                    if !is_system_url(&tab.url) {
+                        let mode = self.blocker.config.default_mode.clone();
+                        self.blocker.add_block(&tab.url, &mode);
+                        self.blocker.save(self.storage.base_dir());
+                        self.close_tab(window, proxy, &tab.id);
+                        self.push_state(shell_wv);
+                        self.push_event(
+                            shell_wv,
+                            json!({ "type": "toast", "message": "🚫 Halaman diblokir & tab ditutup!" }),
+                        );
+                    }
+                }
+            }
         }
     }
 
@@ -1378,6 +1655,11 @@ impl BrowserApp {
                 if let Some(pid) = profile_id_for_hist {
                     self.record_history(&pid, title, url);
                     self.save_all();
+                    if self.enforce_blocker_for_tab(window, proxy, shell_wv, tab_id, url) {
+                        self.push_state(shell_wv);
+                        return;
+                    }
+                    changed = true;
                 }
                 if changed {
                     self.push_state(shell_wv);

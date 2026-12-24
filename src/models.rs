@@ -398,6 +398,78 @@ pub enum ShellCommand {
         item_id: String,
     },
     LanClearItems,
+    // Extensions & Userscripts
+    ExtPickUnpacked,
+    ExtAddUserscript {
+        name: String,
+        matches: String,
+        custom_js: String,
+        custom_css: String,
+    },
+    ExtToggle {
+        ext_id: String,
+    },
+    ExtReload {
+        ext_id: String,
+    },
+    ExtRemove {
+        ext_id: String,
+    },
+    ExtOpenPopup {
+        ext_id: String,
+    },
+    // Native Tab Blocker (integrated from extention-bloker)
+    BlockerToggleEnabled,
+    BlockerSetDefaultMode {
+        mode: String,
+    },
+    BlockerBlockUrl {
+        url: String,
+        mode: String,
+        close_tab_id: Option<String>,
+    },
+    BlockerAllowUrl {
+        url: String,
+    },
+    BlockerAddKeyword {
+        keyword: String,
+    },
+    BlockerRemoveEntry {
+        list_type: String,
+        value: String,
+        mode: Option<String>,
+    },
+    BlockerDismissPending {
+        url: String,
+    },
+    BlockerClearPending,
+    BlockerBlockActiveTab,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InstalledExtension {
+    pub id: String,
+    pub kind: String, // "unpacked" | "userscript"
+    pub name: String,
+    #[serde(default)]
+    pub version: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub folder_path: String,
+    #[serde(default)]
+    pub popup_path: String,
+    #[serde(default)]
+    pub matches: String,
+    #[serde(default)]
+    pub custom_js: String,
+    #[serde(default)]
+    pub custom_css: String,
+    #[serde(default)]
+    pub script_count: usize,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    pub created_at: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -22,6 +22,12 @@
 
       <div class="rail-spacer"></div>
 
+      <button class="rail-btn" id="btn-open-blocker" title="Tab Blocker — Blokir Domain, URL & Kata Kunci">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><line x1="5.6" y1="5.6" x2="18.4" y2="18.4"/></svg>
+      </button>
+      <button class="rail-btn" id="btn-open-ext" title="Extensions & Userscripts (Load Unpacked)">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M19.439 7.85c-.049.322.059.648.289.878l1.568 1.568c.47.47.706 1.087.706 1.704s-.235 1.233-.706 1.704l-1.611 1.611a.98.98 0 0 1-.837.276c-.47-.07-.802-.48-.968-.925a2.501 2.501 0 1 0-3.214 3.214c.446.166.855.497.925.968a.979.979 0 0 1-.276.837l-1.61 1.61a2.404 2.404 0 0 1-1.705.707 2.402 2.402 0 0 1-1.704-.706l-1.568-1.568a1.026 1.026 0 0 0-.877-.29c-.493.074-.84.504-1.02.968a2.5 2.5 0 1 1-3.237-3.237c.464-.18.894-.527.967-1.02a1.026 1.026 0 0 0-.289-.877l-1.568-1.568A2.402 2.402 0 0 1 1.998 12c0-.617.236-1.234.706-1.704L4.23 8.77c.24-.24.581-.353.917-.303.515.077.877.528 1.073 1.01a2.5 2.5 0 1 0 3.259-3.259c-.482-.196-.933-.558-1.01-1.073-.05-.336.062-.676.303-.917l1.525-1.525A2.402 2.402 0 0 1 12 1.998c.617 0 1.234.236 1.704.706l1.568 1.568c.23.23.556.338.877.29.493-.074.84-.504 1.02-.968a2.5 2.5 0 1 1 3.237 3.237c-.464.18-.894.527-.967 1.02Z"/></svg>
+      </button>
       <button class="rail-btn" id="btn-open-lan" title="LAN Share — Kirim Note, Gambar, Video & File (1 Jaringan)" style="position:relative">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2L11 13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
         <span class="rail-unread-dot hidden" id="lan-unread-dot"></span>
@@ -153,6 +159,9 @@
           </button>
           <button class="nav-btn" id="btn-adblock-toggle" title="Ad-Blocker Aktif">
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          </button>
+          <button class="nav-btn blocker-quick-btn" id="btn-quick-block" title="Blokir &amp; Tutup Halaman Aktif (Tab Blocker)">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><line x1="5.6" y1="5.6" x2="18.4" y2="18.4"/></svg>
           </button>
           <button class="nav-btn" id="btn-zoom-out" title="Perkecil">−</button>
           <button class="nav-btn zoom-label" id="btn-zoom-reset" title="Reset Zoom">100%</button>
@@ -401,6 +410,99 @@
           </div>
         </section>
 
+        <!-- 4c. Extensions & Userscripts View -->
+        <section class="internal-view hidden" id="view-ext">
+          <div class="panel-container">
+            <div class="panel-header">
+              <div>
+                <h2>🧩 Extensions &amp; Userscripts</h2>
+                <p class="panel-sub">Pasang extension buatan sendiri (Unpacked folder <code>manifest.json</code>) atau script JS/CSS kustom</p>
+              </div>
+              <div class="panel-header-actions">
+                <button class="btn-primary" id="btn-ext-load-unpacked">📂 Load Unpacked</button>
+                <button class="btn-ghost" id="btn-ext-add-us">+ Userscript</button>
+                <button class="btn-close-panel" data-close-overlay>✕</button>
+              </div>
+            </div>
+
+            <div class="add-pw-form hidden" id="ext-us-form">
+              <div class="form-grid">
+                <input type="text" id="ext-us-name" placeholder="Nama Script (misal: Auto Dark / Helper)" />
+                <input type="text" id="ext-us-matches" placeholder="URL Pattern (misal: *://*/* atau *://*.google.com/*)" value="*://*/*" />
+              </div>
+              <textarea id="ext-us-js" class="lan-textarea" rows="3" placeholder="JavaScript kustom (opsional)..."></textarea>
+              <textarea id="ext-us-css" class="lan-textarea" rows="2" placeholder="CSS kustom (opsional)..."></textarea>
+              <div class="form-actions">
+                <button class="btn-ghost-sm" id="ext-us-cancel">Batal</button>
+                <button class="btn-primary-sm" id="ext-us-save">Simpan Userscript</button>
+              </div>
+            </div>
+
+            <div class="cards-list" id="ext-list"></div>
+          </div>
+        </section>
+
+        <!-- 4d. Native Tab Blocker View (Integrated from extention-bloker) -->
+        <section class="internal-view hidden" id="view-blocker">
+          <div class="panel-container">
+            <div class="panel-header">
+              <div>
+                <h2>🚫 Tab Blocker</h2>
+                <p class="panel-sub">Blokir &amp; tutup tab otomatis berdasarkan Domain, URL Penuh, atau Kata Kunci (Native Rust — 0 ms delay)</p>
+              </div>
+              <div class="panel-header-actions">
+                <select id="blk-default-mode" class="panel-select" title="Mode default tombol blokir cepat">
+                  <option value="domain">Mode Cepat: Domain</option>
+                  <option value="full">Mode Cepat: Full URL</option>
+                </select>
+                <label class="switch" title="Aktifkan / Nonaktifkan Tab Blocker">
+                  <input type="checkbox" id="blk-enabled-toggle" checked />
+                  <span class="slider"></span>
+                </label>
+                <button class="btn-close-panel" data-close-overlay>✕</button>
+              </div>
+            </div>
+
+            <!-- Pending Detected Tabs -->
+            <div class="blk-box">
+              <div class="blk-box-head">
+                <div class="blk-box-title">
+                  <span>Tab Baru Terdeteksi</span>
+                  <span class="item-tag" id="blk-pending-count">0</span>
+                </div>
+                <div class="blk-pager">
+                  <button class="btn-ghost-sm" id="blk-pend-prev">‹</button>
+                  <span id="blk-pend-page" class="blk-page-lbl">1/1</span>
+                  <button class="btn-ghost-sm" id="blk-pend-next">›</button>
+                  <button class="btn-ghost-sm" id="blk-pend-clear">Bersihkan</button>
+                </div>
+              </div>
+              <div class="blk-pending-list" id="blk-pending-list"></div>
+            </div>
+
+            <!-- Rule Tabs: Domain / URL / Kata / Allow -->
+            <div class="blk-tabs-bar">
+              <button class="blk-tab-btn active" data-blk-tab="domain">Domain (<span id="blk-cnt-domain">0</span>)</button>
+              <button class="blk-tab-btn" data-blk-tab="full">URL (<span id="blk-cnt-full">0</span>)</button>
+              <button class="blk-tab-btn" data-blk-tab="keyword">Kata (<span id="blk-cnt-keyword">0</span>)</button>
+              <button class="blk-tab-btn" data-blk-tab="whitelist">Allow (<span id="blk-cnt-whitelist">0</span>)</button>
+              <div style="flex:1"></div>
+              <div class="blk-pager">
+                <button class="btn-ghost-sm" id="blk-list-prev">‹</button>
+                <span id="blk-list-page" class="blk-page-lbl">1/1</span>
+                <button class="btn-ghost-sm" id="blk-list-next">›</button>
+              </div>
+            </div>
+
+            <div class="panel-toolbar">
+              <input type="text" id="blk-add-input" class="panel-search" placeholder="Tambah domain, URL, atau kata kunci (lalu Enter)..." />
+              <button class="btn-primary" id="blk-add-btn">+ Tambah</button>
+            </div>
+
+            <div class="cards-list" id="blk-rules-list"></div>
+          </div>
+        </section>
+
         <!-- 5. Settings View -->
         <section class="internal-view hidden" id="view-settings">
           <div class="panel-container">
@@ -620,6 +722,31 @@
               <div style="flex:1"></div>
               <button class="btn-ghost" data-close-overlay>Batal</button>
               <button class="btn-danger-solid" id="dpm-confirm-btn" disabled>Musnahkan Profil</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 10. Confirm Switch Profile Modal -->
+        <section class="internal-view modal-backdrop hidden" id="view-switch-profile-modal">
+          <div class="modal-card">
+            <div class="panel-header">
+              <h3>🔄 Pindah Profil Akun?</h3>
+              <button class="btn-close-panel" data-close-overlay>✕</button>
+            </div>
+            <div class="modal-body">
+              <div class="switch-preview">
+                <div class="switch-chip" id="spm-from-chip"></div>
+                <span class="switch-arrow">→</span>
+                <div class="switch-chip target" id="spm-to-chip"></div>
+              </div>
+              <p class="panel-sub" style="text-align:center;margin-top:4px">
+                Sesi &amp; tab profil <strong id="spm-target-name"></strong> akan dibuka. Tab profil sebelumnya tetap tersimpan aman.
+              </p>
+            </div>
+            <div class="modal-footer">
+              <div style="flex:1"></div>
+              <button class="btn-ghost" data-close-overlay>Batal</button>
+              <button class="btn-primary" id="spm-confirm-btn">Ya, Pindah Profil</button>
             </div>
           </div>
         </section>

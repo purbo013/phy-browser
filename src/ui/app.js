@@ -7,6 +7,18 @@
     bookmarks: [],
     history: [],
     passwords: [],
+    extensions: [],
+    blocker: {
+      enabled: true,
+      default_mode: 'domain',
+      blocked: [],
+      whitelist: [],
+      keywords: [],
+      pending: [],
+    },
+    blkTab: 'domain',
+    blkPendPage: 1,
+    blkListPage: 1,
     settings: {
       theme: 'dark',
       tab_layout: 'vertical',
@@ -29,6 +41,7 @@
     overlay: null, // null | 'vault' | 'bookmarks' | 'history' | 'settings' | 'profile-modal' | 'cmd-palette'
     editingProfileId: null,
     deletingProfileId: null,
+    switchingProfileId: null,
     draggingProfileId: null,
     editingPasswordId: null,
     editingBookmarkId: null,
@@ -237,8 +250,11 @@
       btn.title = `${p.name} (${count} tab) — Seret untuk ubah urutan • Klik kanan untuk Edit/Hapus`;
       btn.innerHTML = `${getProfileIconHtml(p)}${count > 0 ? `<span class="profile-count-dot">${count}</span>` : ''}`;
       btn.onclick = () => {
-        if (state.overlay) state.overlay = null;
-        send({ cmd: 'switch_profile', profile_id: p.id });
+        if (p.id === state.active_profile_id) {
+          if (state.overlay) closeOverlay();
+          return;
+        }
+        openSwitchProfileModal(p);
       };
       btn.oncontextmenu = (e) => {
         e.preventDefault();
@@ -637,17 +653,25 @@
   }
 
   function renderOverlays() {
-    const views = ['view-newtab', 'view-vault', 'view-bookmarks', 'view-history', 'view-lan', 'view-settings', 'view-profile-modal', 'view-cmd-palette', 'view-bookmark-modal', 'view-delete-profile-modal'];
+    const views = ['view-newtab', 'view-vault', 'view-bookmarks', 'view-history', 'view-lan', 'view-ext', 'view-blocker', 'view-settings', 'view-profile-modal', 'view-cmd-palette', 'view-bookmark-modal', 'view-delete-profile-modal', 'view-switch-profile-modal'];
     for (const v of views) $(v).classList.add('hidden');
 
     // Rail active states
+    $('btn-open-blocker').classList.toggle('active', state.overlay === 'blocker');
+    $('btn-open-ext').classList.toggle('active', state.overlay === 'ext');
     $('btn-open-lan').classList.toggle('active', state.overlay === 'lan');
     $('btn-open-vault').classList.toggle('active', state.overlay === 'vault');
     $('btn-open-bookmarks').classList.toggle('active', state.overlay === 'bookmarks');
     $('btn-open-history').classList.toggle('active', state.overlay === 'history');
     $('btn-open-settings').classList.toggle('active', state.overlay === 'settings');
 
-    if (state.overlay === 'lan') {
+    if (state.overlay === 'blocker') {
+      $('view-blocker').classList.remove('hidden');
+      renderBlockerPanel();
+    } else if (state.overlay === 'ext') {
+      $('view-ext').classList.remove('hidden');
+      renderExtensionsPanel();
+    } else if (state.overlay === 'lan') {
       state.lan.unread = false;
       $('lan-unread-dot').classList.add('hidden');
       $('view-lan').classList.remove('hidden');
@@ -678,6 +702,9 @@
     } else if (state.overlay === 'delete-profile-modal') {
       $('view-delete-profile-modal').classList.remove('hidden');
       setTimeout(() => $('dpm-confirm-input').focus(), 20);
+    } else if (state.overlay === 'switch-profile-modal') {
+      $('view-switch-profile-modal').classList.remove('hidden');
+      setTimeout(() => $('spm-confirm-btn').focus(), 20);
     } else {
       const tab = getActiveTab();
       if (!tab || !tab.url || tab.url.startsWith('phy://')) {
@@ -944,6 +971,144 @@
         };
       }
       card.querySelector('.act-del').onclick = () => send({ cmd: 'lan_delete_item', item_id: it.id });
+      list.appendChild(card);
+    }
+  }
+
+  function renderBlockerPanel() {
+    const blk = state.blocker || { enabled: true, default_mode: 'domain', blocked: [], whitelist: [], keywords: [], pending: [] };
+    $('blk-enabled-toggle').checked = blk.enabled !== false;
+    $('blk-default-mode').value = blk.default_mode || 'domain';
+
+    const pending = blk.pending || [];
+    $('blk-pending-count').textContent = String(pending.length);
+    const pendPerPage = 5;
+    const pendPages = Math.max(1, Math.ceil(pending.length / pendPerPage));
+    state.blkPendPage = Math.max(1, Math.min(state.blkPendPage, pendPages));
+    $('blk-pend-page').textContent = `${state.blkPendPage}/${pendPages}`;
+
+    const pendList = $('blk-pending-list');
+    pendList.innerHTML = '';
+    if (!pending.length) {
+      pendList.innerHTML = '<span class="bm-bar-empty">Belum ada tab baru terdeteksi.</span>';
+    } else {
+      const slice = pending.slice((state.blkPendPage - 1) * pendPerPage, state.blkPendPage * pendPerPage);
+      for (const p of slice) {
+        const row = document.createElement('div');
+        row.className = 'blk-pending-row';
+        row.innerHTML = `
+          <span class="blk-pending-url" title="${escapeHtml(p.url)}">${escapeHtml(p.url)}</span>
+          <span class="item-tag" title="Deteksi">${p.hits || 1}x</span>
+          <button class="btn-danger-sm act-dom">Domain</button>
+          <button class="btn-ghost-sm act-url">URL</button>
+          <button class="btn-primary-sm act-allow">Allow</button>
+          <button class="btn-ghost-sm act-dis">✕</button>
+        `;
+        row.querySelector('.act-dom').onclick = () => send({ cmd: 'blocker_block_url', url: p.url, mode: 'domain' });
+        row.querySelector('.act-url').onclick = () => send({ cmd: 'blocker_block_url', url: p.url, mode: 'full' });
+        row.querySelector('.act-allow').onclick = () => send({ cmd: 'blocker_allow_url', url: p.url });
+        row.querySelector('.act-dis').onclick = () => send({ cmd: 'blocker_dismiss_pending', url: p.url });
+        pendList.appendChild(row);
+      }
+    }
+
+    const domainList = (blk.blocked || []).filter((b) => b.mode === 'domain');
+    const fullList = (blk.blocked || []).filter((b) => b.mode !== 'domain');
+    const kwList = blk.keywords || [];
+    const wlList = blk.whitelist || [];
+
+    $('blk-cnt-domain').textContent = String(domainList.length);
+    $('blk-cnt-full').textContent = String(fullList.length);
+    $('blk-cnt-keyword').textContent = String(kwList.length);
+    $('blk-cnt-whitelist').textContent = String(wlList.length);
+
+    document.querySelectorAll('[data-blk-tab]').forEach((b) => {
+      b.classList.toggle('active', b.getAttribute('data-blk-tab') === state.blkTab);
+    });
+
+    const addInput = $('blk-add-input');
+    if (state.blkTab === 'keyword') addInput.placeholder = 'Tambah kata kunci blokir (misal: shorts, /reels) lalu Enter...';
+    else if (state.blkTab === 'whitelist') addInput.placeholder = 'Tambah domain whitelist (misal: youtube.com) lalu Enter...';
+    else if (state.blkTab === 'full') addInput.placeholder = 'Tambah URL penuh yang diblokir lalu Enter...';
+    else addInput.placeholder = 'Tambah domain yang diblokir (misal: facebook.com) lalu Enter...';
+
+    let activeItems = [];
+    if (state.blkTab === 'domain') activeItems = domainList.map((x) => ({ type: 'blocked', mode: 'domain', label: x.url, hits: x.hits || 0 }));
+    else if (state.blkTab === 'full') activeItems = fullList.map((x) => ({ type: 'blocked', mode: 'full', label: x.url, hits: x.hits || 0 }));
+    else if (state.blkTab === 'keyword') activeItems = kwList.map((x) => ({ type: 'keyword', mode: null, label: x.keyword, hits: x.hits || 0 }));
+    else activeItems = wlList.map((x) => ({ type: 'whitelist', mode: null, label: x.url, hits: x.hits || 0 }));
+
+    const perPage = 8;
+    const totalPages = Math.max(1, Math.ceil(activeItems.length / perPage));
+    state.blkListPage = Math.max(1, Math.min(state.blkListPage, totalPages));
+    $('blk-list-page').textContent = `${state.blkListPage}/${totalPages}`;
+
+    const rList = $('blk-rules-list');
+    if (!activeItems.length) {
+      rList.innerHTML = '<div class="empty-state">Daftar masih kosong. Tambahkan rule di atas atau klik dari "Tab Baru Terdeteksi".</div>';
+      return;
+    }
+
+    rList.innerHTML = '';
+    const slice = activeItems.slice((state.blkListPage - 1) * perPage, state.blkListPage * perPage);
+    for (const item of slice) {
+      const card = document.createElement('div');
+      card.className = 'item-card';
+      const icon = item.type === 'whitelist' ? '✅' : item.type === 'keyword' ? '🔤' : '🚫';
+      card.innerHTML = `
+        <div class="item-main">
+          <div class="item-title">
+            <span>${icon} ${escapeHtml(item.label)}</span>
+            <span class="item-tag">Deteksi: ${item.hits}x</span>
+          </div>
+        </div>
+        <div class="item-actions">
+          <button class="btn-danger-sm act-del">Hapus</button>
+        </div>
+      `;
+      card.querySelector('.act-del').onclick = () => {
+        send({ cmd: 'blocker_remove_entry', list_type: item.type, value: item.label, mode: item.mode });
+      };
+      rList.appendChild(card);
+    }
+  }
+
+  function renderExtensionsPanel() {
+    const list = $('ext-list');
+    const items = state.extensions || [];
+    if (!items.length) {
+      list.innerHTML = '<div class="empty-state">Belum ada extension terpasang.<br/>Klik <strong>"📂 Load Unpacked"</strong> untuk memuat folder extension buatanmu sendiri (berisi <code>manifest.json</code>), atau klik <strong>"+ Userscript"</strong> untuk menambah script JS/CSS kustom.</div>';
+      return;
+    }
+    list.innerHTML = '';
+    for (const ext of items) {
+      const card = document.createElement('div');
+      card.className = 'item-card';
+      card.innerHTML = `
+        <div class="item-main">
+          <div class="item-title">
+            <span>${ext.kind === 'unpacked' ? '🧩' : '📜'} ${escapeHtml(ext.name)}</span>
+            <span class="item-tag">v${escapeHtml(ext.version || '1.0')}</span>
+            <span class="lan-dir-badge ${ext.enabled ? 'in' : 'out'}">${ext.enabled ? 'Aktif' : 'Nonaktif'}</span>
+          </div>
+          <div class="item-sub">${escapeHtml(ext.description || (ext.folder_path || ext.matches || '*://*/*'))}</div>
+        </div>
+        <div class="item-actions">
+          ${ext.popup_path ? '<button class="btn-ghost-sm act-popup">🪟 Popup</button>' : ''}
+          ${ext.kind === 'unpacked' ? '<button class="btn-ghost-sm act-reload" title="Muat ulang manifest & script dari folder">🔄 Reload</button>' : ''}
+          <button class="btn-ghost-sm act-toggle">${ext.enabled ? 'Nonaktifkan' : 'Aktifkan'}</button>
+          <button class="btn-danger-sm act-del">Hapus</button>
+        </div>
+      `;
+      const popBtn = card.querySelector('.act-popup');
+      if (popBtn) popBtn.onclick = () => { closeOverlay(); send({ cmd: 'ext_open_popup', ext_id: ext.id }); };
+      const relBtn = card.querySelector('.act-reload');
+      if (relBtn) relBtn.onclick = () => send({ cmd: 'ext_reload', ext_id: ext.id });
+      card.querySelector('.act-toggle').onclick = () => send({ cmd: 'ext_toggle', ext_id: ext.id });
+      card.querySelector('.act-del').onclick = () => {
+        send({ cmd: 'ext_remove', ext_id: ext.id });
+        showToast('Extension dihapus');
+      };
       list.appendChild(card);
     }
   }
@@ -1294,7 +1459,10 @@
         icon: getProfileDisplayIcon(p),
         title: `Pindah ke Profil: ${p.name}`,
         sub: 'Workspace',
-        run: () => { closeOverlay(); send({ cmd: 'switch_profile', profile_id: p.id }); },
+        run: () => {
+          if (p.id === state.active_profile_id) { closeOverlay(); return; }
+          openSwitchProfileModal(p);
+        },
       });
     }
     for (const t of state.tabs) {
@@ -1355,6 +1523,28 @@
     }
     closeOverlay();
   };
+  function openSwitchProfileModal(targetProf) {
+    if (!targetProf) return;
+    const currentProf = getActiveProfile();
+    state.switchingProfileId = targetProf.id;
+    $('spm-from-chip').innerHTML = currentProf
+      ? `${getProfileIconHtml(currentProf)} <span>${escapeHtml(currentProf.name)}</span>`
+      : '<span>-</span>';
+    const toChip = $('spm-to-chip');
+    toChip.style.setProperty('--sp-color', targetProf.color || '#6366f1');
+    toChip.innerHTML = `${getProfileIconHtml(targetProf)} <span>${escapeHtml(targetProf.name)}</span>`;
+    $('spm-target-name').textContent = targetProf.name;
+    openOverlay('switch-profile-modal');
+  }
+
+  $('spm-confirm-btn').onclick = () => {
+    const pid = state.switchingProfileId;
+    if (!pid) return;
+    state.switchingProfileId = null;
+    closeOverlay();
+    send({ cmd: 'switch_profile', profile_id: pid });
+  };
+
   function openDeleteProfileModal(prof) {
     if (!prof) return;
     if (state.profiles.filter((p) => !p.is_ephemeral).length <= 1) {
@@ -1734,6 +1924,12 @@
   $('ntp-btn-profile').onclick = () => $('btn-add-profile').click();
 
   // Rail overlays
+  $('btn-open-blocker').onclick = () => {
+    state.overlay === 'blocker' ? closeOverlay() : openOverlay('blocker');
+  };
+  $('btn-open-ext').onclick = () => {
+    state.overlay === 'ext' ? closeOverlay() : openOverlay('ext');
+  };
   $('btn-open-lan').onclick = () => {
     if (state.overlay === 'lan') closeOverlay();
     else {
@@ -1770,6 +1966,55 @@
     showToast('Password disimpan terenkripsi AES-256!');
   };
   $('sp-dismiss').onclick = () => send({ cmd: 'dismiss_password_prompt' });
+
+  $('btn-quick-block').onclick = () => send({ cmd: 'blocker_block_active_tab' });
+
+  // Tab Blocker actions
+  $('blk-enabled-toggle').onchange = () => send({ cmd: 'blocker_toggle_enabled' });
+  $('blk-default-mode').onchange = (e) => send({ cmd: 'blocker_set_default_mode', mode: e.target.value });
+  $('blk-pend-prev').onclick = () => { if (state.blkPendPage > 1) { state.blkPendPage--; renderBlockerPanel(); } };
+  $('blk-pend-next').onclick = () => { state.blkPendPage++; renderBlockerPanel(); };
+  $('blk-pend-clear').onclick = () => send({ cmd: 'blocker_clear_pending' });
+  $('blk-list-prev').onclick = () => { if (state.blkListPage > 1) { state.blkListPage--; renderBlockerPanel(); } };
+  $('blk-list-next').onclick = () => { state.blkListPage++; renderBlockerPanel(); };
+  document.querySelectorAll('[data-blk-tab]').forEach((b) => {
+    b.onclick = () => {
+      state.blkTab = b.getAttribute('data-blk-tab');
+      state.blkListPage = 1;
+      renderBlockerPanel();
+    };
+  });
+  function submitBlockerAdd() {
+    const val = ($('blk-add-input').value || '').trim();
+    if (!val) return;
+    if (state.blkTab === 'keyword') send({ cmd: 'blocker_add_keyword', keyword: val });
+    else if (state.blkTab === 'whitelist') send({ cmd: 'blocker_allow_url', url: val });
+    else if (state.blkTab === 'full') send({ cmd: 'blocker_block_url', url: val, mode: 'full' });
+    else send({ cmd: 'blocker_block_url', url: val, mode: 'domain' });
+    $('blk-add-input').value = '';
+  }
+  $('blk-add-btn').onclick = submitBlockerAdd;
+  $('blk-add-input').onkeydown = (e) => { if (e.key === 'Enter') submitBlockerAdd(); };
+
+  // Extensions & Userscripts actions
+  $('btn-ext-load-unpacked').onclick = () => send({ cmd: 'ext_pick_unpacked' });
+  $('btn-ext-add-us').onclick = () => $('ext-us-form').classList.toggle('hidden');
+  $('ext-us-cancel').onclick = () => $('ext-us-form').classList.add('hidden');
+  $('ext-us-save').onclick = () => {
+    const name = ($('ext-us-name').value || '').trim();
+    const matches = ($('ext-us-matches').value || '').trim() || '*://*/*';
+    const custom_js = $('ext-us-js').value || '';
+    const custom_css = $('ext-us-css').value || '';
+    if (!custom_js.trim() && !custom_css.trim()) {
+      showToast('Isi JavaScript atau CSS kustom terlebih dahulu');
+      return;
+    }
+    send({ cmd: 'ext_add_userscript', name, matches, custom_js, custom_css });
+    $('ext-us-name').value = '';
+    $('ext-us-js').value = '';
+    $('ext-us-css').value = '';
+    $('ext-us-form').classList.add('hidden');
+  };
 
   // LAN Share panel actions
   $('btn-lan-refresh').onclick = () => { send({ cmd: 'lan_refresh_peers' }); showToast('Memindai perangkat di jaringan...'); };
@@ -1999,6 +2244,8 @@
       state.bookmarks = event.bookmarks || [];
       state.history = event.history || [];
       state.passwords = event.passwords || [];
+      state.extensions = event.extensions || [];
+      state.blocker = event.blocker || state.blocker;
       state.settings = event.settings || state.settings;
       state.pending_password = event.pending_password || null;
       renderAll();
