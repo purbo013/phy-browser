@@ -608,6 +608,8 @@ impl BrowserApp {
                     self.layout.content_visible = false;
                 } else {
                     self.layout.content_visible = true;
+                    // Push updated URL/loading state before WebView2 creation so shell UI never appears frozen
+                    self.push_state(shell_wv);
                     if let Some(wv) = self.tab_webviews.get(&tid) {
                         let _ = wv.load_url(&resolved);
                     } else {
@@ -979,6 +981,7 @@ impl BrowserApp {
             ShellCommand::UpdateSettings { mut settings } => {
                 let region_changed = self.state.settings.region != settings.region;
                 let theme_changed = self.state.settings.theme != settings.theme;
+                let vpn_changed = self.state.settings.vpn_adapter != settings.vpn_adapter;
                 let adblock_changed = self.state.settings.adblock_enabled != settings.adblock_enabled
                     || self.state.settings.adblock_level != settings.adblock_level;
                 let new_region = settings.region.clone();
@@ -992,6 +995,9 @@ impl BrowserApp {
                     *g = settings.vpn_adapter.clone();
                 }
                 vpn_proxy::clear_adapter_cache();
+                if vpn_changed {
+                    vpn_proxy::set_auto_metric_enabled(true);
+                }
                 self.lan_share
                     .update_identity(&settings.lan_device_name, &settings.lan_pin);
                 self.state.settings = settings;
@@ -1005,6 +1011,9 @@ impl BrowserApp {
                 self.save_all();
                 self.push_state(shell_wv);
                 self.push_lan_state(shell_wv, false);
+                if vpn_changed {
+                    self.push_event(shell_wv, json!({ "type": "recheck_ip" }));
+                }
                 if region_changed {
                     let region_js = format!(
                         "if(window.__PHY_APPLY_REGION__) window.__PHY_APPLY_REGION__({});",
@@ -1037,12 +1046,26 @@ impl BrowserApp {
                 );
             }
             ShellCommand::SetVpnAdapterMetric { adapter_name } => {
+                vpn_proxy::set_auto_metric_enabled(true);
                 let p = proxy.clone();
                 std::thread::spawn(move || {
                     let msg = match vpn_proxy::set_adapter_metric_high(&adapter_name) {
                         Ok(()) => format!("Metric '{adapter_name}' diatur ke 500! Aplikasi Windows lain tetap memakai internet normal."),
                         Err(e) => e,
                     };
+                    vpn_proxy::clear_adapter_cache();
+                    let _ = p.send_event(UserEvent::LanEvent(LanEvent::Toast(msg)));
+                });
+            }
+            ShellCommand::ResetVpnAdapterMetric { adapter_name } => {
+                vpn_proxy::set_auto_metric_enabled(false);
+                let p = proxy.clone();
+                std::thread::spawn(move || {
+                    let msg = match vpn_proxy::reset_adapter_metric_auto(&adapter_name) {
+                        Ok(()) => format!("Metric '{adapter_name}' dilepas (kembali ke Auto Windows)."),
+                        Err(e) => e,
+                    };
+                    vpn_proxy::clear_adapter_cache();
                     let _ = p.send_event(UserEvent::LanEvent(LanEvent::Toast(msg)));
                 });
             }

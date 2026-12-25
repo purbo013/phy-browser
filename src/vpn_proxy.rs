@@ -2,14 +2,15 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener, TcpStream, ToSocketAddrs};
 use std::os::windows::io::FromRawSocket;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use windows::Win32::NetworkManagement::IpHelper::{
-    GetAdaptersAddresses, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST,
-    IP_ADAPTER_ADDRESSES_LH,
+    GetAdaptersAddresses, GetIpForwardTable, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER,
+    GAA_FLAG_SKIP_MULTICAST, IP_ADAPTER_ADDRESSES_LH, MIB_IPFORWARDTABLE,
 };
 use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
 use windows::Win32::Networking::WinHttp::{
@@ -30,6 +31,21 @@ pub struct AdapterInfo {
     pub index: u32,
     pub ipv4: Option<String>,
     pub is_up: bool,
+    pub metric: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SplitTunnelStatus {
+    pub configured: bool,
+    pub vpn_up: bool,
+    pub vpn_name: String,
+    pub vpn_ip: String,
+    pub vpn_metric: u32,
+    pub normal_name: String,
+    pub normal_metric: u32,
+    pub metric_500_active: bool,
+    pub has_slash1_routes: bool,
+    pub outside_normal: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -41,8 +57,13 @@ struct CachedAdapter {
 }
 
 static ADAPTER_CACHE: Mutex<Option<CachedAdapter>> = Mutex::new(None);
+static AUTO_METRIC_ENABLED: AtomicBool = AtomicBool::new(true);
 static DOH_CACHE: OnceLock<Mutex<HashMap<(String, String), (Instant, Vec<Ipv4Addr>)>>> =
     OnceLock::new();
+
+pub fn set_auto_metric_enabled(enabled: bool) {
+    AUTO_METRIC_ENABLED.store(enabled, Ordering::Relaxed);
+}
 
 fn doh_server_ip(provider: &str) -> Option<&'static str> {
     match provider.trim() {
@@ -284,6 +305,7 @@ pub fn list_adapters() -> Vec<AdapterInfo> {
             let description = pwstr_to_string(item.Description);
             let index = item.Anonymous1.Anonymous.IfIndex;
             let is_up = item.OperStatus == IfOperStatusUp;
+            let metric = item.Ipv4Metric;
 
             let mut ipv4 = None;
             let mut ua = item.FirstUnicastAddress;
@@ -311,6 +333,7 @@ pub fn list_adapters() -> Vec<AdapterInfo> {
                     index,
                     ipv4,
                     is_up,
+                    metric,
                 });
             }
             cur = item.Next;
@@ -658,18 +681,223 @@ fn start_proxy_with_dns(
     Ok(port)
 }
 
+pub fn has_split_prefix_routes(if_index: u32) -> bool {
+    if if_index == 0 {
+        return false;
+    }
+    unsafe {
+        let mut size: u32 = 0;
+        let _ = GetIpForwardTable(None, &mut size, false);
+        if size == 0 {
+            return false;
+        }
+        let mut buf: Vec<u8> = vec![0; size as usize];
+        let table = buf.as_mut_ptr() as *mut MIB_IPFORWARDTABLE;
+        if GetIpForwardTable(Some(table), &mut size, false) != 0 {
+            return false;
+        }
+        let count = (*table).dwNumEntries as usize;
+        let rows = std::slice::from_raw_parts((*table).table.as_ptr(), count);
+        for row in rows {
+            if row.dwForwardIfIndex != if_index {
+                continue;
+            }
+            let dest = Ipv4Addr::from(row.dwForwardDest.to_ne_bytes());
+            let mask = Ipv4Addr::from(row.dwForwardMask.to_ne_bytes());
+            if mask == Ipv4Addr::new(128, 0, 0, 0)
+                && (dest == Ipv4Addr::new(0, 0, 0, 0) || dest == Ipv4Addr::new(128, 0, 0, 0))
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 pub fn set_adapter_metric_high(adapter_name: &str) -> Result<(), String> {
-    let safe_name = adapter_name.replace('\'', "''");
+    run_netsh_metric(adapter_name, "500", true)
+}
+
+pub fn reset_adapter_metric_auto(adapter_name: &str) -> Result<(), String> {
+    run_netsh_metric(adapter_name, "automatic", false)
+}
+
+fn run_netsh_metric(
+    adapter_name: &str,
+    metric_val: &str,
+    delete_slash1: bool,
+) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+    let if_index = if delete_slash1 {
+        list_adapters()
+            .into_iter()
+            .find(|a| a.name.eq_ignore_ascii_case(adapter_name))
+            .map(|a| a.index)
+            .unwrap_or(0)
+    } else {
+        0
+    };
+
+    // 1. Try directly without UAC (succeeds silently if elevated / permitted)
+    let iface_arg = format!("interface=\"{}\"", adapter_name.replace('"', ""));
+    let metric_arg = format!("metric={metric_val}");
+    if let Ok(out) = std::process::Command::new("netsh")
+        .args(["interface", "ipv4", "set", "interface", &iface_arg, &metric_arg])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+    {
+        if out.status.success() {
+            if delete_slash1 && if_index > 0 {
+                let idx_s = if_index.to_string();
+                let _ = std::process::Command::new("route")
+                    .args(["delete", "0.0.0.0", "mask", "128.0.0.0", "if", &idx_s])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .output();
+                let _ = std::process::Command::new("route")
+                    .args(["delete", "128.0.0.0", "mask", "128.0.0.0", "if", &idx_s])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .output();
+            }
+            return Ok(());
+        }
+    }
+
+    // 2. Fallback: elevate via single UAC prompt
+    let safe_name = adapter_name.replace('\'', "''").replace('"', "");
+    let route_cleanup = if delete_slash1 && if_index > 0 {
+        format!(
+            "; route delete 0.0.0.0 mask 128.0.0.0 if {if_index} 2>$null; route delete 128.0.0.0 mask 128.0.0.0 if {if_index} 2>$null"
+        )
+    } else {
+        String::new()
+    };
+    let inner_ps = format!(
+        "netsh interface ipv4 set interface '\"{safe_name}\"' metric={metric_val}{route_cleanup}"
+    );
     let ps_cmd = format!(
-        "Start-Process netsh -ArgumentList 'interface','ipv4','set','interface','\"{safe_name}\"','metric=500' -Verb RunAs -Wait"
+        "Start-Process powershell -ArgumentList '-NoProfile','-WindowStyle','Hidden','-Command','{}' -Verb RunAs -Wait",
+        inner_ps.replace('\'', "''")
     );
     let status = std::process::Command::new("powershell")
         .args(["-NoProfile", "-Command", &ps_cmd])
+        .creation_flags(CREATE_NO_WINDOW)
         .status()
         .map_err(|e| e.to_string())?;
     if status.success() {
         Ok(())
     } else {
         Err("Gagal mengubah metric adapter (UAC dibatalkan atau gagal)".to_string())
+    }
+}
+
+pub fn start_auto_metric_watcher<F>(adapter_name: Arc<RwLock<String>>, on_toast: F)
+where
+    F: Fn(String) + Send + 'static,
+{
+    thread::spawn(move || {
+        let mut last_handled: Option<(String, String)> = None;
+        loop {
+            thread::sleep(Duration::from_secs(3));
+            if !AUTO_METRIC_ENABLED.load(Ordering::Relaxed) {
+                continue;
+            }
+            let target = adapter_name
+                .read()
+                .map(|g| g.trim().to_string())
+                .unwrap_or_default();
+            if target.is_empty() {
+                last_handled = None;
+                continue;
+            }
+            let target_lower = target.to_ascii_lowercase();
+            let adapters = list_adapters();
+            let matched = adapters.into_iter().find(|a| {
+                a.name.eq_ignore_ascii_case(&target)
+                    || a.name.to_ascii_lowercase().contains(&target_lower)
+                    || a.description.to_ascii_lowercase().contains(&target_lower)
+            });
+            match matched {
+                Some(a) if a.is_up && a.ipv4.is_some() => {
+                    let ip = a.ipv4.unwrap_or_default();
+                    let slash1 = has_split_prefix_routes(a.index);
+                    if a.metric >= 500 && !slash1 {
+                        last_handled = Some((a.name, ip));
+                        continue;
+                    }
+                    let key = (a.name.clone(), ip);
+                    if last_handled.as_ref() != Some(&key) {
+                        last_handled = Some(key);
+                        if set_adapter_metric_high(&a.name).is_ok() {
+                            clear_adapter_cache();
+                            on_toast(format!(
+                                "🛡️ Adapter '{}' otomatis diatur ke Metric 500 (khusus PhyBrowser)",
+                                a.name
+                            ));
+                        }
+                    }
+                }
+                _ => {
+                    last_handled = None;
+                }
+            }
+        }
+    });
+}
+
+pub fn get_split_tunnel_status(selected_adapter: &str) -> SplitTunnelStatus {
+    let target = selected_adapter.trim();
+    if target.is_empty() {
+        return SplitTunnelStatus {
+            configured: false,
+            vpn_up: false,
+            vpn_name: String::new(),
+            vpn_ip: String::new(),
+            vpn_metric: 0,
+            normal_name: String::new(),
+            normal_metric: 0,
+            metric_500_active: false,
+            has_slash1_routes: false,
+            outside_normal: false,
+        };
+    }
+    let target_lower = target.to_ascii_lowercase();
+    let adapters = list_adapters();
+    let vpn = adapters.iter().find(|a| {
+        a.name.eq_ignore_ascii_case(target)
+            || a.name.to_ascii_lowercase().contains(&target_lower)
+            || a.description.to_ascii_lowercase().contains(&target_lower)
+    });
+    let vpn_name_matched = vpn.map(|a| a.name.clone()).unwrap_or_else(|| target.to_string());
+    let vpn_if_index = vpn.map(|a| a.index).unwrap_or(0);
+    let vpn_up = vpn.is_some_and(|a| a.is_up && a.ipv4.is_some());
+    let vpn_ip = vpn.and_then(|a| a.ipv4.clone()).unwrap_or_default();
+    let vpn_metric = vpn.map(|a| a.metric).unwrap_or(0);
+    let has_slash1_routes = vpn_up && has_split_prefix_routes(vpn_if_index);
+
+    // Best non-VPN active adapter (lowest metric among other UP adapters with IPv4)
+    let normal = adapters
+        .iter()
+        .filter(|a| a.is_up && a.ipv4.is_some() && a.name != vpn_name_matched)
+        .min_by_key(|a| a.metric);
+    let normal_name = normal.map(|a| a.name.clone()).unwrap_or_default();
+    let normal_metric = normal.map(|a| a.metric).unwrap_or(0);
+
+    let metric_500_active = vpn_up && vpn_metric >= 500;
+    let outside_normal =
+        metric_500_active && !has_slash1_routes && !normal_name.is_empty() && normal_metric < vpn_metric;
+
+    SplitTunnelStatus {
+        configured: true,
+        vpn_up,
+        vpn_name: vpn_name_matched,
+        vpn_ip,
+        vpn_metric,
+        normal_name,
+        normal_metric,
+        metric_500_active,
+        has_slash1_routes,
+        outside_normal,
     }
 }

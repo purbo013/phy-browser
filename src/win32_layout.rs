@@ -183,7 +183,9 @@ pub(crate) fn apply_webview_region(
             let cb = b.min(h);
             if cr > cl && cb > ct {
                 let hole = if !sharp && r > 0 {
-                    CreateRoundRectRgn(cl, ct, cr, cb, r, r)
+                    // Use unclamped bounds so edges extending outside the viewport
+                    // stay straight instead of rounding at the viewport boundary.
+                    CreateRoundRectRgn(l, t, right, b, r, r)
                 } else {
                     CreateRectRgn(cl, ct, cr, cb)
                 };

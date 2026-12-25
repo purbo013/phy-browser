@@ -505,6 +505,9 @@ pub enum ShellCommand {
     SetVpnAdapterMetric {
         adapter_name: String,
     },
+    ResetVpnAdapterMetric {
+        adapter_name: String,
+    },
     // LAN Share (Notes, Images, Videos, Files)
     LanRefreshPeers,
     LanAddManualPeer {

@@ -340,15 +340,34 @@ pub fn tab_init_script(
         }}
       }});
 
-      // 3. Level 3 Strict: hide ad links & label-marked ad boxes ("Advertising", "Sponsored", "Remove Ads")
-      if (ADBLOCK_LEVEL >= 3) {{
-        document.querySelectorAll('a[href]').forEach((a) => {{
-          const href = a.href || '';
-          if (__adDomainRx.test(href)) {{
-            const box = a.closest('aside, .ad, [class*="ad-"], [id*="ad-"], [class*="ads-"], [id*="ads-"], [class*="banner"], [class*="promo"], [class*="sponsor"], [class*="exo"]') || a;
-            if (box && !box.querySelector('video')) hideAdNode(box);
+      // 3. Neutralize transparent click-hijack ad links/overlays safely (never touch video/player controls)
+      document.querySelectorAll('a[href]').forEach((a) => {{
+        const href = a.href || '';
+        const clsId = ((a.className || '') + ' ' + (a.id || '')).toLowerCase();
+        if (/(vjs-|jw-|plyr|ytp-|control|play|pause|seek|mute|fullscreen)/i.test(clsId)) return;
+        if (a.querySelector('video, button, input, svg, img')) return;
+        const isAdHref = __adDomainRx.test(href);
+        let isTrapOverlay = false;
+        if (!isAdHref && ADBLOCK_LEVEL >= 3) {{
+          const st = getComputedStyle(a);
+          if (st.position === 'fixed' || st.position === 'absolute') {{
+            const r = a.getBoundingClientRect();
+            const txt = (a.textContent || '').trim();
+            if (r.width >= 200 && r.height >= 140 && txt.length === 0 && (st.opacity === '0' || st.backgroundColor === 'rgba(0, 0, 0, 0)' || st.backgroundColor === 'transparent')) {{
+              isTrapOverlay = true;
+            }}
           }}
-        }});
+        }}
+        if (isAdHref || isTrapOverlay) {{
+          const box = isAdHref
+            ? (a.closest('aside, .ad, [class*="ad-"], [id*="ad-"], [class*="ads-"], [id*="ads-"], [class*="banner"], [class*="promo"], [class*="sponsor"], [class*="exo"]') || a)
+            : a;
+          if (box && !box.querySelector('video, button, input')) hideAdNode(box);
+        }}
+      }});
+
+      // 4. Level 3 Strict: hide label-marked ad boxes ("Advertising", "Sponsored", "Remove Ads")
+      if (ADBLOCK_LEVEL >= 3) {{
         const labelRx = /^(advertising|advertisement|sponsored|ads by\b|remove ads|iklan)$/i;
         document.querySelectorAll('span, p, small, div, a').forEach((el) => {{
           if (el.children.length > 1) return;

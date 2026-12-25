@@ -311,6 +311,9 @@
       // 3. Media / Image actions
       if (p.src_uri) {
         if (list.children.length) addSep(list);
+        if (!/\.(mp4|webm|m3u8|mp3|ogg|wav)(\?|$)/i.test(p.src_uri)) {
+          addItem(list, { icon: 'copy', label: 'Salin Gambar', onClick: () => send({ cmd: 'action', tab_id: p.tab_id, action: 'copy_image', value: p.src_uri }) });
+        }
         addItem(list, { icon: 'img', label: 'Buka Media di Tab Baru', onClick: () => send({ cmd: 'action', tab_id: p.tab_id, action: 'open_tab', value: p.src_uri }) });
         addItem(list, { icon: 'download', label: 'Download Media via Phy DM', cls: 'accent', onClick: () => send({ cmd: 'action', tab_id: p.tab_id, action: 'phydm_download_link', value: p.src_uri }) });
         addItem(list, { icon: 'copy', label: 'Salin URL Media', onClick: () => send({ cmd: 'action', tab_id: p.tab_id, action: 'copy_text', value: p.src_uri }) });

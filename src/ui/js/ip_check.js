@@ -34,6 +34,26 @@
     const flagEl = $('ip-flag');
     const pillEl = $('btn-ip-check');
     const vpnTag = $('ip-vpn-tag');
+    const splitTag = $('ip-split-tag');
+    const sp = state.vpn_split_status || null;
+    if (splitTag) {
+      if (sp && sp.configured && sp.vpn_up) {
+        splitTag.classList.remove('hidden', 'ok', 'warn');
+        if (sp.outside_normal) {
+          splitTag.classList.add('ok');
+          splitTag.textContent = 'M500 ✓';
+        } else if (sp.metric_500_active) {
+          splitTag.classList.add('ok');
+          splitTag.textContent = 'M500';
+        } else {
+          splitTag.classList.add('warn');
+          splitTag.textContent = 'ALL APP';
+        }
+      } else {
+        splitTag.classList.add('hidden');
+      }
+    }
+    renderVpnSplitBanner();
     if (!lastIpInfo.ip) return;
 
     const { ip, cc, country, city, isp, org } = lastIpInfo;
@@ -49,11 +69,69 @@
 
     const loc = [city, country].filter(Boolean).join(', ');
     const net = org || isp || '-';
+    let splitLine = '';
+    if (sp && sp.configured && sp.vpn_up) {
+      if (sp.outside_normal) {
+        splitLine = `\n🟢 Metric 500 AKTIF: Hanya PhyBrowser lewat ${sp.vpn_name} (metric ${sp.vpn_metric})\n🌐 Luar PhyBrowser: NORMAL via ${sp.normal_name} (metric ${sp.normal_metric})`;
+      } else if (sp.has_slash1_routes) {
+        splitLine = `\n🟡 Route /1 WireGuard terdeteksi pada ${sp.vpn_name} — aplikasi luar masih ikut VPN (klik Pisahkan Routing atau pakai OpenVPN)`;
+      } else if (sp.metric_500_active) {
+        splitLine = `\n🟢 Metric ${sp.vpn_metric} aktif pada ${sp.vpn_name}`;
+      } else {
+        splitLine = `\n🟡 Metric masih ${sp.vpn_metric} (< 500) — semua aplikasi Windows ikut lewat VPN`;
+      }
+    }
     pillEl.title =
       `IP Publik: ${ip} (Klik untuk salin)\n` +
       `Lokasi: ${loc || cc || 'Unknown'}\n` +
       `ISP/Org: ${net}\n` +
-      `Status: ${isVpn ? 'VPN Terdeteksi (' + reasons.join(', ') + ')' : 'Koneksi Langsung (Non-VPN)'}`;
+      `Status: ${isVpn ? 'VPN Terdeteksi (' + reasons.join(', ') + ')' : 'Koneksi Langsung (Non-VPN)'}` +
+      splitLine;
+  }
+
+  function renderVpnSplitBanner() {
+    const el = $('vpn-split-banner');
+    if (!el) return;
+    const sp = state.vpn_split_status || null;
+    if (!sp || !sp.configured) {
+      el.classList.add('hidden');
+    } else {
+      el.classList.remove('hidden', 'ok', 'warn', 'idle');
+      if (!sp.vpn_up) {
+        el.classList.add('idle');
+        el.textContent = `⚪ Adapter "${sp.vpn_name}" sedang tidak aktif / belum terkoneksi.`;
+      } else if (sp.outside_normal) {
+        el.classList.add('ok');
+        el.textContent = `🟢 Metric ${sp.vpn_metric} AKTIF (${sp.vpn_name} • ${sp.vpn_ip}) — Jaringan di luar PhyBrowser NORMAL via "${sp.normal_name}" (metric ${sp.normal_metric}).`;
+      } else if (sp.has_slash1_routes) {
+        el.classList.add('warn');
+        el.textContent = `🟡 "${sp.vpn_name}" memakai route /1 WireGuard — aplikasi di luar PhyBrowser masih ikut VPN. Klik "Pisahkan Routing (Metric 500)" untuk bersihkan route /1 atau pakai OpenVPN.`;
+      } else if (sp.metric_500_active) {
+        el.classList.add('ok');
+        el.textContent = `🟢 Metric ${sp.vpn_metric} aktif pada "${sp.vpn_name}" (${sp.vpn_ip}).`;
+      } else {
+        el.classList.add('warn');
+        el.textContent = `🟡 Adapter "${sp.vpn_name}" aktif tapi metric masih ${sp.vpn_metric} (< 500) — koneksi di luar PhyBrowser masih ikut VPN.`;
+      }
+    }
+
+    const nmIp = $('nm-ip-display');
+    const nmMeta = $('nm-ip-meta');
+    if (nmIp && nmMeta) {
+      if (lastIpInfo.ip) {
+        const loc = [lastIpInfo.city, lastIpInfo.country || lastIpInfo.cc].filter(Boolean).join(', ');
+        nmIp.textContent = `${lastIpInfo.ip}${lastIpInfo.cc ? ' (' + lastIpInfo.cc.toUpperCase() + ')' : ''}`;
+        nmMeta.textContent = `${loc || 'Lokasi tidak diketahui'} • ${lastIpInfo.org || lastIpInfo.isp || '-'}`;
+      } else {
+        nmIp.textContent = 'Offline / Memeriksa IP...';
+        nmMeta.textContent = 'Klik 🔄 untuk cek ulang IP publik';
+      }
+    }
+    const nmBanner = $('nm-split-banner');
+    if (nmBanner && el) {
+      nmBanner.className = el.className;
+      nmBanner.textContent = el.textContent;
+    }
   }
 
   async function checkPublicIp(notify = false) {
@@ -115,14 +193,21 @@
       checkingIp = false;
     }
   }
-  $('btn-ip-check').onclick = () => {
-    if (lastIpInfo.ip) {
-      copyText(lastIpInfo.ip);
-      showToast(`IP disalin: ${lastIpInfo.ip}`);
+  $('btn-ip-check').onclick = (e) => {
+    e.stopPropagation();
+    closeQuickMenu();
+    const nm = $('network-menu-popover');
+    if (!nm) return;
+    const willOpen = nm.classList.contains('hidden');
+    nm.classList.toggle('hidden', !willOpen);
+    $('btn-ip-check').classList.toggle('active', willOpen);
+    if (willOpen) {
+      renderNetworkMenu();
+      renderIpPill();
+      send({ cmd: 'list_network_adapters' });
       checkPublicIp(false);
-    } else {
-      checkPublicIp(true);
     }
+    scheduleViewportLayoutSync();
   };
   setTimeout(() => checkPublicIp(false), 700);
   setInterval(() => checkPublicIp(false), 30000);

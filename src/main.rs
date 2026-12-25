@@ -129,6 +129,10 @@ impl BrowserApp {
         let blocker = BlockerEngine::load(storage.base_dir());
         let vpn_adapter_shared = Arc::new(RwLock::new(state.settings.vpn_adapter.clone()));
         let local_proxy_port = vpn_proxy::start_local_proxy(Arc::clone(&vpn_adapter_shared)).ok();
+        let metric_proxy = proxy.clone();
+        vpn_proxy::start_auto_metric_watcher(Arc::clone(&vpn_adapter_shared), move |msg| {
+            let _ = metric_proxy.send_event(UserEvent::LanEvent(LanEvent::Toast(msg)));
+        });
         let lan_proxy = proxy.clone();
         let lan_share = LanShareService::start(
             storage.base_dir(),
@@ -180,15 +184,19 @@ impl BrowserApp {
         }
         let p = self.state.settings.proxy_server.trim();
         if !p.is_empty() {
-            Some(p.to_string())
-        } else {
-            None
+            return Some(p.to_string());
         }
+        // Always route through local_proxy_port when available so toggling VPN Adapter
+        // in Settings takes effect immediately without restarting PhyBrowser.
+        self.local_proxy_port
+            .map(|port| format!("http://127.0.0.1:{port}"))
     }
 
     pub(crate) fn effective_proxy_for_tab(&self, tab_id: &str) -> Option<String> {
-        if let Some(p) = self.effective_proxy_server() {
-            return Some(p);
+        let has_vpn_or_proxy = !self.state.settings.vpn_adapter.trim().is_empty()
+            || !self.state.settings.proxy_server.trim().is_empty();
+        if has_vpn_or_proxy {
+            return self.effective_proxy_server();
         }
         let prof_dns = self
             .state
@@ -203,7 +211,7 @@ impl BrowserApp {
                 return Some(format!("http://127.0.0.1:{port}"));
             }
         }
-        None
+        self.effective_proxy_server()
     }
 
     fn enforce_blocker_for_tab(
@@ -230,6 +238,15 @@ impl BrowserApp {
         }
         match self.blocker.check_url(url) {
             BlockDecision::Blocked(reason) => {
+                if let Some(wv) = self.tab_webviews.get(tab_id) {
+                    if webview_can_go_back(wv) && webview_go_back(wv) {
+                        self.push_event(
+                            shell_wv,
+                            json!({ "type": "toast", "message": format!("↩️ Diblokir oleh Blocker ({reason}) — kembali ke halaman sebelumnya") }),
+                        );
+                        return true;
+                    }
+                }
                 self.close_tab(window, proxy, tab_id);
                 self.push_event(
                     shell_wv,
@@ -407,6 +424,7 @@ impl BrowserApp {
             "extensions": self.extensions,
             "blocker": self.blocker.config,
             "adblock_blocked": adblock::blocked_count(),
+            "vpn_split_status": vpn_proxy::get_split_tunnel_status(&self.state.settings.vpn_adapter),
         });
         let js = format!("window.__PHY_RECEIVE__ && window.__PHY_RECEIVE__({payload});");
         if let Err(e) = shell_wv.evaluate_script(&js) {
@@ -452,6 +470,7 @@ impl BrowserApp {
                 "webview_mb": stats.webview_mb,
                 "process_count": stats.process_count,
                 "adblock_blocked": adblock::blocked_count(),
+                "vpn_split_status": vpn_proxy::get_split_tunnel_status(&self.state.settings.vpn_adapter),
             }),
         );
     }
@@ -682,7 +701,8 @@ impl BrowserApp {
         }
         let rect = self.content_rect(window);
 
-        let effective_proxy = self.effective_proxy_server();
+        let has_vpn_or_proxy = !self.state.settings.vpn_adapter.trim().is_empty()
+            || !self.state.settings.proxy_server.trim().is_empty();
         let prof_dns = self
             .state
             .profiles
@@ -691,7 +711,7 @@ impl BrowserApp {
             .map(|p| p.dns_provider.clone())
             .unwrap_or_default();
 
-        let effective_proxy = if effective_proxy.is_none() && !prof_dns.trim().is_empty() {
+        let effective_proxy = if !has_vpn_or_proxy && !prof_dns.trim().is_empty() {
             let port_opt = if let Some(&p) = self.dns_proxies.get(&prof_dns) {
                 Some(p)
             } else if let Ok(port) = vpn_proxy::start_dns_proxy(prof_dns.clone()) {
@@ -700,9 +720,11 @@ impl BrowserApp {
             } else {
                 None
             };
-            port_opt.map(|p| format!("http://127.0.0.1:{p}"))
+            port_opt
+                .map(|p| format!("http://127.0.0.1:{p}"))
+                .or_else(|| self.effective_proxy_server())
         } else {
-            effective_proxy
+            self.effective_proxy_server()
         };
 
         let web_context = self
@@ -747,13 +769,22 @@ impl BrowserApp {
                 false // Handled inside PhyBrowser as a new tab in the same isolated profile!
             });
 
+        let t_build = Instant::now();
         if let Ok(wv) = builder.build_as_child(window) {
+            let elapsed_ms = t_build.elapsed().as_millis();
+            if elapsed_ms >= 2000 {
+                logger::log_error(
+                    "WEBVIEW_BUILD_SLOW",
+                    &format!("build_as_child took {elapsed_ms}ms for tab {tab_id}"),
+                );
+            }
             ensure_clipsiblings(&wv);
             if let Some((x, y, w, h)) = self.content_physical_bounds(window) {
                 apply_webview_physical_bounds(&wv, x, y, w, h, None);
             }
             let _ = wv.zoom(tab.zoom_level);
             attach_webview_context_menu(&wv, tab.id.clone(), proxy.clone());
+            attach_webview_nav_guard(&wv, proxy.clone());
             adblock::attach_webview_adblocker(&wv);
             download_bridge::attach_webview_download_handler(&wv, proxy.clone(), effective_proxy.clone());
             self.tab_webviews.insert(tab.id.clone(), wv);
@@ -1337,6 +1368,62 @@ fn main() -> wry::Result<()> {
                     value,
                 } => {
                     match action.as_str() {
+                        "copy_image" => {
+                            if let Some(wv) = app.tab_webviews.get(&tab_id) {
+                                let url_json = serde_json::to_string(&value)
+                                    .unwrap_or_else(|_| "\"\"".to_string());
+                                let tid_json = serde_json::to_string(&tab_id)
+                                    .unwrap_or_else(|_| "\"\"".to_string());
+                                let js = format!(
+                                    r#"(async function(){{
+  const srcUrl = {url_json};
+  const tabId = {tid_json};
+  const post = (p) => {{ try {{ window.ipc && window.ipc.postMessage(JSON.stringify(Object.assign({{ tab_id: tabId }}, p))); }} catch(_){{}} }};
+  try {{
+    let bmp = null;
+    try {{
+      const resp = await fetch(srcUrl, {{ credentials: 'include' }});
+      if (resp.ok) {{
+        const blob = await resp.blob();
+        bmp = await createImageBitmap(blob);
+      }}
+    }} catch(_) {{}}
+    if (!bmp) {{
+      const img = Array.from(document.querySelectorAll('img')).find(i => i.currentSrc === srcUrl || i.src === srcUrl);
+      if (img && img.complete && img.naturalWidth > 0) {{
+        bmp = await createImageBitmap(img);
+      }}
+    }}
+    if (!bmp) {{
+      post({{ type: 'copy_image_err', message: 'Gagal memuat gambar untuk disalin' }});
+      return;
+    }}
+    let w = bmp.width, h = bmp.height;
+    const maxDim = 2400;
+    if (w > maxDim || h > maxDim) {{
+      const r = Math.min(maxDim / w, maxDim / h);
+      w = Math.max(1, Math.round(w * r));
+      h = Math.max(1, Math.round(h * r));
+    }}
+    const canvas = document.createElement('canvas');
+    canvas.width = w; canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(bmp, 0, 0, w, h);
+    const rgba = ctx.getImageData(0, 0, w, h).data;
+    let bin = '';
+    const chunk = 0x8000;
+    for (let i = 0; i < rgba.length; i += chunk) {{
+      bin += String.fromCharCode.apply(null, rgba.subarray(i, i + chunk));
+    }}
+    post({{ type: 'copy_image_rgba', width: w, height: h, data_b64: btoa(bin) }});
+  }} catch(e) {{
+    post({{ type: 'copy_image_err', message: 'Gambar diblokir CORS atau gagal disalin' }});
+  }}
+}})();"#
+                                );
+                                let _ = wv.evaluate_script(&js);
+                            }
+                        }
                         "phydm_download_link" => {
                             if value.starts_with("http") {
                                 download_bridge::send_download_async(
@@ -1791,6 +1878,59 @@ fn main() -> wry::Result<()> {
             _ => {}
         }
     });
+}
+
+fn webview_can_go_back(wv: &WebView) -> bool {
+    unsafe {
+        let Ok(core) = wv.controller().CoreWebView2() else {
+            return false;
+        };
+        let mut can = windows::Win32::Foundation::BOOL(0);
+        core.CanGoBack(&mut can).is_ok() && can.as_bool()
+    }
+}
+
+fn webview_go_back(wv: &WebView) -> bool {
+    unsafe {
+        let Ok(core) = wv.controller().CoreWebView2() else {
+            return false;
+        };
+        core.GoBack().is_ok()
+    }
+}
+
+fn attach_webview_nav_guard(wv: &WebView, proxy: EventLoopProxy<UserEvent>) {
+    use webview2_com::{take_pwstr, NavigationStartingEventHandler};
+    unsafe {
+        let Ok(core) = wv.controller().CoreWebView2() else {
+            return;
+        };
+        let mut token = std::mem::zeroed();
+        let handler = NavigationStartingEventHandler::create(Box::new(move |_, args| {
+            let Some(args) = args else {
+                return Ok(());
+            };
+            if !adblock::is_enabled() || adblock::get_level() < 2 {
+                return Ok(());
+            }
+            let mut uri_pw = windows::core::PWSTR::null();
+            if args.Uri(&mut uri_pw).is_err() {
+                return Ok(());
+            }
+            let uri = take_pwstr(uri_pw);
+            if (uri.starts_with("http://") || uri.starts_with("https://"))
+                && adblock::should_block_url(&uri)
+            {
+                let _ = args.SetCancel(true);
+                adblock::record_blocked();
+                let _ = proxy.send_event(UserEvent::LanEvent(LanEvent::Toast(
+                    "🛡️ Redirect iklan diblokir".to_string(),
+                )));
+            }
+            Ok(())
+        }));
+        let _ = core.add_NavigationStarting(&handler, &mut token);
+    }
 }
 
 fn is_foreground_other_process() -> bool {

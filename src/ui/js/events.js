@@ -475,6 +475,7 @@
   // ---- Top-Right Quick Menu Popover ----
   $('btn-quick-menu').onclick = (e) => {
     e.stopPropagation();
+    closeNetworkMenu();
     const qm = $('quick-menu-popover');
     const willOpen = qm.classList.contains('hidden');
     qm.classList.toggle('hidden', !willOpen);
@@ -484,7 +485,60 @@
   };
   $('qm-close').onclick = closeQuickMenu;
   $('quick-menu-popover').addEventListener('click', (e) => e.stopPropagation());
-  window.addEventListener('click', () => closeQuickMenu());
+  $('nm-close').onclick = closeNetworkMenu;
+  $('network-menu-popover').addEventListener('click', (e) => e.stopPropagation());
+  window.addEventListener('click', () => { closeQuickMenu(); closeNetworkMenu(); });
+
+  $('nm-copy-ip').onclick = () => {
+    if (lastIpInfo && lastIpInfo.ip) {
+      copyText(lastIpInfo.ip);
+      showToast(`IP disalin: ${lastIpInfo.ip}`);
+    } else {
+      showToast('IP belum terdeteksi');
+    }
+  };
+  $('nm-refresh-ip').onclick = () => { checkPublicIp(true); };
+  $('nm-region').onchange = (e) => {
+    const region = e.target.value || 'auto';
+    const label = e.target.options[e.target.selectedIndex]?.text || region;
+    send({ cmd: 'update_settings', settings: { ...state.settings, region } });
+    showToast(region === 'auto' ? 'Lokasi dikembalikan ke Asli (Auto)' : `Lokasi diubah ke ${label}`);
+  };
+  $('nm-refresh-adapters').onclick = () => {
+    send({ cmd: 'list_network_adapters' });
+    showToast('Daftar adapter diperbarui');
+  };
+  $('nm-vpn-adapter').onchange = () => {
+    const vpn_adapter = $('nm-vpn-adapter').value || '';
+    send({ cmd: 'update_settings', settings: { ...state.settings, vpn_adapter } });
+    showToast(vpn_adapter ? `VPN Adapter diubah ke ${vpn_adapter}` : 'VPN Adapter dinonaktifkan');
+  };
+  $('nm-set-vpn-metric').onclick = () => {
+    const adapter = $('nm-vpn-adapter').value || state.settings.vpn_adapter || '';
+    if (!adapter) {
+      showToast('Pilih VPN Adapter terlebih dahulu');
+      return;
+    }
+    send({ cmd: 'set_vpn_adapter_metric', adapter_name: adapter });
+  };
+  $('nm-reset-vpn-metric').onclick = () => {
+    const adapter = $('nm-vpn-adapter').value || state.settings.vpn_adapter || '';
+    if (!adapter) {
+      showToast('Pilih VPN Adapter terlebih dahulu');
+      return;
+    }
+    send({ cmd: 'reset_vpn_adapter_metric', adapter_name: adapter });
+  };
+  $('nm-proxy-save').onclick = () => {
+    const proxy_server = ($('nm-proxy').value || '').trim();
+    send({ cmd: 'update_settings', settings: { ...state.settings, proxy_server } });
+    showToast(proxy_server ? 'Proxy Server disimpan (restart tab/browser jika perlu)' : 'Proxy Server dinonaktifkan');
+  };
+  $('nm-proxy').onkeydown = (e) => { if (e.key === 'Enter') $('nm-proxy-save').click(); };
+  $('nm-open-profile-dns').onclick = () => {
+    closeNetworkMenu();
+    $('btn-edit-profile').click();
+  };
 
   $('qm-zoom-out').onclick = () => send({ cmd: 'zoom', delta: -0.1 });
   $('qm-zoom-reset').onclick = () => send({ cmd: 'zoom', delta: 0.0, reset: true });
@@ -1053,6 +1107,14 @@
     }
     send({ cmd: 'set_vpn_adapter_metric', adapter_name: adapter });
   };
+  $('btn-reset-vpn-metric').onclick = () => {
+    const adapter = $('set-vpn-adapter').value;
+    if (!adapter) {
+      showToast('Pilih VPN Adapter terlebih dahulu');
+      return;
+    }
+    send({ cmd: 'reset_vpn_adapter_metric', adapter_name: adapter });
+  };
   $('btn-clear-profile-data').onclick = () => {
     const prof = getActiveProfile();
     if (!prof) return;
@@ -1071,6 +1133,11 @@
       const qm = $('quick-menu-popover');
       if (qm && !qm.classList.contains('hidden')) {
         closeQuickMenu();
+        return;
+      }
+      const nm = $('network-menu-popover');
+      if (nm && !nm.classList.contains('hidden')) {
+        closeNetworkMenu();
         return;
       }
       if (state.overlay) {
