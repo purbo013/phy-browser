@@ -145,6 +145,57 @@ html, body {
   font-size: 9px; line-height: 1;
   background: var(--bg-rail); border-radius: 99px; padding: 1px;
 }
+.profile-hover-card {
+  position: fixed; z-index: 60; left: 64px; top: 58px; width: 252px;
+  padding: 10px; border-radius: 14px;
+  background: var(--bg-sidebar); border: 1px solid var(--border);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.52);
+  pointer-events: none; display: flex; flex-direction: column; gap: 8px;
+}
+.phc-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding-bottom: 7px; border-bottom: 1px solid var(--border);
+}
+.phc-prof { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.phc-dot {
+  width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0;
+  background: var(--phc-color, var(--accent));
+  box-shadow: 0 0 8px var(--phc-color, var(--accent));
+}
+.phc-name {
+  font-size: 12.5px; font-weight: 700; color: var(--text-primary);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.phc-count {
+  font-size: 10px; font-weight: 700; padding: 2px 6px; border-radius: 99px;
+  background: color-mix(in srgb, var(--phc-color, var(--accent)) 18%, transparent);
+  color: var(--text-primary); flex-shrink: 0;
+}
+.phc-sec-lbl {
+  font-size: 9.5px; font-weight: 700; letter-spacing: .05em;
+  text-transform: uppercase; color: var(--text-muted); margin-bottom: 3px;
+}
+.phc-pins { display: flex; flex-wrap: wrap; gap: 5px; }
+.phc-pin-chip {
+  display: inline-flex; align-items: center; gap: 5px; max-width: 112px;
+  padding: 4px 7px; border-radius: 8px;
+  background: var(--bg-surface); border: 1px solid var(--border);
+  font-size: 10.5px; color: var(--text-primary);
+}
+.phc-pin-chip img { width: 13px; height: 13px; border-radius: 3px; flex-shrink: 0; }
+.phc-pin-chip span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.phc-tabs { display: flex; flex-direction: column; gap: 3px; }
+.phc-tab-row {
+  display: flex; align-items: center; gap: 6px; padding: 4px 6px;
+  border-radius: 7px; background: var(--bg-surface); font-size: 11px; color: var(--text-primary);
+}
+.phc-tab-row.active {
+  border: 1px solid color-mix(in srgb, var(--phc-color, var(--accent)) 55%, transparent);
+}
+.phc-tab-row img { width: 13px; height: 13px; border-radius: 3px; flex-shrink: 0; }
+.phc-tab-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.phc-empty { font-size: 10.5px; color: var(--text-muted); padding: 2px 0; }
+.phc-more { font-size: 10px; color: var(--text-muted); text-align: right; padding-top: 2px; }
 
 .rail-btn {
   width: 36px; height: 36px; border-radius: 10px; border: none;

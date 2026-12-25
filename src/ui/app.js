@@ -192,6 +192,13 @@
         cutouts.push({ x: 0, y: 0, width: rw, height: vh, sharp: true });
       }
     }
+    const phc = $('profile-hover-card');
+    if (phc && !phc.classList.contains('hidden')) {
+      const pr = phc.getBoundingClientRect();
+      if (pr.width > 0 && pr.height > 0) {
+        cutouts.push({ x: pr.left, y: pr.top, width: pr.width, height: pr.height });
+      }
+    }
     const sb = $('tab-sidebar');
     if (sb && sb.classList.contains('floating') && !sb.classList.contains('collapsed') && state.settings.tab_layout !== 'horizontal') {
       const sbRect = sb.getBoundingClientRect();
@@ -316,6 +323,89 @@
     return `rgba(${r},${g},${b},${alpha})`;
   }
 
+  let phcTimer = 0;
+  function hideProfileHoverCard() {
+    if (phcTimer) { clearTimeout(phcTimer); phcTimer = 0; }
+    const card = $('profile-hover-card');
+    if (card && !card.classList.contains('hidden')) {
+      card.classList.add('hidden');
+      scheduleViewportLayoutSync();
+    }
+  }
+
+  function showProfileHoverCard(p, anchorEl) {
+    if (!p || !anchorEl || state.draggingProfileId) return;
+    if (phcTimer) clearTimeout(phcTimer);
+    phcTimer = setTimeout(() => {
+      phcTimer = 0;
+      if (state.draggingProfileId) return;
+      const card = $('profile-hover-card');
+      if (!card) return;
+      const isLocked = !!p.pin_hash;
+      const tabs = state.tabs.filter((t) => t.profile_id === p.id);
+      const pins = p.pinned_apps || [];
+      card.style.setProperty('--phc-color', p.color || '#6366f1');
+
+      let bodyHtml = '';
+      if (isLocked) {
+        bodyHtml = `<div class="phc-empty">🔒 Terkunci PIN • ${pins.length} Pin • ${tabs.length} Tab Aktif</div>`;
+      } else {
+        const pinsHtml = pins.length
+          ? `<div>
+              <div class="phc-sec-lbl">Pinned Apps (${pins.length})</div>
+              <div class="phc-pins">${pins.slice(0, 6).map((a) => `
+                <div class="phc-pin-chip">
+                  <img src="${escapeHtml(getPinnedFavicon(a))}" onerror="this.src='${APP_ICON_URI}'" />
+                  <span>${escapeHtml(getPinnedDomainLabel(a))}</span>
+                </div>`).join('')}
+              </div>
+            </div>`
+          : '';
+
+        const latestTabs = [...tabs]
+          .sort((a, b) => (b.last_active_at || 0) - (a.last_active_at || 0))
+          .slice(0, 4);
+        const tabsHtml = latestTabs.length
+          ? `<div>
+              <div class="phc-sec-lbl">Tab Terakhir</div>
+              <div class="phc-tabs">${latestTabs.map((t) => {
+                const fav = (t.favicon && t.favicon.trim()) ? t.favicon.trim() : APP_ICON_URI;
+                const title = t.custom_title || t.title || extractDomain(t.url) || 'Tab Baru';
+                const isActive = t.id === state.active_tab_id;
+                return `<div class="phc-tab-row${isActive ? ' active' : ''}">
+                  <img src="${escapeHtml(fav)}" onerror="this.src='${APP_ICON_URI}'" />
+                  <span class="phc-tab-title">${escapeHtml(title)}</span>
+                  ${t.is_sleeping ? '<span title="Sleeping">💤</span>' : ''}
+                </div>`;
+              }).join('')}</div>
+            </div>`
+          : `<div class="phc-empty">Belum ada tab terbuka</div>`;
+        bodyHtml = `${pinsHtml}${tabsHtml}`;
+      }
+
+      card.innerHTML = `
+        <div class="phc-head">
+          <div class="phc-prof">
+            <span class="phc-dot"></span>
+            <span class="phc-name">${escapeHtml(p.name)}${isLocked ? ' 🔒' : ''}</span>
+          </div>
+          <span class="phc-count">${tabs.length} tab</span>
+        </div>
+        ${bodyHtml}
+      `;
+
+      const ar = anchorEl.getBoundingClientRect();
+      const railRect = $('profile-rail').getBoundingClientRect();
+      card.style.left = `${Math.max(62, Math.round(railRect.right + 8))}px`;
+      card.style.top = '8px';
+      card.classList.remove('hidden');
+      const ch = card.offsetHeight || 160;
+      const top = Math.max(8, Math.min(window.innerHeight - ch - 10, Math.round(ar.top)));
+      card.style.top = `${top}px`;
+      scheduleViewportLayoutSync();
+    }, 90);
+  }
+
   function renderProfiles() {
     const container = $('profile-list');
     container.innerHTML = '';
@@ -328,9 +418,11 @@
       btn.className = 'profile-pill' + (p.id === state.active_profile_id ? ' active' : '') + (isInitial ? ' is-initial' : '');
       btn.style.setProperty('--p-color', p.color);
       btn.draggable = true;
-      btn.title = `${p.name} (${count} tab)${p.pin_hash ? ' • 🔒 Terkunci PIN' : ''} — Seret untuk ubah urutan • Klik kanan untuk Edit/Hapus`;
       btn.innerHTML = `${getProfileIconHtml(p)}${p.pin_hash ? '<span class="profile-lock-dot" title="Terkunci PIN">🔒</span>' : ''}${count > 0 ? `<span class="profile-count-dot">${count}</span>` : ''}`;
+      btn.onmouseenter = () => showProfileHoverCard(p, btn);
+      btn.onmouseleave = () => hideProfileHoverCard();
       btn.onclick = () => {
+        hideProfileHoverCard();
         if (p.id === state.active_profile_id) {
           if (state.overlay) closeOverlay();
           return;
@@ -340,9 +432,11 @@
       btn.oncontextmenu = (e) => {
         e.preventDefault();
         e.stopPropagation();
+        hideProfileHoverCard();
         send({ cmd: 'show_profile_menu', profile_id: p.id });
       };
       btn.ondragstart = (e) => {
+        hideProfileHoverCard();
         state.draggingProfileId = p.id;
         btn.classList.add('dragging');
         e.dataTransfer.effectAllowed = 'move';
@@ -2583,6 +2677,7 @@
     if (railHideTimer) clearTimeout(railHideTimer);
     railHideTimer = setTimeout(() => {
       railHideTimer = 0;
+      hideProfileHoverCard();
       const rail = $('profile-rail');
       if (rail.classList.contains('rail-open')) {
         rail.classList.remove('rail-open');
