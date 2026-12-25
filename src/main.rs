@@ -13,8 +13,9 @@ mod storage;
 mod vpn_proxy;
 
 use std::collections::HashMap;
-use std::sync::{Arc, RwLock};
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use chrono::Utc;
@@ -1779,11 +1780,14 @@ impl BrowserApp {
                 );
             }
             ShellCommand::SetVpnAdapterMetric { adapter_name } => {
-                let msg = match vpn_proxy::set_adapter_metric_high(&adapter_name) {
-                    Ok(()) => format!("Metric '{adapter_name}' diatur ke 500! Aplikasi Windows lain tetap memakai internet normal."),
-                    Err(e) => e,
-                };
-                self.push_event(shell_wv, json!({ "type": "toast", "message": msg }));
+                let p = proxy.clone();
+                std::thread::spawn(move || {
+                    let msg = match vpn_proxy::set_adapter_metric_high(&adapter_name) {
+                        Ok(()) => format!("Metric '{adapter_name}' diatur ke 500! Aplikasi Windows lain tetap memakai internet normal."),
+                        Err(e) => e,
+                    };
+                    let _ = p.send_event(UserEvent::LanEvent(LanEvent::Toast(msg)));
+                });
             }
             ShellCommand::LanRefreshPeers => {
                 self.push_lan_state(shell_wv, false);
@@ -2442,7 +2446,7 @@ fn main() -> wry::Result<()> {
     let shell_html = build_shell_html();
     let shell_proxy = proxy.clone();
     let mut shell_args = String::from(
-        "--disable-gpu-shader-disk-cache --disk-cache-size=8388608 --renderer-process-limit=2",
+        "--disable-gpu-shader-disk-cache --disk-cache-size=8388608 --renderer-process-limit=2 --disable-backgrounding-occluded-windows --disable-renderer-backgrounding",
     );
     if let Some(proxy_val) = app.effective_proxy_server() {
         shell_args.push_str(&format!(" --proxy-server={proxy_val}"));
@@ -2481,7 +2485,48 @@ fn main() -> wry::Result<()> {
     let mut last_state_save = Instant::now();
     let mut last_blocker_save = Instant::now();
 
+    let heartbeat = Arc::new(AtomicU64::new(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs(),
+    ));
+    let last_op = Arc::new(Mutex::new(String::from("startup")));
+    {
+        let hb = Arc::clone(&heartbeat);
+        let op = Arc::clone(&last_op);
+        std::thread::spawn(move || loop {
+            std::thread::sleep(Duration::from_secs(6));
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs();
+            let prev = hb.load(Ordering::Relaxed);
+            if now.saturating_sub(prev) >= 12 {
+                let what = op.lock().map(|g| g.clone()).unwrap_or_default();
+                logger::log_error("MAIN_THREAD_STALL", &format!("Event loop stalled >=12s at: {what}"));
+            }
+        });
+    }
+
     event_loop.run(move |event, _, control_flow| {
+        heartbeat.store(
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs(),
+            Ordering::Relaxed,
+        );
+        if let Ok(mut g) = last_op.lock() {
+            *g = match &event {
+                Event::UserEvent(UserEvent::ShellIpc(_)) => "ShellIpc".to_string(),
+                Event::UserEvent(UserEvent::TabIpc(_)) => "TabIpc".to_string(),
+                Event::UserEvent(UserEvent::OpenContextMenu(_)) => "OpenContextMenu".to_string(),
+                Event::UserEvent(UserEvent::CtxIpc(_)) => "CtxIpc".to_string(),
+                Event::NewEvents(StartCause::ResumeTimeReached { .. }) => "TimerTick".to_string(),
+                _ => "WindowEvent".to_string(),
+            };
+        }
         *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_secs(4));
 
         match event {
@@ -2894,6 +2939,10 @@ fn main() -> wry::Result<()> {
                 ..
             } if window_id == window.id() => {
                 ctx_window.set_visible(false);
+                if !window.is_minimized() {
+                    sync_shell_webview_bounds(&window, &shell_wv);
+                    app.sync_webview_visibility_and_bounds(&window, &proxy);
+                }
             }
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
