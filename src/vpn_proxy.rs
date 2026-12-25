@@ -1,7 +1,8 @@
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener, TcpStream, ToSocketAddrs};
 use std::os::windows::io::FromRawSocket;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -11,6 +12,11 @@ use windows::Win32::NetworkManagement::IpHelper::{
     IP_ADAPTER_ADDRESSES_LH,
 };
 use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
+use windows::Win32::Networking::WinHttp::{
+    WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryDataAvailable,
+    WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest, WINHTTP_ACCESS_TYPE_NO_PROXY,
+    WINHTTP_FLAG_SECURE,
+};
 use windows::Win32::Networking::WinSock::{
     bind, closesocket, connect, setsockopt, socket, WSAStartup, AF_INET, INVALID_SOCKET,
     IPPROTO_IP, IPPROTO_TCP, IP_UNICAST_IF, SOCKADDR, SOCKADDR_IN, SOCKET, SOCKET_ERROR,
@@ -35,6 +41,190 @@ struct CachedAdapter {
 }
 
 static ADAPTER_CACHE: Mutex<Option<CachedAdapter>> = Mutex::new(None);
+static DOH_CACHE: OnceLock<Mutex<HashMap<(String, String), (Instant, Vec<Ipv4Addr>)>>> =
+    OnceLock::new();
+
+fn doh_server_ip(provider: &str) -> Option<&'static str> {
+    match provider.trim() {
+        "cloudflare" => Some("1.1.1.1"),
+        "google" => Some("8.8.8.8"),
+        "quad9" => Some("9.9.9.9"),
+        "adguard" => Some("94.140.14.14"),
+        "opendns" => Some("208.67.222.222"),
+        _ => None,
+    }
+}
+
+fn build_dns_query(host: &str) -> Vec<u8> {
+    let mut pkt = Vec::with_capacity(64);
+    pkt.extend_from_slice(&[0x12, 0x34]); // ID
+    pkt.extend_from_slice(&[0x01, 0x00]); // Standard query, RD=1
+    pkt.extend_from_slice(&[0x00, 0x01]); // QDCOUNT = 1
+    pkt.extend_from_slice(&[0x00, 0x00, 0x00, 0x00, 0x00, 0x00]); // AN/NS/AR = 0
+    for label in host.split('.') {
+        let bytes = label.as_bytes();
+        if bytes.is_empty() || bytes.len() > 63 {
+            continue;
+        }
+        pkt.push(bytes.len() as u8);
+        pkt.extend_from_slice(bytes);
+    }
+    pkt.push(0); // Root label
+    pkt.extend_from_slice(&[0x00, 0x01]); // QTYPE = A
+    pkt.extend_from_slice(&[0x00, 0x01]); // QCLASS = IN
+    pkt
+}
+
+fn skip_dns_name(pkt: &[u8], mut pos: usize) -> Option<usize> {
+    while pos < pkt.len() {
+        let len = pkt[pos];
+        if len == 0 {
+            return Some(pos + 1);
+        }
+        if (len & 0xC0) == 0xC0 {
+            return Some(pos + 2);
+        }
+        pos += 1 + (len as usize);
+    }
+    None
+}
+
+fn parse_dns_a_records(pkt: &[u8]) -> Vec<Ipv4Addr> {
+    let mut ips = Vec::new();
+    if pkt.len() < 12 {
+        return ips;
+    }
+    let qdcount = u16::from_be_bytes([pkt[4], pkt[5]]) as usize;
+    let ancount = u16::from_be_bytes([pkt[6], pkt[7]]) as usize;
+    let mut pos = 12usize;
+    for _ in 0..qdcount {
+        let Some(next) = skip_dns_name(pkt, pos) else {
+            return ips;
+        };
+        pos = next + 4; // QTYPE + QCLASS
+        if pos > pkt.len() {
+            return ips;
+        }
+    }
+    for _ in 0..ancount {
+        let Some(next) = skip_dns_name(pkt, pos) else {
+            break;
+        };
+        pos = next;
+        if pos + 10 > pkt.len() {
+            break;
+        }
+        let rtype = u16::from_be_bytes([pkt[pos], pkt[pos + 1]]);
+        let rdlength = u16::from_be_bytes([pkt[pos + 8], pkt[pos + 9]]) as usize;
+        pos += 10;
+        if pos + rdlength > pkt.len() {
+            break;
+        }
+        if rtype == 1 && rdlength == 4 {
+            ips.push(Ipv4Addr::new(
+                pkt[pos],
+                pkt[pos + 1],
+                pkt[pos + 2],
+                pkt[pos + 3],
+            ));
+        }
+        pos += rdlength;
+    }
+    ips
+}
+
+fn doh_resolve_ipv4(host: &str, provider: &str) -> Vec<Ipv4Addr> {
+    let Some(server_ip) = doh_server_ip(provider) else {
+        return Vec::new();
+    };
+    let cache = DOH_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let key = (provider.to_string(), host.to_lowercase());
+    if let Ok(guard) = cache.lock() {
+        if let Some((ts, ips)) = guard.get(&key) {
+            if ts.elapsed() < Duration::from_secs(120) && !ips.is_empty() {
+                return ips.clone();
+            }
+        }
+    }
+
+    let query = build_dns_query(host);
+    let mut resp_bytes = Vec::new();
+    unsafe {
+        let agent: Vec<u16> = "PhyBrowser\0".encode_utf16().collect();
+        let h_session = WinHttpOpen(
+            windows::core::PCWSTR(agent.as_ptr()),
+            WINHTTP_ACCESS_TYPE_NO_PROXY,
+            windows::core::PCWSTR::null(),
+            windows::core::PCWSTR::null(),
+            0,
+        );
+        if !h_session.is_null() {
+            let srv_w: Vec<u16> = format!("{server_ip}\0").encode_utf16().collect();
+            let h_conn = WinHttpConnect(h_session, windows::core::PCWSTR(srv_w.as_ptr()), 443, 0);
+            if !h_conn.is_null() {
+                let verb_w: Vec<u16> = "POST\0".encode_utf16().collect();
+                let path_w: Vec<u16> = "/dns-query\0".encode_utf16().collect();
+                let h_req = WinHttpOpenRequest(
+                    h_conn,
+                    windows::core::PCWSTR(verb_w.as_ptr()),
+                    windows::core::PCWSTR(path_w.as_ptr()),
+                    windows::core::PCWSTR::null(),
+                    windows::core::PCWSTR::null(),
+                    std::ptr::null(),
+                    WINHTTP_FLAG_SECURE,
+                );
+                if !h_req.is_null() {
+                    let hdr_w: Vec<u16> =
+                        "Content-Type: application/dns-message\r\nAccept: application/dns-message\r\n\0"
+                            .encode_utf16()
+                            .collect();
+                    let sent = WinHttpSendRequest(
+                        h_req,
+                        Some(&hdr_w[..hdr_w.len() - 1]),
+                        Some(query.as_ptr() as *const core::ffi::c_void),
+                        query.len() as u32,
+                        query.len() as u32,
+                        0,
+                    );
+                    if sent.is_ok() && WinHttpReceiveResponse(h_req, std::ptr::null_mut()).is_ok() {
+                        loop {
+                            let mut avail: u32 = 0;
+                            if WinHttpQueryDataAvailable(h_req, &mut avail).is_err() || avail == 0 {
+                                break;
+                            }
+                            let mut chunk = vec![0u8; avail as usize];
+                            let mut read: u32 = 0;
+                            if WinHttpReadData(
+                                h_req,
+                                chunk.as_mut_ptr() as *mut core::ffi::c_void,
+                                avail,
+                                &mut read,
+                            )
+                            .is_ok()
+                                && read > 0
+                            {
+                                resp_bytes.extend_from_slice(&chunk[..read as usize]);
+                            } else {
+                                break;
+                            }
+                        }
+                    }
+                    let _ = WinHttpCloseHandle(h_req);
+                }
+                let _ = WinHttpCloseHandle(h_conn);
+            }
+            let _ = WinHttpCloseHandle(h_session);
+        }
+    }
+
+    let ips = parse_dns_a_records(&resp_bytes);
+    if !ips.is_empty() {
+        if let Ok(mut guard) = cache.lock() {
+            guard.insert(key, (Instant::now(), ips.clone()));
+        }
+    }
+    ips
+}
 
 fn init_winsock() {
     static ONCE: std::sync::Once = std::sync::Once::new();
@@ -228,14 +418,36 @@ fn connect_via_adapter(remote: SocketAddrV4, if_index: u32, local_ip: Ipv4Addr) 
     }
 }
 
-fn connect_target(host_port: &str, adapter_name: &Arc<RwLock<String>>) -> std::io::Result<TcpStream> {
-    let addrs: Vec<SocketAddrV4> = host_port
-        .to_socket_addrs()?
-        .filter_map(|a| match a {
-            SocketAddr::V4(v4) => Some(v4),
-            SocketAddr::V6(_) => None,
-        })
-        .collect();
+fn connect_target(
+    host_port: &str,
+    adapter_name: &Arc<RwLock<String>>,
+    dns_provider: &str,
+) -> std::io::Result<TcpStream> {
+    let mut addrs: Vec<SocketAddrV4> = Vec::new();
+    if let Some((host, port_str)) = host_port.rsplit_once(':') {
+        if let Ok(port) = port_str.parse::<u16>() {
+            let clean_host = host.trim_matches(|c| c == '[' || c == ']');
+            if let Ok(ip) = clean_host.parse::<Ipv4Addr>() {
+                addrs.push(SocketAddrV4::new(ip, port));
+            } else if !dns_provider.is_empty()
+                && !clean_host.eq_ignore_ascii_case("localhost")
+                && !clean_host.ends_with(".local")
+            {
+                for ip in doh_resolve_ipv4(clean_host, dns_provider) {
+                    addrs.push(SocketAddrV4::new(ip, port));
+                }
+            }
+        }
+    }
+    if addrs.is_empty() {
+        addrs = host_port
+            .to_socket_addrs()?
+            .filter_map(|a| match a {
+                SocketAddr::V4(v4) => Some(v4),
+                SocketAddr::V6(_) => None,
+            })
+            .collect();
+    }
     if addrs.is_empty() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::NotFound,
@@ -285,7 +497,7 @@ fn relay_bidirectional(mut client: TcpStream, mut remote: TcpStream) {
     let _ = t1.join();
 }
 
-fn handle_client(mut stream: TcpStream, adapter_name: Arc<RwLock<String>>) {
+fn handle_client(mut stream: TcpStream, adapter_name: Arc<RwLock<String>>, dns_provider: String) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
     let Ok(cloned) = stream.try_clone() else {
         return;
@@ -323,7 +535,7 @@ fn handle_client(mut stream: TcpStream, adapter_name: Arc<RwLock<String>>) {
         } else {
             format!("{target}:443")
         };
-        match connect_target(&host_port, &adapter_name) {
+        match connect_target(&host_port, &adapter_name, &dns_provider) {
             Ok(remote) => {
                 if stream
                     .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
@@ -369,7 +581,7 @@ fn handle_client(mut stream: TcpStream, adapter_name: Arc<RwLock<String>>) {
             (hp_full, target.to_string())
         };
 
-        match connect_target(&host_port, &adapter_name) {
+        match connect_target(&host_port, &adapter_name, &dns_provider) {
             Ok(mut remote) => {
                 let mut req_buf = format!("{method} {path} {version}\r\n");
                 for h in &headers {
@@ -420,13 +632,26 @@ fn handle_client(mut stream: TcpStream, adapter_name: Arc<RwLock<String>>) {
 }
 
 pub fn start_local_proxy(adapter_name: Arc<RwLock<String>>) -> std::io::Result<u16> {
+    start_proxy_with_dns(adapter_name, String::new())
+}
+
+pub fn start_dns_proxy(dns_provider: String) -> std::io::Result<u16> {
+    let empty_adapter = Arc::new(RwLock::new(String::new()));
+    start_proxy_with_dns(empty_adapter, dns_provider)
+}
+
+fn start_proxy_with_dns(
+    adapter_name: Arc<RwLock<String>>,
+    dns_provider: String,
+) -> std::io::Result<u16> {
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
     thread::spawn(move || {
         for conn in listener.incoming() {
             if let Ok(stream) = conn {
                 let adapter_ref = Arc::clone(&adapter_name);
-                thread::spawn(move || handle_client(stream, adapter_ref));
+                let dns_ref = dns_provider.clone();
+                thread::spawn(move || handle_client(stream, adapter_ref, dns_ref));
             }
         }
     });

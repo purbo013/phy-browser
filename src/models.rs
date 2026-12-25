@@ -28,6 +28,8 @@ pub struct Profile {
     pub pin_hash: Option<String>,
     #[serde(default)]
     pub emails: Vec<String>,
+    #[serde(default)]
+    pub dns_provider: String,
     pub created_at: String,
 }
 
@@ -320,6 +322,8 @@ pub enum ShellCommand {
         pin: Option<String>,
         #[serde(default)]
         emails: Vec<String>,
+        #[serde(default)]
+        dns_provider: String,
     },
     UpdateProfile {
         profile_id: String,
@@ -332,6 +336,8 @@ pub enum ShellCommand {
         clear_pin: bool,
         #[serde(default)]
         emails: Vec<String>,
+        #[serde(default)]
+        dns_provider: String,
     },
     DeleteProfile {
         profile_id: String,

@@ -233,6 +233,7 @@ impl Storage {
                 blocker_enabled: true,
                 pin_hash: None,
                 emails: Vec::new(),
+                dns_provider: String::new(),
                 created_at: now.clone(),
             },
             Profile {
@@ -270,6 +271,7 @@ impl Storage {
                 blocker_enabled: true,
                 pin_hash: None,
                 emails: Vec::new(),
+                dns_provider: String::new(),
                 created_at: now.clone(),
             },
             Profile {
@@ -307,6 +309,7 @@ impl Storage {
                 blocker_enabled: true,
                 pin_hash: None,
                 emails: Vec::new(),
+                dns_provider: String::new(),
                 created_at: now.clone(),
             },
         ];

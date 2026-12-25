@@ -1933,6 +1933,7 @@
     $('pm-name').value = '';
     $('pm-emails').value = '';
     $('pm-pin').value = '';
+    $('pm-dns').value = '';
     openOverlay('profile-modal');
     setTimeout(() => $('pm-name').focus(), 20);
   };
@@ -1963,6 +1964,7 @@
     $('pm-name').value = prof.name;
     $('pm-emails').value = (prof.emails || []).join('\n');
     $('pm-pin').value = '';
+    $('pm-dns').value = prof.dns_provider || '';
     openOverlay('profile-modal');
   };
   function parseProfileEmails(raw) {
@@ -1987,6 +1989,7 @@
       $('pm-pin').focus();
       return;
     }
+    const dns_provider = $('pm-dns').value || '';
     if (state.editingProfileId) {
       send({
         cmd: 'update_profile',
@@ -1997,6 +2000,7 @@
         pin: rawPin || null,
         clear_pin: !!state.clearingProfilePin && rawPin === '',
         emails,
+        dns_provider,
       });
     } else {
       send({
@@ -2006,6 +2010,7 @@
         color: state.selectedColor,
         pin: rawPin || null,
         emails,
+        dns_provider,
       });
     }
     state.clearingProfilePin = false;
@@ -3099,6 +3104,7 @@
         $('pm-name').value = prof.name;
         $('pm-emails').value = (prof.emails || []).join('\n');
         $('pm-pin').value = '';
+        $('pm-dns').value = prof.dns_provider || '';
         openOverlay('profile-modal');
       }
     } else if (event.type === 'confirm_delete_profile') {

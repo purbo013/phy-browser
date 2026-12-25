@@ -99,6 +99,7 @@ struct BrowserApp {
     last_ram_check: Instant,
     vpn_adapter_shared: Arc<RwLock<String>>,
     local_proxy_port: Option<u16>,
+    dns_proxies: HashMap<String, u16>,
     lan_share: LanShareService,
     extensions: Vec<InstalledExtension>,
     blocker: BlockerEngine,
@@ -147,6 +148,7 @@ impl BrowserApp {
             last_ram_check: Instant::now() - Duration::from_secs(10),
             vpn_adapter_shared,
             local_proxy_port,
+            dns_proxies: HashMap::new(),
             lan_share,
             extensions,
             blocker,
@@ -638,6 +640,28 @@ impl BrowserApp {
         let rect = self.content_rect(window);
 
         let effective_proxy = self.effective_proxy_server();
+        let prof_dns = self
+            .state
+            .profiles
+            .iter()
+            .find(|p| p.id == tab.profile_id)
+            .map(|p| p.dns_provider.clone())
+            .unwrap_or_default();
+
+        let effective_proxy = if effective_proxy.is_none() && !prof_dns.trim().is_empty() {
+            let port_opt = if let Some(&p) = self.dns_proxies.get(&prof_dns) {
+                Some(p)
+            } else if let Ok(port) = vpn_proxy::start_dns_proxy(prof_dns.clone()) {
+                self.dns_proxies.insert(prof_dns.clone(), port);
+                Some(port)
+            } else {
+                None
+            };
+            port_opt.map(|p| format!("http://127.0.0.1:{p}"))
+        } else {
+            effective_proxy
+        };
+
         let web_context = self
             .web_contexts
             .entry(session_key)
@@ -1057,6 +1081,7 @@ impl BrowserApp {
                 color,
                 pin,
                 emails,
+                dns_provider,
             } => {
                 let id = format!("profile_{}", Uuid::new_v4().simple());
                 let pin_hash = pin
@@ -1096,6 +1121,7 @@ impl BrowserApp {
                     blocker_enabled: true,
                     pin_hash,
                     emails: clean_emails,
+                    dns_provider,
                     created_at: Utc::now().to_rfc3339(),
                 });
                 self.state.active_profile_id = id.clone();
@@ -1114,17 +1140,23 @@ impl BrowserApp {
                 pin,
                 clear_pin,
                 emails,
+                dns_provider,
             } => {
                 let clean_emails: Vec<String> = emails
                     .into_iter()
                     .map(|e| e.trim().to_string())
                     .filter(|e| !e.is_empty())
                     .collect();
+                let mut dns_changed = false;
                 if let Some(p) = self.state.profiles.iter_mut().find(|x| x.id == profile_id) {
                     p.name = name;
                     p.icon = icon;
                     p.color = color;
                     p.emails = clean_emails;
+                    if p.dns_provider != dns_provider {
+                        p.dns_provider = dns_provider;
+                        dns_changed = true;
+                    }
                     if clear_pin {
                         p.pin_hash = None;
                     } else if let Some(raw_pin) = pin {
@@ -1136,6 +1168,12 @@ impl BrowserApp {
                 }
                 self.save_all();
                 self.push_state(shell_wv);
+                if dns_changed {
+                    self.push_event(
+                        shell_wv,
+                        json!({ "type": "toast", "message": "DNS profil diperbarui (restart PhyBrowser agar DNS baru aktif)" }),
+                    );
+                }
             }
             ShellCommand::DeleteProfile { profile_id } => {
                 let non_ephemeral = self
@@ -2339,6 +2377,17 @@ fn on_main_window_geometry_changed(
     );
 }
 
+fn dns_args_for_profile(provider: &str) -> Option<&'static str> {
+    match provider.trim() {
+        "cloudflare" => Some("--dns-over-https-mode=automatic --dns-over-https-templates=https://cloudflare-dns.com/dns-query"),
+        "google" => Some("--dns-over-https-mode=automatic --dns-over-https-templates=https://dns.google/dns-query"),
+        "quad9" => Some("--dns-over-https-mode=automatic --dns-over-https-templates=https://dns.quad9.net/dns-query"),
+        "adguard" => Some("--dns-over-https-mode=automatic --dns-over-https-templates=https://dns.adguard-dns.com/dns-query"),
+        "opendns" => Some("--dns-over-https-mode=automatic --dns-over-https-templates=https://doh.opendns.com/dns-query"),
+        _ => None,
+    }
+}
+
 fn is_valid_vault_passcode(code: &str) -> bool {
     (4..=7).contains(&code.len()) && code.chars().all(|c| c.is_ascii_digit())
 }
@@ -2580,20 +2629,19 @@ fn main() -> wry::Result<()> {
     // Floating glassmorphism context menu window (built lazily on first right-click so startup never blocks)
     let ctx_window = WindowBuilder::new()
         .with_decorations(false)
-        .with_transparent(true)
         .with_always_on_top(true)
         .with_visible(false)
         .with_skip_taskbar(true)
         .with_owner_window(window.hwnd())
-        .with_inner_size(LogicalSize::new(280.0, 360.0))
+        .with_inner_size(LogicalSize::new(268.0, 320.0))
         .build(&event_loop)
         .expect("Failed to create context menu window");
 
     let ctx_html = include_str!("ui/context_menu.html");
     let ctx_proxy = proxy.clone();
-    let mut ctx_wv: Option<WebView> = match WebViewBuilder::with_web_context(&mut shell_context)
+    let ctx_wv: Option<WebView> = match WebViewBuilder::with_web_context(&mut shell_context)
         .with_html(ctx_html)
-        .with_transparent(true)
+        .with_background_color(shell_bg_for_theme(&app.state.settings.theme))
         .with_additional_browser_args(&shell_args)
         .with_ipc_handler(move |req| {
             let _ = ctx_proxy.send_event(UserEvent::CtxIpc(req.body().to_string()));
@@ -2607,6 +2655,7 @@ fn main() -> wry::Result<()> {
         }
     };
     let mut pending_ctx_payload: Option<Value> = None;
+    let mut last_ctx_shown = Instant::now() - Duration::from_secs(10);
     let mut last_state_save = Instant::now();
     let mut last_blocker_save = Instant::now();
 
@@ -2644,12 +2693,25 @@ fn main() -> wry::Result<()> {
         );
         if let Ok(mut g) = last_op.lock() {
             *g = match &event {
-                Event::UserEvent(UserEvent::ShellIpc(_)) => "ShellIpc".to_string(),
+                Event::UserEvent(UserEvent::ShellIpc(body)) => {
+                    let cmd_name = serde_json::from_str::<Value>(body)
+                        .ok()
+                        .and_then(|v| v.get("cmd").and_then(|c| c.as_str()).map(str::to_string))
+                        .unwrap_or_else(|| "unknown".to_string());
+                    format!("ShellIpc:{cmd_name}")
+                }
                 Event::UserEvent(UserEvent::TabIpc(_)) => "TabIpc".to_string(),
+                Event::UserEvent(UserEvent::TabTitleChanged { .. }) => "TabTitleChanged".to_string(),
+                Event::UserEvent(UserEvent::TabNewWindow { .. }) => "TabNewWindow".to_string(),
+                Event::UserEvent(UserEvent::LanEvent(_)) => "LanEvent".to_string(),
+                Event::UserEvent(UserEvent::WebContextAction { action, .. }) => format!("WebCtxAction:{action}"),
                 Event::UserEvent(UserEvent::OpenContextMenu(_)) => "OpenContextMenu".to_string(),
                 Event::UserEvent(UserEvent::CtxIpc(_)) => "CtxIpc".to_string(),
                 Event::NewEvents(StartCause::ResumeTimeReached { .. }) => "TimerTick".to_string(),
-                _ => "WindowEvent".to_string(),
+                Event::WindowEvent { event: we, .. } => format!("WindowEvent:{we:?}"),
+                Event::MainEventsCleared => "MainEventsCleared".to_string(),
+                Event::RedrawRequested(_) => "RedrawRequested".to_string(),
+                _ => "OtherEvent".to_string(),
             };
         }
         *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_secs(4));
@@ -2882,9 +2944,9 @@ fn main() -> wry::Result<()> {
                             let h = val.get("height").and_then(|v| v.as_f64()).unwrap_or(300.0).clamp(80.0, 720.0);
                             let sx = val.get("screen_x").and_then(|v| v.as_i64()).unwrap_or(200) as i32;
                             let sy = val.get("screen_y").and_then(|v| v.as_i64()).unwrap_or(200) as i32;
-                            let scale = window.scale_factor();
-                            let pw = (w * scale) as i32;
-                            let ph = (h * scale) as i32;
+                            let scale = ctx_window.scale_factor();
+                            let pw = (w * scale).round() as i32;
+                            let ph = (h * scale).round() as i32;
                             let mut fx = sx;
                             let mut fy = sy;
                             if let Some(mon) = window.current_monitor().or_else(|| window.primary_monitor()) {
@@ -2897,8 +2959,25 @@ fn main() -> wry::Result<()> {
                                     fy = (sy - ph).max(mp.y + 8);
                                 }
                             }
-                            ctx_window.set_inner_size(LogicalSize::new(w, h));
-                            ctx_window.set_outer_position(PhysicalPosition::new(fx, fy));
+                            unsafe {
+                                use windows::Win32::Foundation::HWND;
+                                use windows::Win32::UI::WindowsAndMessaging::{
+                                    SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE,
+                                };
+                                let _ = SetWindowPos(
+                                    HWND(ctx_window.hwnd() as _),
+                                    HWND_TOPMOST,
+                                    fx,
+                                    fy,
+                                    pw,
+                                    ph,
+                                    SWP_NOACTIVATE,
+                                );
+                            }
+                            if let Some(wv) = &ctx_wv {
+                                apply_webview_physical_bounds(wv, 0, 0, pw, ph, None);
+                            }
+                            last_ctx_shown = Instant::now();
                             ctx_window.set_visible(true);
                             ctx_window.set_focus();
                         } else if cmd == "action" {
@@ -3042,17 +3121,17 @@ fn main() -> wry::Result<()> {
                 event: WindowEvent::Focused(false),
                 ..
             } if window_id == ctx_window.id() => {
-                ctx_window.set_visible(false);
+                if last_ctx_shown.elapsed() >= Duration::from_millis(300) {
+                    ctx_window.set_visible(false);
+                }
             }
             Event::WindowEvent {
                 window_id,
                 event: WindowEvent::Focused(true),
                 ..
             } if window_id == window.id() => {
-                ctx_window.set_visible(false);
-                if !window.is_minimized() {
-                    sync_shell_webview_bounds(&window, &shell_wv);
-                    app.sync_webview_visibility_and_bounds(&window, &proxy);
+                if last_ctx_shown.elapsed() >= Duration::from_millis(300) {
+                    ctx_window.set_visible(false);
                 }
             }
             Event::WindowEvent {
@@ -3065,6 +3144,24 @@ fn main() -> wry::Result<()> {
                 app.save_all();
                 app.blocker.save_if_dirty(app.storage.base_dir());
                 *control_flow = ControlFlow::Exit;
+            }
+            Event::WindowEvent {
+                window_id,
+                event: WindowEvent::Resized(size),
+                ..
+            } if window_id == ctx_window.id() => {
+                if size.width > 0 && size.height > 0 {
+                    if let Some(wv) = &ctx_wv {
+                        apply_webview_physical_bounds(
+                            wv,
+                            0,
+                            0,
+                            size.width as i32,
+                            size.height as i32,
+                            None,
+                        );
+                    }
+                }
             }
             Event::WindowEvent {
                 window_id,

@@ -851,6 +851,16 @@
                 <button type="button" class="btn-ghost-sm hidden" id="pm-clear-pin">Hapus PIN</button>
               </div>
               <input type="password" inputmode="numeric" maxlength="4" id="pm-pin" class="panel-search pm-pin-input" placeholder="4 angka (kosongkan jika tanpa PIN)" autocomplete="off" />
+
+              <label class="field-label">DNS Khusus Profil Ini (DNS-over-HTTPS)</label>
+              <select id="pm-dns" class="panel-select" style="width:100%">
+                <option value="">🌐 Default Sistem (Auto)</option>
+                <option value="cloudflare">☁️ Cloudflare (1.1.1.1)</option>
+                <option value="google">🔍 Google DNS (8.8.8.8)</option>
+                <option value="adguard">🛡️ AdGuard DNS (Blokir Iklan)</option>
+                <option value="quad9">🔒 Quad9 (9.9.9.9)</option>
+                <option value="opendns">🌐 OpenDNS</option>
+              </select>
             </div>
             <div class="modal-footer">
               <button class="btn-danger-sm hidden" id="pm-delete">Hapus Profil</button>
