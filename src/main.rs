@@ -1,7 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod adblock;
 mod blocker;
 mod crypto;
+mod download_bridge;
 mod extensions;
 mod lan_share;
 mod logger;
@@ -66,6 +68,11 @@ pub(crate) enum UserEvent {
     },
     OpenContextMenu(WebContextPayload),
     CtxIpc(String),
+    PhyDmRpcReply {
+        tab_id: String,
+        req_id: String,
+        response_json: String,
+    },
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -111,6 +118,7 @@ impl BrowserApp {
         let storage = Storage::new();
         logger::init(storage.base_dir().to_path_buf());
         let state = storage.load_state();
+        adblock::set_enabled(state.settings.adblock_enabled);
         let passwords = storage.load_passwords();
         let extensions = load_extensions(storage.base_dir());
         let blocker = BlockerEngine::load(storage.base_dir());
@@ -711,6 +719,8 @@ impl BrowserApp {
             }
             let _ = wv.zoom(tab.zoom_level);
             attach_webview_context_menu(&wv, tab.id.clone(), proxy.clone());
+            adblock::attach_webview_adblocker(&wv);
+            download_bridge::attach_webview_download_handler(&wv, proxy.clone());
             self.tab_webviews.insert(tab.id.clone(), wv);
             if let Some(t) = self.state.tabs.iter_mut().find(|x| x.id == tab_id) {
                 t.is_sleeping = false;
@@ -1887,6 +1897,7 @@ impl BrowserApp {
                 let region_changed = self.state.settings.region != settings.region;
                 let theme_changed = self.state.settings.theme != settings.theme;
                 let new_region = settings.region.clone();
+                adblock::set_enabled(settings.adblock_enabled);
                 settings.vault_passcode_hash = self.state.settings.vault_passcode_hash.clone();
                 if let Ok(mut g) = self.vpn_adapter_shared.write() {
                     *g = settings.vpn_adapter.clone();
@@ -2321,6 +2332,18 @@ impl BrowserApp {
                         .unwrap_or((None, None));
                     let _ = self.create_tab(window, proxy, pid, Some(url), None, sid);
                     self.push_state(shell_wv);
+                }
+            }
+            "phy_dm_rpc" => {
+                let req_id = val.get("req_id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let payload = val.get("payload").cloned().unwrap_or_else(|| json!({}));
+                if !req_id.is_empty() {
+                    download_bridge::handle_rpc_async(
+                        tab_id.to_string(),
+                        req_id,
+                        payload,
+                        proxy.clone(),
+                    );
                 }
             }
             _ => {}
@@ -2809,6 +2832,32 @@ fn main() -> wry::Result<()> {
                     value,
                 } => {
                     match action.as_str() {
+                        "phydm_download_link" => {
+                            if value.starts_with("http") {
+                                download_bridge::send_download_async(
+                                    value,
+                                    None,
+                                    String::new(),
+                                    proxy.clone(),
+                                );
+                            }
+                        }
+                        "phydm_grab_page" => {
+                            if value.starts_with("http") {
+                                let title = app
+                                    .state
+                                    .tabs
+                                    .iter()
+                                    .find(|t| t.id == tab_id)
+                                    .map(|t| t.title.clone())
+                                    .unwrap_or_default();
+                                download_bridge::send_media_grab_async(
+                                    value,
+                                    title,
+                                    proxy.clone(),
+                                );
+                            }
+                        }
                         "block_page" => {
                             if !is_system_url(&value) {
                                 app.blocker.add_block(&value, "full");
@@ -2875,6 +2924,19 @@ fn main() -> wry::Result<()> {
                             }
                         }
                         _ => {}
+                    }
+                }
+                UserEvent::PhyDmRpcReply {
+                    tab_id,
+                    req_id,
+                    response_json,
+                } => {
+                    if let Some(wv) = app.tab_webviews.get(&tab_id) {
+                        let req_json = serde_json::to_string(&req_id).unwrap_or_else(|_| "\"\"".to_string());
+                        let js = format!(
+                            "window.__PHY_DM_RESOLVE__ && window.__PHY_DM_RESOLVE__({req_json}, {response_json});"
+                        );
+                        let _ = wv.evaluate_script(&js);
                     }
                 }
                 UserEvent::OpenContextMenu(p) => {

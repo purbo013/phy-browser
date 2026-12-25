@@ -99,6 +99,36 @@ pub fn tab_init_script(tab_id: &str, adblock_enabled: bool, region: &str) -> Str
     }} catch (_) {{}}
   }}
 
+  // ---- Chrome Extension Runtime Shim for Phy Download Manager ----
+  const __phyDmCbs = new Map();
+  let __phyDmSeq = 0;
+  window.__PHY_DM_RESOLVE__ = function(reqId, resp) {{
+    const cb = __phyDmCbs.get(reqId);
+    if (cb) {{
+      __phyDmCbs.delete(reqId);
+      try {{ cb(resp); }} catch (_) {{}}
+    }}
+  }};
+  if (typeof window.chrome === 'undefined') window.chrome = {{}};
+  if (!window.chrome.runtime) window.chrome.runtime = {{}};
+  if (!window.chrome.runtime.id) window.chrome.runtime.id = 'phybrowser-ext';
+  if (!window.chrome.runtime.onMessage) window.chrome.runtime.onMessage = {{ addListener: () => {{}} }};
+  if (!window.chrome.runtime.getURL) {{
+    window.chrome.runtime.getURL = function(p) {{
+      if (String(p || '').includes('icon')) {{
+        return "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2338bdf8' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'><path d='M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4'/><polyline points='7 10 12 15 17 10'/><line x1='12' y1='15' x2='12' y2='3'/></svg>";
+      }}
+      return '';
+    }};
+  }}
+  if (!window.chrome.runtime.sendMessage) {{
+    window.chrome.runtime.sendMessage = function(msg, cb) {{
+      const reqId = 'dm_' + (++__phyDmSeq) + '_' + Date.now();
+      if (typeof cb === 'function') __phyDmCbs.set(reqId, cb);
+      post({{ type: 'phy_dm_rpc', req_id: reqId, payload: msg || {{}} }});
+    }};
+  }}
+
   function getFavicon() {{
     try {{
       const icons = document.querySelectorAll('link[rel*="icon"]');
@@ -248,8 +278,13 @@ pub fn tab_init_script(tab_id: &str, adblock_enabled: bool, region: &str) -> Str
         iframe[src*="doubleclick.net"],
         iframe[src*="googlesyndication.com"],
         iframe[src*="adnxs.com"],
+        iframe[src*="exoclick.com"],
+        iframe[src*="adsterra.com"],
+        iframe[src*="taboola.com"],
+        iframe[src*="outbrain.com"],
         div[id^="google_ads_iframe"],
         div[data-ad-slot],
+        [id^="taboola-"], [id^="outbrain_widget"],
         .ad-banner, .ad-container, .sponsored-ad {{
           display: none !important;
           visibility: hidden !important;

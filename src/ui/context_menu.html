@@ -205,6 +205,7 @@
       frame: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/></svg>',
       allow: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="20 6 9 17 4 12"/></svg>',
       users: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/></svg>',
+      download: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>',
     };
 
     let currentPayload = null;
@@ -302,6 +303,7 @@
           list.appendChild(profWrap);
         }
 
+        addItem(list, { icon: 'download', label: 'Download via Phy DM', cls: 'accent', onClick: () => send({ cmd: 'action', tab_id: p.tab_id, action: 'phydm_download_link', value: p.link_uri }) });
         addItem(list, { icon: 'copy', label: 'Salin Alamat Link', onClick: () => send({ cmd: 'action', tab_id: p.tab_id, action: 'copy_text', value: p.link_uri }) });
         addItem(list, { icon: 'block', label: 'Blokir URL Link Ini', cls: 'danger', onClick: () => send({ cmd: 'action', tab_id: p.tab_id, action: 'block_link', value: p.link_uri }) });
       }
@@ -310,6 +312,7 @@
       if (p.src_uri) {
         if (list.children.length) addSep(list);
         addItem(list, { icon: 'img', label: 'Buka Media di Tab Baru', onClick: () => send({ cmd: 'action', tab_id: p.tab_id, action: 'open_tab', value: p.src_uri }) });
+        addItem(list, { icon: 'download', label: 'Download Media via Phy DM', cls: 'accent', onClick: () => send({ cmd: 'action', tab_id: p.tab_id, action: 'phydm_download_link', value: p.src_uri }) });
         addItem(list, { icon: 'copy', label: 'Salin URL Media', onClick: () => send({ cmd: 'action', tab_id: p.tab_id, action: 'copy_text', value: p.src_uri }) });
       }
 
@@ -317,6 +320,9 @@
       if (list.children.length) addSep(list);
       if (p.password_count > 0) {
         addItem(list, { icon: 'key', label: `Isi Password Tersimpan (${p.password_count})`, cls: 'good', onClick: () => send({ cmd: 'action', tab_id: p.tab_id, action: 'autofill', value: p.page_uri || '' }) });
+      }
+      if (p.page_uri && p.page_uri.startsWith('http')) {
+        addItem(list, { icon: 'download', label: 'Grab Video/Media (Phy DM)', cls: 'accent', onClick: () => send({ cmd: 'action', tab_id: p.tab_id, action: 'phydm_grab_page', value: p.page_uri }) });
       }
       if (p.page_uri) {
         addItem(list, { icon: 'copy', label: 'Salin URL Halaman', onClick: () => send({ cmd: 'action', tab_id: p.tab_id, action: 'copy_text', value: p.page_uri }) });
