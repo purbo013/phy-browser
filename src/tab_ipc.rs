@@ -152,6 +152,21 @@ impl BrowserApp {
                     );
                 }
             }
+            "video_state" => {
+                let playing = val.get("playing").and_then(|v| v.as_bool()).unwrap_or(false);
+                let in_pip = val.get("in_pip").and_then(|v| v.as_bool()).unwrap_or(false);
+                if playing {
+                    self.pip_playing_tabs.insert(tab_id.to_string());
+                } else {
+                    self.pip_playing_tabs.remove(tab_id);
+                }
+                if in_pip {
+                    self.pip_active_tabs.insert(tab_id.to_string());
+                } else {
+                    self.pip_active_tabs.remove(tab_id);
+                    self.auto_pip_tabs.remove(tab_id);
+                }
+            }
             _ => {}
         }
     }

@@ -118,6 +118,8 @@ pub struct BrowserSettings {
     pub adblock_level: u8,
     #[serde(default)]
     pub ntp_wallpaper: String,
+    #[serde(default = "default_true")]
+    pub auto_pip: bool,
     #[serde(default = "default_auto_sleep")]
     pub auto_sleep_minutes: u32,
     #[serde(default = "default_max_active_tabs")]
@@ -202,6 +204,7 @@ impl Default for BrowserSettings {
             adblock_enabled: true,
             adblock_level: default_adblock_level(),
             ntp_wallpaper: String::new(),
+            auto_pip: true,
             auto_sleep_minutes: 10,
             max_active_tabs: 5,
             max_active_profiles: 2,
@@ -413,6 +416,7 @@ pub enum ShellCommand {
         reset: Option<bool>,
     },
     ToggleDevtools,
+    TogglePip,
     // Bookmarks
     ToggleBookmark {
         title: String,

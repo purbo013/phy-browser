@@ -26,6 +26,7 @@
       adblock_enabled: true,
       adblock_level: 1,
       ntp_wallpaper: '',
+      auto_pip: true,
       auto_sleep_minutes: 10,
       max_active_tabs: 5,
       max_active_profiles: 2,
@@ -411,6 +412,7 @@
     if ($('qm-wp-url') && document.activeElement !== $('qm-wp-url')) {
       $('qm-wp-url').value = wp.startsWith('http') ? wp : '';
     }
+    if ($('qm-auto-pip')) $('qm-auto-pip').checked = state.settings.auto_pip !== false;
     if ($('qm-sidebar-floating')) $('qm-sidebar-floating').checked = !!state.settings.sidebar_floating;
     if ($('qm-rail-autohide')) $('qm-rail-autohide').checked = !!state.settings.profile_rail_autohide;
   }

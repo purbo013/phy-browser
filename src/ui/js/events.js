@@ -562,6 +562,15 @@
     e.target.value = '';
   };
 
+  $('qm-pip-now').onclick = () => {
+    closeQuickMenu();
+    send({ cmd: 'toggle_pip' });
+  };
+  $('qm-auto-pip').onchange = () => {
+    const next = $('qm-auto-pip').checked;
+    send({ cmd: 'update_settings', settings: { ...state.settings, auto_pip: next } });
+    showToast(next ? 'Auto Floating Video (PiP) aktif' : 'Auto Floating Video (PiP) nonaktif');
+  };
   $('qm-sidebar-floating').onchange = () => {
     const next = $('qm-sidebar-floating').checked;
     send({ cmd: 'update_settings', settings: { ...state.settings, sidebar_floating: next } });

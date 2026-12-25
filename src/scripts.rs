@@ -254,6 +254,10 @@ pub fn tab_init_script(
       else if (k === 'b' && !e.shiftKey) {{ e.preventDefault(); post({{ type: 'shortcut', action: 'toggle_sidebar' }}); }}
       else if (k === 'b' && e.shiftKey) {{ e.preventDefault(); post({{ type: 'shortcut', action: 'toggle_bmbar' }}); }}
     }}
+    if (e.altKey && !e.ctrlKey && e.key.toLowerCase() === 'p') {{
+      e.preventDefault();
+      if (window.__PHY_TOGGLE_PIP__) window.__PHY_TOGGLE_PIP__();
+    }}
   }}, true);
 
   // ---- Middle-click on links opens in a new tab ----
@@ -490,6 +494,210 @@ pub fn tab_init_script(
     ADBLOCK_LEVEL = Math.max(1, Math.min(3, Number(level) || 1));
     applyAdblock();
   }};
+
+  // ---- Floating Video Player (Picture-in-Picture & Auto-PiP) ----
+  let __phyLastVidState = '';
+  let __phyActiveVideo = null;
+  let __phyPipBtn = null;
+  let __phyPipHoverVideo = null;
+  let __phyPipHideTimer = 0;
+
+  function collectVideos() {{
+    const list = Array.from(document.querySelectorAll('video'));
+    document.querySelectorAll('iframe').forEach((f) => {{
+      try {{
+        if (f.contentDocument) {{
+          list.push(...Array.from(f.contentDocument.querySelectorAll('video')));
+        }}
+      }} catch (_) {{}}
+    }});
+    return list;
+  }}
+
+  function findBestVideo(requirePlaying) {{
+    const vids = collectVideos().filter((v) => {{
+      if (!v || v.readyState < 1) return false;
+      if (requirePlaying && (v.paused || v.ended)) return false;
+      const r = v.getBoundingClientRect();
+      return r.width >= 120 && r.height >= 80;
+    }});
+    if (!vids.length) {{
+      if (__phyActiveVideo && (!requirePlaying || (!__phyActiveVideo.paused && !__phyActiveVideo.ended))) {{
+        return __phyActiveVideo;
+      }}
+      return null;
+    }}
+    vids.sort((a, b) => {{
+      const ra = a.getBoundingClientRect();
+      const rb = b.getBoundingClientRect();
+      return (rb.width * rb.height) - (ra.width * ra.height);
+    }});
+    return vids[0];
+  }}
+
+  function reportVideoState() {{
+    const playing = !!findBestVideo(true);
+    const inPip = !!document.pictureInPictureElement;
+    const key = `${{playing ? 1 : 0}}:${{inPip ? 1 : 0}}`;
+    if (key === __phyLastVidState) return;
+    __phyLastVidState = key;
+    post({{ type: 'video_state', playing, in_pip: inPip }});
+  }}
+
+  window.__PHY_ENTER_PIP__ = function() {{
+    try {{
+      if (document.pictureInPictureElement) return true;
+      const v = findBestVideo(true) || findBestVideo(false);
+      if (!v || typeof v.requestPictureInPicture !== 'function') return false;
+      v.disablePictureInPicture = false;
+      const p = v.requestPictureInPicture();
+      if (p && typeof p.catch === 'function') p.catch(() => {{}});
+      return true;
+    }} catch (_) {{
+      return false;
+    }}
+  }};
+
+  window.__PHY_EXIT_PIP__ = function() {{
+    try {{
+      if (document.pictureInPictureElement && typeof document.exitPictureInPicture === 'function') {{
+        const p = document.exitPictureInPicture();
+        if (p && typeof p.catch === 'function') p.catch(() => {{}});
+      }}
+    }} catch (_) {{}}
+  }};
+
+  window.__PHY_TOGGLE_PIP__ = function() {{
+    if (document.pictureInPictureElement) {{
+      window.__PHY_EXIT_PIP__();
+    }} else {{
+      window.__PHY_ENTER_PIP__();
+    }}
+  }};
+
+  function ensurePipButton() {{
+    if (__phyPipBtn || !document.body) return __phyPipBtn;
+    const btn = document.createElement('button');
+    btn.id = '__phy_pip_btn';
+    btn.type = 'button';
+    btn.textContent = '⧉ Mini Player';
+    btn.title = 'Putar video melayang (Picture-in-Picture • Alt+P)';
+    btn.style.cssText = [
+      'position:fixed', 'z-index:2147483646', 'display:none',
+      'align-items:center', 'gap:5px', 'padding:5px 10px',
+      'border-radius:999px', 'border:1px solid rgba(255,255,255,0.22)',
+      'background:rgba(15,23,42,0.86)', 'color:#f8fafc',
+      'font:600 12px/1.2 system-ui,Segoe UI,sans-serif',
+      'cursor:pointer', 'box-shadow:0 6px 18px rgba(0,0,0,0.45)',
+      'backdrop-filter:blur(8px)', 'transition:opacity .14s ease, transform .14s ease',
+      'user-select:none'
+    ].join(';');
+    btn.addEventListener('mouseenter', () => {{
+      if (__phyPipHideTimer) {{ clearTimeout(__phyPipHideTimer); __phyPipHideTimer = 0; }}
+      btn.style.background = 'rgba(99,102,241,0.92)';
+    }});
+    btn.addEventListener('mouseleave', () => {{
+      btn.style.background = 'rgba(15,23,42,0.86)';
+      scheduleHidePipBtn();
+    }});
+    btn.addEventListener('click', (e) => {{
+      e.preventDefault();
+      e.stopPropagation();
+      const target = __phyPipHoverVideo || findBestVideo(true) || findBestVideo(false);
+      if (document.pictureInPictureElement) {{
+        window.__PHY_EXIT_PIP__();
+      }} else if (target && typeof target.requestPictureInPicture === 'function') {{
+        target.disablePictureInPicture = false;
+        const p = target.requestPictureInPicture();
+        if (p && typeof p.catch === 'function') p.catch(() => {{}});
+      }}
+    }});
+    document.body.appendChild(btn);
+    __phyPipBtn = btn;
+    return btn;
+  }}
+
+  function scheduleHidePipBtn() {{
+    if (__phyPipHideTimer) clearTimeout(__phyPipHideTimer);
+    __phyPipHideTimer = setTimeout(() => {{
+      __phyPipHideTimer = 0;
+      if (__phyPipBtn) __phyPipBtn.style.display = 'none';
+    }}, 900);
+  }}
+
+  function positionPipBtn(video) {{
+    const btn = ensurePipButton();
+    if (!btn || !video) return;
+    const r = video.getBoundingClientRect();
+    if (r.width < 180 || r.height < 110 || r.bottom < 0 || r.top > window.innerHeight) {{
+      btn.style.display = 'none';
+      return;
+    }}
+    __phyPipHoverVideo = video;
+    btn.textContent = document.pictureInPictureElement === video ? '✕ Tutup Mini Player' : '⧉ Mini Player';
+    btn.style.left = Math.max(8, Math.min(window.innerWidth - 130, r.left + 12)) + 'px';
+    btn.style.top = Math.max(8, Math.min(window.innerHeight - 40, r.top + 12)) + 'px';
+    btn.style.display = 'inline-flex';
+    if (__phyPipHideTimer) {{ clearTimeout(__phyPipHideTimer); __phyPipHideTimer = 0; }}
+  }}
+
+  function wireVideoElement(v) {{
+    if (!v || v.tagName !== 'VIDEO') return;
+    try {{
+      v.disablePictureInPicture = false;
+      if ('autoPictureInPicture' in v) v.autoPictureInPicture = true;
+    }} catch (_) {{}}
+  }}
+
+  document.addEventListener('play', (e) => {{
+    if (e.target && e.target.tagName === 'VIDEO') {{
+      __phyActiveVideo = e.target;
+      wireVideoElement(e.target);
+      try {{
+        if ('mediaSession' in navigator && navigator.mediaSession.setActionHandler) {{
+          navigator.mediaSession.setActionHandler('enterpictureinpicture', () => {{
+            window.__PHY_ENTER_PIP__();
+          }});
+        }}
+      }} catch (_) {{}}
+      reportVideoState();
+    }}
+  }}, true);
+  document.addEventListener('playing', (e) => {{
+    if (e.target && e.target.tagName === 'VIDEO') {{
+      __phyActiveVideo = e.target;
+      wireVideoElement(e.target);
+      reportVideoState();
+    }}
+  }}, true);
+  document.addEventListener('pause', (e) => {{
+    if (e.target && e.target.tagName === 'VIDEO') setTimeout(reportVideoState, 120);
+  }}, true);
+  document.addEventListener('ended', (e) => {{
+    if (e.target && e.target.tagName === 'VIDEO') setTimeout(reportVideoState, 120);
+  }}, true);
+  document.addEventListener('enterpictureinpicture', () => reportVideoState(), true);
+  document.addEventListener('leavepictureinpicture', () => reportVideoState(), true);
+
+  document.addEventListener('mousemove', (e) => {{
+    const t = e.target;
+    if (t === __phyPipBtn) return;
+    let vid = (t && t.tagName === 'VIDEO') ? t : null;
+    if (!vid) {{
+      const vids = collectVideos();
+      for (const v of vids) {{
+        const r = v.getBoundingClientRect();
+        if (r.width >= 180 && r.height >= 110 && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) {{
+          vid = v;
+          break;
+        }}
+      }}
+    }}
+    if (vid && vid.readyState >= 1) {{
+      positionPipBtn(vid);
+      scheduleHidePipBtn();
+    }}
+  }}, {{ passive: true }});
 
   // ---- Sleek Modern Scrollbar for Web Pages ----
   function applyModernScrollbar() {{

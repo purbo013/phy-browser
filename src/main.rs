@@ -17,7 +17,7 @@ mod tab_ipc;
 mod vpn_proxy;
 mod win32_layout;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -112,6 +112,9 @@ struct BrowserApp {
     extensions: Vec<InstalledExtension>,
     blocker: BlockerEngine,
     state_dirty: bool,
+    pip_playing_tabs: HashSet<String>,
+    pip_active_tabs: HashSet<String>,
+    auto_pip_tabs: HashSet<String>,
 }
 
 impl BrowserApp {
@@ -163,6 +166,9 @@ impl BrowserApp {
             extensions,
             blocker,
             state_dirty: false,
+            pip_playing_tabs: HashSet::new(),
+            pip_active_tabs: HashSet::new(),
+            auto_pip_tabs: HashSet::new(),
         }
     }
 
@@ -336,6 +342,9 @@ impl BrowserApp {
         shell_wv: &WebView,
         profile_id: &str,
     ) {
+        if let Some(prev_id) = self.state.active_tab_id.clone() {
+            self.trigger_auto_pip_for_tab(&prev_id);
+        }
         self.state.active_profile_id = profile_id.to_string();
         let tab_in_profile = self
             .state
@@ -708,7 +717,7 @@ impl BrowserApp {
         let tid_newwin = tab.id.clone();
 
         let mut browser_args = String::from(
-            "--disable-gpu-shader-disk-cache --disk-cache-size=33554432 --media-cache-size=16777216 --renderer-process-limit=4",
+            "--disable-gpu-shader-disk-cache --disk-cache-size=33554432 --media-cache-size=16777216 --renderer-process-limit=4 --enable-features=AutoPictureInPictureForVideoPlayback --autoplay-policy=no-user-gesture-required",
         );
         if let Some(ref proxy_val) = effective_proxy {
             browser_args.push_str(&format!(" --proxy-server={proxy_val}"));
@@ -787,7 +796,9 @@ impl BrowserApp {
                 }
             } else {
                 let _ = wv.set_visible(false);
-                let _ = wv.set_memory_usage_level(MemoryUsageLevel::Low);
+                if !self.pip_active_tabs.contains(tid) && !self.pip_playing_tabs.contains(tid) {
+                    let _ = wv.set_memory_usage_level(MemoryUsageLevel::Low);
+                }
             }
         }
     }
@@ -870,6 +881,9 @@ impl BrowserApp {
     }
 
     fn close_tab(&mut self, window: &Window, proxy: &EventLoopProxy<UserEvent>, tab_id: &str) {
+        self.pip_playing_tabs.remove(tab_id);
+        self.pip_active_tabs.remove(tab_id);
+        self.auto_pip_tabs.remove(tab_id);
         self.tab_webviews.remove(tab_id);
         let removed = self.state.tabs.iter().find(|t| t.id == tab_id).cloned();
         self.state.tabs.retain(|t| t.id != tab_id);
@@ -918,8 +932,32 @@ impl BrowserApp {
         self.mark_dirty();
     }
 
+    pub(crate) fn trigger_auto_pip_for_tab(&mut self, tab_id: &str) {
+        if !self.state.settings.auto_pip {
+            return;
+        }
+        if !self.pip_playing_tabs.contains(tab_id) || self.pip_active_tabs.contains(tab_id) {
+            return;
+        }
+        if let Some(wv) = self.tab_webviews.get(tab_id) {
+            let _ = wv.evaluate_script("window.__PHY_ENTER_PIP__ && window.__PHY_ENTER_PIP__();");
+            self.auto_pip_tabs.insert(tab_id.to_string());
+        }
+    }
+
+    pub(crate) fn exit_auto_pip_for_tab(&mut self, tab_id: &str) {
+        if self.auto_pip_tabs.remove(tab_id) {
+            if let Some(wv) = self.tab_webviews.get(tab_id) {
+                let _ = wv.evaluate_script("window.__PHY_EXIT_PIP__ && window.__PHY_EXIT_PIP__();");
+            }
+        }
+    }
+
     fn sleep_tab(&mut self, tab_id: &str) {
         if self.state.active_tab_id.as_deref() == Some(tab_id) {
+            return;
+        }
+        if self.pip_active_tabs.contains(tab_id) || self.pip_playing_tabs.contains(tab_id) {
             return;
         }
         if self.tab_webviews.remove(tab_id).is_some() {
@@ -1677,11 +1715,25 @@ fn main() -> wry::Result<()> {
             }
             Event::WindowEvent {
                 window_id,
+                event: WindowEvent::Focused(false),
+                ..
+            } if window_id == window.id() => {
+                if is_foreground_other_process() {
+                    if let Some(aid) = app.state.active_tab_id.clone() {
+                        app.trigger_auto_pip_for_tab(&aid);
+                    }
+                }
+            }
+            Event::WindowEvent {
+                window_id,
                 event: WindowEvent::Focused(true),
                 ..
             } if window_id == window.id() => {
                 if last_ctx_shown.elapsed() >= Duration::from_millis(300) {
                     ctx_window.set_visible(false);
+                }
+                if let Some(aid) = app.state.active_tab_id.clone() {
+                    app.exit_auto_pip_for_tab(&aid);
                 }
             }
             Event::WindowEvent {
@@ -1739,4 +1791,17 @@ fn main() -> wry::Result<()> {
             _ => {}
         }
     });
+}
+
+fn is_foreground_other_process() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg.0.is_null() {
+            return false;
+        }
+        let mut pid: u32 = 0;
+        GetWindowThreadProcessId(fg, Some(&mut pid));
+        pid != 0 && pid != std::process::id()
+    }
 }

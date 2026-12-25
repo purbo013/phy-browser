@@ -418,6 +418,9 @@ impl BrowserApp {
                 isolated,
                 session_id,
             } => {
+                if let Some(prev_id) = self.state.active_tab_id.clone() {
+                    self.trigger_auto_pip_for_tab(&prev_id);
+                }
                 let tid = self.create_tab(window, proxy, profile_id, url, isolated, session_id);
                 if let Some(t_url) = self.state.tabs.iter().find(|t| t.id == tid).map(|t| t.url.clone()) {
                     let _ = self.enforce_blocker_for_tab(window, proxy, shell_wv, &tid, &t_url);
@@ -425,11 +428,18 @@ impl BrowserApp {
                 self.push_tabs_state(shell_wv);
             }
             ShellCommand::ActivateTab { tab_id } => {
+                let prev_id = self.state.active_tab_id.clone();
+                if prev_id.as_deref() != Some(tab_id.as_str()) {
+                    if let Some(ref prev) = prev_id {
+                        self.trigger_auto_pip_for_tab(prev);
+                    }
+                }
                 if let Some(tab) = self.state.tabs.iter_mut().find(|t| t.id == tab_id) {
                     tab.last_active_at = Utc::now().timestamp();
                     let pid = tab.profile_id.clone();
-                    self.state.active_tab_id = Some(tab_id);
+                    self.state.active_tab_id = Some(tab_id.clone());
                     self.state.active_profile_id = pid;
+                    self.exit_auto_pip_for_tab(&tab_id);
                     self.sync_webview_visibility_and_bounds(window, proxy);
                     self.mark_dirty();
                     self.push_tabs_state(shell_wv);
@@ -652,6 +662,15 @@ impl BrowserApp {
                         } else {
                             wv.open_devtools();
                         }
+                    }
+                }
+            }
+            ShellCommand::TogglePip => {
+                if let Some(ref tid) = self.state.active_tab_id {
+                    if let Some(wv) = self.tab_webviews.get(tid) {
+                        let _ = wv.evaluate_script(
+                            "window.__PHY_TOGGLE_PIP__ && window.__PHY_TOGGLE_PIP__();",
+                        );
                     }
                 }
             }
