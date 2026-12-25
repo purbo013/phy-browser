@@ -118,6 +118,8 @@ pub struct BrowserSettings {
     pub max_active_tabs: u32,
     #[serde(default = "default_max_active_profiles")]
     pub max_active_profiles: u32,
+    #[serde(default = "default_true")]
+    pub sleep_other_profiles_on_switch: bool,
     #[serde(default)]
     pub sidebar_collapsed: bool,
     #[serde(default)]
@@ -197,6 +199,7 @@ impl Default for BrowserSettings {
             auto_sleep_minutes: 10,
             max_active_tabs: 5,
             max_active_profiles: 2,
+            sleep_other_profiles_on_switch: true,
             sidebar_collapsed: false,
             sidebar_floating: false,
             profile_rail_autohide: false,

@@ -27,6 +27,7 @@
       auto_sleep_minutes: 10,
       max_active_tabs: 5,
       max_active_profiles: 2,
+      sleep_other_profiles_on_switch: true,
       sidebar_collapsed: false,
       sidebar_floating: false,
       profile_rail_autohide: false,
@@ -1732,6 +1733,7 @@
     $('set-autosleep').value = state.settings.auto_sleep_minutes ?? 10;
     $('set-max-tabs').value = state.settings.max_active_tabs ?? 5;
     $('set-max-profiles').value = state.settings.max_active_profiles ?? 2;
+    $('set-sleep-other-profiles').checked = state.settings.sleep_other_profiles_on_switch !== false;
     const hasVaultPass = !!state.settings.vault_passcode_hash;
     $('set-vault-status-badge').textContent = hasVaultPass ? '🔒 Passcode Aktif' : 'Tanpa Passcode';
     $('set-vault-cur-pass').classList.toggle('hidden', !hasVaultPass);
@@ -1762,6 +1764,7 @@
       auto_sleep_minutes: Math.max(0, parseInt($('set-autosleep').value || '0', 10)),
       max_active_tabs: Math.max(1, parseInt($('set-max-tabs').value || '5', 10)),
       max_active_profiles: Math.max(1, parseInt($('set-max-profiles').value || '2', 10)),
+      sleep_other_profiles_on_switch: $('set-sleep-other-profiles').checked,
     };
     send({ cmd: 'update_settings', settings: updated });
     showToast('Pengaturan disimpan');
@@ -2730,7 +2733,7 @@
   $('profile-rail').addEventListener('mouseenter', showAutoHideRail);
   $('profile-rail').addEventListener('mouseleave', scheduleHideAutoHideRail);
 
-  ['set-theme', 'set-tab-layout', 'set-sidebar-floating', 'set-profile-rail-autohide', 'set-bookmarks-bar', 'set-homepage', 'set-default-zoom', 'set-region', 'set-vpn-adapter', 'set-proxy', 'set-search-engine', 'set-adblock', 'set-dnt', 'set-save-pw', 'set-clear-history-exit', 'set-restore', 'set-autosleep', 'set-max-tabs', 'set-max-profiles'].forEach((id) => {
+  ['set-theme', 'set-tab-layout', 'set-sidebar-floating', 'set-profile-rail-autohide', 'set-bookmarks-bar', 'set-homepage', 'set-default-zoom', 'set-region', 'set-vpn-adapter', 'set-proxy', 'set-search-engine', 'set-adblock', 'set-dnt', 'set-save-pw', 'set-clear-history-exit', 'set-restore', 'set-autosleep', 'set-max-tabs', 'set-max-profiles', 'set-sleep-other-profiles'].forEach((id) => {
     $(id).onchange = pushSettingsUpdate;
   });
   document.querySelectorAll('[data-set-tab]').forEach((btn) => {

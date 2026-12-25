@@ -266,6 +266,37 @@ impl BrowserApp {
         self.push_tabs_state(shell_wv);
     }
 
+    fn sleep_other_profiles(&mut self, keep_profile_id: &str) {
+        let tabs_to_sleep: Vec<String> = self
+            .state
+            .tabs
+            .iter()
+            .filter(|t| t.profile_id != keep_profile_id && self.tab_webviews.contains_key(&t.id))
+            .map(|t| t.id.clone())
+            .collect();
+        for tid in tabs_to_sleep {
+            if self.tab_webviews.remove(&tid).is_some() {
+                if let Some(t) = self.state.tabs.iter_mut().find(|x| x.id == tid) {
+                    t.is_sleeping = true;
+                }
+            }
+        }
+        let mut keep_sessions = std::collections::HashSet::new();
+        keep_sessions.insert(format!("prof_{keep_profile_id}"));
+        for t in &self.state.tabs {
+            if t.profile_id == keep_profile_id {
+                let sk = if t.session_id.is_empty() {
+                    format!("prof_{}", t.profile_id)
+                } else {
+                    t.session_id.clone()
+                };
+                keep_sessions.insert(sk);
+            }
+        }
+        self.web_contexts.retain(|k, _| keep_sessions.contains(k));
+        self.session_lru.retain(|k| keep_sessions.contains(k));
+    }
+
     fn activate_profile(
         &mut self,
         window: &Window,
@@ -285,6 +316,9 @@ impl BrowserApp {
             self.state.active_tab_id = Some(tid);
         } else {
             let _ = self.create_tab(window, proxy, Some(profile_id.to_string()), None, None, None);
+        }
+        if self.state.settings.sleep_other_profiles_on_switch {
+            self.sleep_other_profiles(profile_id);
         }
         self.sync_webview_visibility_and_bounds(window, proxy);
         self.save_all();
@@ -1056,7 +1090,10 @@ impl BrowserApp {
                     created_at: Utc::now().to_rfc3339(),
                 });
                 self.state.active_profile_id = id.clone();
-                let _ = self.create_tab(window, proxy, Some(id), None, None, None);
+                let _ = self.create_tab(window, proxy, Some(id.clone()), None, None, None);
+                if self.state.settings.sleep_other_profiles_on_switch {
+                    self.sleep_other_profiles(&id);
+                }
                 self.save_all();
                 self.push_state(shell_wv);
             }
@@ -1766,6 +1803,10 @@ impl BrowserApp {
                 self.lan_share
                     .update_identity(&settings.lan_device_name, &settings.lan_pin);
                 self.state.settings = settings;
+                if self.state.settings.sleep_other_profiles_on_switch {
+                    let keep_pid = self.state.active_profile_id.clone();
+                    self.sleep_other_profiles(&keep_pid);
+                }
                 if theme_changed {
                     let _ = shell_wv.set_background_color(shell_bg_for_theme(&self.state.settings.theme));
                 }
