@@ -1492,6 +1492,14 @@
         closeOverlay();
         send({ cmd: 'new_tab', profile_id: bm.profile_id, url: bm.url, isolated: false });
       };
+      chip.onauxclick = (e) => {
+        if (e.button === 1) {
+          e.preventDefault();
+          hideBmContextMenu();
+          closeOverlay();
+          send({ cmd: 'new_tab', profile_id: bm.profile_id, url: bm.url, isolated: false });
+        }
+      };
       chip.oncontextmenu = (e) => {
         e.preventDefault();
         e.stopPropagation();

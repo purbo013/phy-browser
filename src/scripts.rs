@@ -219,6 +219,24 @@ pub fn tab_init_script(tab_id: &str, adblock_enabled: bool, region: &str) -> Str
     }}
   }}, true);
 
+  // ---- Middle-click on links opens in a new tab ----
+  document.addEventListener('mousedown', (e) => {{
+    if (e.button !== 1) return;
+    const a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+    if (a && a.href && !a.href.startsWith('javascript:')) {{
+      e.preventDefault();
+    }}
+  }}, true);
+  document.addEventListener('auxclick', (e) => {{
+    if (e.button !== 1) return;
+    const a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+    if (a && a.href && !a.href.startsWith('javascript:')) {{
+      e.preventDefault();
+      e.stopPropagation();
+      post({{ type: 'open_new_tab', url: a.href }});
+    }}
+  }}, true);
+
   // ---- Lightweight Cosmetic Ad-Blocker ----
   function applyAdblock() {{
     try {{

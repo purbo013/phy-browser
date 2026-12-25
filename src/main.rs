@@ -2304,6 +2304,25 @@ impl BrowserApp {
                     }
                 }
             }
+            "open_new_tab" => {
+                let url = val
+                    .get("url")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                if !url.is_empty() {
+                    let (pid, sid) = self
+                        .state
+                        .tabs
+                        .iter()
+                        .find(|t| t.id == tab_id)
+                        .map(|t| (Some(t.profile_id.clone()), Some(t.session_id.clone())))
+                        .unwrap_or((None, None));
+                    let _ = self.create_tab(window, proxy, pid, Some(url), None, sid);
+                    self.push_state(shell_wv);
+                }
+            }
             _ => {}
         }
     }
