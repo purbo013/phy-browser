@@ -232,6 +232,7 @@ impl Storage {
                 ],
                 blocker_enabled: true,
                 pin_hash: None,
+                emails: Vec::new(),
                 created_at: now.clone(),
             },
             Profile {
@@ -268,6 +269,7 @@ impl Storage {
                 ],
                 blocker_enabled: true,
                 pin_hash: None,
+                emails: Vec::new(),
                 created_at: now.clone(),
             },
             Profile {
@@ -304,6 +306,7 @@ impl Storage {
                 ],
                 blocker_enabled: true,
                 pin_hash: None,
+                emails: Vec::new(),
                 created_at: now.clone(),
             },
         ];

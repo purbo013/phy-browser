@@ -1013,6 +1013,7 @@ impl BrowserApp {
                 icon,
                 color,
                 pin,
+                emails,
             } => {
                 let id = format!("profile_{}", Uuid::new_v4().simple());
                 let pin_hash = pin
@@ -1020,6 +1021,11 @@ impl BrowserApp {
                     .map(str::trim)
                     .filter(|s| is_valid_profile_pin(s))
                     .map(hash_profile_pin);
+                let clean_emails: Vec<String> = emails
+                    .into_iter()
+                    .map(|e| e.trim().to_string())
+                    .filter(|e| !e.is_empty())
+                    .collect();
                 self.state.profiles.push(Profile {
                     id: id.clone(),
                     name,
@@ -1046,6 +1052,7 @@ impl BrowserApp {
                     ],
                     blocker_enabled: true,
                     pin_hash,
+                    emails: clean_emails,
                     created_at: Utc::now().to_rfc3339(),
                 });
                 self.state.active_profile_id = id.clone();
@@ -1060,11 +1067,18 @@ impl BrowserApp {
                 color,
                 pin,
                 clear_pin,
+                emails,
             } => {
+                let clean_emails: Vec<String> = emails
+                    .into_iter()
+                    .map(|e| e.trim().to_string())
+                    .filter(|e| !e.is_empty())
+                    .collect();
                 if let Some(p) = self.state.profiles.iter_mut().find(|x| x.id == profile_id) {
                     p.name = name;
                     p.icon = icon;
                     p.color = color;
+                    p.emails = clean_emails;
                     if clear_pin {
                         p.pin_hash = None;
                     } else if let Some(raw_pin) = pin {

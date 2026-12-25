@@ -59,6 +59,7 @@
           <button class="icon-btn-sm" id="btn-collapse-sidebar" title="Tutup Sidebar (Ctrl+B)">✕</button>
         </div>
       </div>
+      <div class="sidebar-emails hidden" id="sidebar-profile-emails"></div>
 
       <!-- Pinned Web Apps (Shift-style Quick Dock) -->
       <div class="sidebar-section">
@@ -794,6 +795,9 @@
             <div class="modal-body">
               <label class="field-label">Nama Profil / Workspace</label>
               <input type="text" id="pm-name" class="panel-search" placeholder="Contoh: Klien A, Bisnis, Gaming..." />
+
+              <label class="field-label">Email Akun (Opsional, bisa lebih dari satu)</label>
+              <textarea id="pm-emails" class="panel-search pm-emails-input" rows="2" placeholder="Contoh: akun1@gmail.com, akun2@gmail.com (pisahkan koma atau Enter)"></textarea>
 
               <label class="field-label">Pilih Ikon</label>
               <div class="emoji-picker" id="pm-emojis"></div>

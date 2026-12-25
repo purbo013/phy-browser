@@ -344,11 +344,16 @@
       const isLocked = !!p.pin_hash;
       const tabs = state.tabs.filter((t) => t.profile_id === p.id);
       const pins = p.pinned_apps || [];
+      const emails = (p.emails || []).filter((e) => e && e.trim() !== '');
       card.style.setProperty('--phc-color', p.color || '#6366f1');
+
+      const emailsHtml = emails.length
+        ? `<div class="phc-emails">${emails.map((em) => `<div class="phc-email-pill" title="${escapeHtml(em)}">📧 ${escapeHtml(em)}</div>`).join('')}</div>`
+        : '';
 
       let bodyHtml = '';
       if (isLocked) {
-        bodyHtml = `<div class="phc-empty">🔒 Terkunci PIN • ${pins.length} Pin • ${tabs.length} Tab Aktif</div>`;
+        bodyHtml = `${emailsHtml}<div class="phc-empty">🔒 Terkunci PIN • ${pins.length} Pin • ${tabs.length} Tab Aktif</div>`;
       } else {
         const pinsHtml = pins.length
           ? `<div>
@@ -380,7 +385,7 @@
               }).join('')}</div>
             </div>`
           : `<div class="phc-empty">Belum ada tab terbuka</div>`;
-        bodyHtml = `${pinsHtml}${tabsHtml}`;
+        bodyHtml = `${emailsHtml}${pinsHtml}${tabsHtml}`;
       }
 
       card.innerHTML = `
@@ -485,6 +490,24 @@
       $('sidebar-profile-sub').textContent = 'Sesi & Cookie Terisolasi';
       $('sidebar-profile-dot').style.background = prof.color;
       $('sidebar-profile-dot').style.boxShadow = `0 0 10px ${prof.color}`;
+      const emailsWrap = $('sidebar-profile-emails');
+      if (emailsWrap) {
+        const emails = (prof.emails || []).filter((e) => e && e.trim() !== '');
+        emailsWrap.innerHTML = '';
+        emailsWrap.classList.toggle('hidden', emails.length === 0);
+        for (const em of emails) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'sidebar-email-pill';
+          btn.title = `Klik untuk salin: ${em}`;
+          btn.innerHTML = `<span class="sidebar-email-text">📧 ${escapeHtml(em)}</span><span class="sidebar-email-copy">Salin</span>`;
+          btn.onclick = () => {
+            copyText(em);
+            showToast(`Email disalin: ${em}`);
+          };
+          emailsWrap.appendChild(btn);
+        }
+      }
     }
 
     // Pinned Apps
@@ -1841,6 +1864,7 @@
     state.selectedEmoji = '🚀';
     state.selectedColor = COLORS[state.profiles.length % COLORS.length];
     $('pm-name').value = '';
+    $('pm-emails').value = '';
     $('pm-pin').value = '';
     openOverlay('profile-modal');
     setTimeout(() => $('pm-name').focus(), 20);
@@ -1870,11 +1894,26 @@
     state.selectedEmoji = prof.icon ?? '';
     state.selectedColor = prof.color;
     $('pm-name').value = prof.name;
+    $('pm-emails').value = (prof.emails || []).join('\n');
     $('pm-pin').value = '';
     openOverlay('profile-modal');
   };
+  function parseProfileEmails(raw) {
+    const seen = new Set();
+    const out = [];
+    for (const part of String(raw || '').split(/[\n,;]+/)) {
+      const s = part.trim();
+      if (!s) continue;
+      const key = s.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(s);
+    }
+    return out;
+  }
   $('pm-save').onclick = () => {
     const name = ($('pm-name').value || '').trim() || 'Profil Baru';
+    const emails = parseProfileEmails($('pm-emails').value);
     const rawPin = ($('pm-pin').value || '').trim();
     if (rawPin !== '' && !/^\d{4}$/.test(rawPin)) {
       showToast('PIN harus tepat 4 angka (0-9)');
@@ -1890,6 +1929,7 @@
         color: state.selectedColor,
         pin: rawPin || null,
         clear_pin: !!state.clearingProfilePin && rawPin === '',
+        emails,
       });
     } else {
       send({
@@ -1898,6 +1938,7 @@
         icon: state.selectedEmoji,
         color: state.selectedColor,
         pin: rawPin || null,
+        emails,
       });
     }
     state.clearingProfilePin = false;
@@ -2943,6 +2984,7 @@
         state.selectedEmoji = prof.icon ?? '';
         state.selectedColor = prof.color;
         $('pm-name').value = prof.name;
+        $('pm-emails').value = (prof.emails || []).join('\n');
         $('pm-pin').value = '';
         openOverlay('profile-modal');
       }

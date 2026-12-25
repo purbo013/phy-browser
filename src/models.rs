@@ -26,6 +26,8 @@ pub struct Profile {
     pub blocker_enabled: bool,
     #[serde(default)]
     pub pin_hash: Option<String>,
+    #[serde(default)]
+    pub emails: Vec<String>,
     pub created_at: String,
 }
 
@@ -301,6 +303,8 @@ pub enum ShellCommand {
         color: String,
         #[serde(default)]
         pin: Option<String>,
+        #[serde(default)]
+        emails: Vec<String>,
     },
     UpdateProfile {
         profile_id: String,
@@ -311,6 +315,8 @@ pub enum ShellCommand {
         pin: Option<String>,
         #[serde(default)]
         clear_pin: bool,
+        #[serde(default)]
+        emails: Vec<String>,
     },
     DeleteProfile {
         profile_id: String,
