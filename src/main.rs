@@ -42,7 +42,7 @@ use crate::extensions::{
 };
 use crate::lan_share::{open_path_in_shell, pick_file_dialog, LanEvent, LanShareService};
 use crate::models::{
-    Bookmark, HistoryItem, InstalledExtension, PasswordEntry, PendingPasswordPrompt,
+    Bookmark, GlobalNote, HistoryItem, InstalledExtension, PasswordEntry, PendingPasswordPrompt,
     PersistedState, PinnedApp, Profile, ShellCommand, TabInfo, ViewportLayout,
 };
 use crate::native_menu::{
@@ -358,6 +358,7 @@ impl BrowserApp {
             "active_tab_id": self.state.active_tab_id,
             "bookmarks": self.state.bookmarks,
             "history": self.state.history,
+            "notes": self.state.notes,
             "passwords": self.passwords,
             "settings": self.state.settings,
             "pending_password": self.pending_password,
@@ -717,13 +718,13 @@ impl BrowserApp {
         for (tid, wv) in &self.tab_webviews {
             let show = self.layout.content_visible && Some(tid.as_str()) == active_id.as_deref();
             if show {
+                let _ = wv.set_memory_usage_level(MemoryUsageLevel::Normal);
+                let _ = wv.set_visible(true);
                 if let Some((x, y, w, h)) = phys_bounds {
                     let hwnd_top = windows::Win32::UI::WindowsAndMessaging::HWND_TOP;
                     apply_webview_physical_bounds(wv, x, y, w, h, Some(hwnd_top));
                     apply_webview_region(wv, w, h, &cutouts, corner_radius);
                 }
-                let _ = wv.set_visible(true);
-                let _ = wv.set_memory_usage_level(MemoryUsageLevel::Normal);
             } else {
                 let _ = wv.set_visible(false);
                 let _ = wv.set_memory_usage_level(MemoryUsageLevel::Low);
@@ -838,7 +839,15 @@ impl BrowserApp {
                 .map(|t| t.id.clone());
 
             if let Some(nid) = next_tab {
+                let next_is_sys = self
+                    .state
+                    .tabs
+                    .iter()
+                    .find(|t| t.id == nid)
+                    .map(|t| is_system_url(&t.url))
+                    .unwrap_or(false);
                 self.state.active_tab_id = Some(nid);
+                self.layout.content_visible = !next_is_sys;
             } else {
                 let _ = self.create_tab(window, proxy, None, None, None, None);
                 return;
@@ -1595,6 +1604,51 @@ impl BrowserApp {
             }
             ShellCommand::DeleteBookmark { bookmark_id } => {
                 self.state.bookmarks.retain(|b| b.id != bookmark_id);
+                self.save_all();
+                self.push_state(shell_wv);
+            }
+            ShellCommand::SaveNote {
+                id,
+                title,
+                content,
+                pinned,
+            } => {
+                let now = Utc::now().to_rfc3339();
+                if let Some(nid) = id {
+                    if let Some(existing) = self.state.notes.iter_mut().find(|n| n.id == nid) {
+                        existing.title = title;
+                        existing.content = content;
+                        if let Some(p) = pinned {
+                            existing.pinned = p;
+                        }
+                        existing.updated_at = now;
+                    }
+                } else {
+                    self.state.notes.insert(
+                        0,
+                        GlobalNote {
+                            id: Uuid::new_v4().to_string(),
+                            title,
+                            content,
+                            pinned: pinned.unwrap_or(false),
+                            updated_at: now,
+                        },
+                    );
+                    self.state.notes.sort_by(|a, b| b.pinned.cmp(&a.pinned));
+                }
+                self.save_all();
+                self.push_state(shell_wv);
+            }
+            ShellCommand::DeleteNote { note_id } => {
+                self.state.notes.retain(|n| n.id != note_id);
+                self.save_all();
+                self.push_state(shell_wv);
+            }
+            ShellCommand::TogglePinNote { note_id } => {
+                if let Some(note) = self.state.notes.iter_mut().find(|n| n.id == note_id) {
+                    note.pinned = !note.pinned;
+                }
+                self.state.notes.sort_by(|a, b| b.pinned.cmp(&a.pinned));
                 self.save_all();
                 self.push_state(shell_wv);
             }

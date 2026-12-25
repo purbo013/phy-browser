@@ -223,6 +223,16 @@ impl Default for BrowserSettings {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GlobalNote {
+    pub id: String,
+    pub title: String,
+    pub content: String,
+    #[serde(default)]
+    pub pinned: bool,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PersistedState {
     #[serde(default)]
     pub profiles: Vec<Profile>,
@@ -236,6 +246,8 @@ pub struct PersistedState {
     pub bookmarks: Vec<Bookmark>,
     #[serde(default)]
     pub history: Vec<HistoryItem>,
+    #[serde(default)]
+    pub notes: Vec<GlobalNote>,
     #[serde(default)]
     pub settings: BrowserSettings,
 }
@@ -401,6 +413,18 @@ pub enum ShellCommand {
     },
     DeleteBookmark {
         bookmark_id: String,
+    },
+    SaveNote {
+        id: Option<String>,
+        title: String,
+        content: String,
+        pinned: Option<bool>,
+    },
+    DeleteNote {
+        note_id: String,
+    },
+    TogglePinNote {
+        note_id: String,
     },
     ReorderBookmark {
         bookmark_id: String,

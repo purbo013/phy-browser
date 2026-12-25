@@ -6,6 +6,7 @@
     active_tab_id: null,
     bookmarks: [],
     history: [],
+    notes: [],
     passwords: [],
     extensions: [],
     blocker: {
@@ -49,6 +50,7 @@
     draggingProfileId: null,
     editingPasswordId: null,
     editingBookmarkId: null,
+    editingNoteId: null,
     ctxBookmark: null,
     lan: {
       device_name: '',
@@ -887,12 +889,13 @@
   }
 
   function renderOverlays() {
-    const views = ['view-newtab', 'view-vault', 'view-bookmarks', 'view-history', 'view-lan', 'view-ext', 'view-blocker', 'view-settings', 'view-profile-modal', 'view-cmd-palette', 'view-bookmark-modal', 'view-delete-profile-modal', 'view-switch-profile-modal', 'view-vault-unlock-modal'];
+    const views = ['view-newtab', 'view-vault', 'view-bookmarks', 'view-history', 'view-notes', 'view-lan', 'view-ext', 'view-blocker', 'view-settings', 'view-profile-modal', 'view-cmd-palette', 'view-bookmark-modal', 'view-delete-profile-modal', 'view-switch-profile-modal', 'view-vault-unlock-modal'];
     for (const v of views) $(v).classList.add('hidden');
 
     // Rail active states
     $('btn-open-blocker').classList.toggle('active', state.overlay === 'blocker');
     $('btn-open-ext').classList.toggle('active', state.overlay === 'ext');
+    $('btn-open-notes').classList.toggle('active', state.overlay === 'notes');
     $('btn-open-lan').classList.toggle('active', state.overlay === 'lan');
     $('btn-open-vault').classList.toggle('active', state.overlay === 'vault');
     $('btn-open-bookmarks').classList.toggle('active', state.overlay === 'bookmarks');
@@ -910,6 +913,9 @@
     } else if (state.overlay === 'ext') {
       $('view-ext').classList.remove('hidden');
       renderExtensionsPanel();
+    } else if (state.overlay === 'notes') {
+      $('view-notes').classList.remove('hidden');
+      renderNotes();
     } else if (state.overlay === 'lan') {
       state.lan.unread = false;
       $('lan-unread-dot').classList.add('hidden');
@@ -1657,6 +1663,64 @@
           insert_after: insertAfter,
         });
       });
+      list.appendChild(card);
+    }
+  }
+
+  function renderNotes() {
+    const q = ($('notes-search').value || '').toLowerCase();
+    const items = (state.notes || []).filter((n) => {
+      if (!q) return true;
+      return (n.title || '').toLowerCase().includes(q) || (n.content || '').toLowerCase().includes(q);
+    });
+    const list = $('notes-list');
+    if (!items.length) {
+      list.innerHTML = '<div class="empty-state">Belum ada catatan global. Klik "+ Tambah Catatan" untuk membuat catatan yang bisa diakses dari semua profil.</div>';
+      return;
+    }
+    list.innerHTML = '';
+    for (const n of items) {
+      const card = document.createElement('div');
+      card.className = 'item-card';
+      card.style.alignItems = 'flex-start';
+      let dateStr = '';
+      try {
+        dateStr = new Date(n.updated_at).toLocaleString('id-ID', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+      } catch (_) {}
+      card.innerHTML = `
+        <div class="item-main" style="min-width:0;flex:1">
+          <div class="item-title">
+            ${n.pinned ? '<span class="item-tag">📌 Pinned</span>' : ''}
+            <span>${escapeHtml(n.title || 'Catatan Tanpa Judul')}</span>
+            ${dateStr ? `<span class="item-tag">${escapeHtml(dateStr)}</span>` : ''}
+          </div>
+          <div class="item-sub" style="white-space:pre-wrap;word-break:break-word;margin-top:6px;color:var(--text-primary);font-size:12.5px;line-height:1.45">${escapeHtml(n.content || '')}</div>
+        </div>
+        <div class="item-actions" style="flex-shrink:0">
+          <button class="btn-primary-sm act-copy">📋 Salin</button>
+          <button class="btn-ghost-sm act-pin" title="${n.pinned ? 'Lepas Pin' : 'Pin di Atas'}">${n.pinned ? '📌' : '📍'}</button>
+          <button class="btn-ghost-sm act-edit">✏️</button>
+          <button class="btn-danger-sm act-del">Hapus</button>
+        </div>
+      `;
+      card.querySelector('.act-copy').onclick = () => {
+        copyText(n.content || '');
+        showToast('Catatan disalin ke clipboard');
+      };
+      card.querySelector('.act-pin').onclick = () => {
+        send({ cmd: 'toggle_pin_note', note_id: n.id });
+      };
+      card.querySelector('.act-edit').onclick = () => {
+        state.editingNoteId = n.id;
+        $('note-form-title').value = n.title || '';
+        $('note-form-content').value = n.content || '';
+        $('note-form').classList.remove('hidden');
+        $('note-form-content').focus();
+      };
+      card.querySelector('.act-del').onclick = () => {
+        send({ cmd: 'delete_note', note_id: n.id });
+        showToast('Catatan dihapus');
+      };
       list.appendChild(card);
     }
   }
@@ -2446,6 +2510,7 @@
   $('btn-open-ext').onclick = () => {
     state.overlay === 'ext' ? closeOverlay() : openOverlay('ext');
   };
+  $('btn-open-notes').onclick = () => state.overlay === 'notes' ? closeOverlay() : openOverlay('notes');
   $('btn-open-lan').onclick = () => {
     if (state.overlay === 'lan') closeOverlay();
     else {
@@ -2630,6 +2695,50 @@
       for (const f of files) sendBrowserFileToPeer(f, peer);
     }
   });
+
+  // Global Notes listeners
+  $('notes-search').oninput = renderNotes;
+  $('btn-add-note').onclick = () => {
+    state.editingNoteId = null;
+    $('note-form-title').value = '';
+    $('note-form-content').value = '';
+    $('note-form').classList.toggle('hidden');
+    if (!$('note-form').classList.contains('hidden')) {
+      $('note-form-content').focus();
+    }
+  };
+  $('note-form-cancel').onclick = () => {
+    state.editingNoteId = null;
+    $('note-form').classList.add('hidden');
+  };
+  $('btn-note-insert-url').onclick = () => {
+    const tab = getActiveTab();
+    if (!tab || !tab.url || tab.url.startsWith('phy://')) {
+      showToast('Tidak ada URL tab aktif');
+      return;
+    }
+    const ta = $('note-form-content');
+    const prefix = ta.value && !ta.value.endsWith('\n') ? '\n' : '';
+    ta.value += `${prefix}${tab.url}`;
+    ta.focus();
+  };
+  $('note-form-save').onclick = () => {
+    const title = ($('note-form-title').value || '').trim();
+    const content = ($('note-form-content').value || '').trim();
+    if (!content && !title) {
+      showToast('Isi catatan tidak boleh kosong');
+      return;
+    }
+    send({
+      cmd: 'save_note',
+      id: state.editingNoteId || null,
+      title: title || 'Catatan',
+      content,
+    });
+    state.editingNoteId = null;
+    $('note-form').classList.add('hidden');
+    showToast('Catatan global disimpan');
+  };
 
   // Vault UI actions
   $('vault-search').oninput = renderVault;
@@ -2888,6 +2997,7 @@
       if (event.active_tab_id !== undefined) state.active_tab_id = event.active_tab_id || null;
       if (event.bookmarks !== undefined) state.bookmarks = event.bookmarks || [];
       if (event.history !== undefined) state.history = event.history || [];
+      if (event.notes !== undefined) state.notes = event.notes || [];
       if (event.passwords !== undefined) state.passwords = event.passwords || [];
       if (event.extensions !== undefined) state.extensions = event.extensions || [];
       if (event.blocker !== undefined) state.blocker = event.blocker || state.blocker;

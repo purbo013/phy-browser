@@ -336,6 +336,7 @@ impl Storage {
             active_tab_id: Some(initial_tab_id),
             bookmarks: Vec::new(),
             history: Vec::new(),
+            notes: Vec::new(),
             settings: BrowserSettings::default(),
         }
     }
