@@ -4,9 +4,15 @@
 /// - Login form credential detection for Chrome-style "Save Password?" prompts
 /// - Global browser keyboard shortcuts forwarding
 /// - Optional lightweight cosmetic ad-blocking
-pub fn tab_init_script(tab_id: &str, adblock_enabled: bool, region: &str) -> String {
+pub fn tab_init_script(
+    tab_id: &str,
+    adblock_enabled: bool,
+    adblock_level: u8,
+    region: &str,
+) -> String {
     let tab_id_json = serde_json::to_string(tab_id).unwrap_or_else(|_| "\"\"".to_string());
     let adblock_flag = if adblock_enabled { "true" } else { "false" };
+    let adblock_lvl = adblock_level.clamp(1, 3);
     let region_json = serde_json::to_string(region).unwrap_or_else(|_| "\"auto\"".to_string());
 
     format!(
@@ -14,7 +20,8 @@ pub fn tab_init_script(tab_id: &str, adblock_enabled: bool, region: &str) -> Str
   if (window.__PHY_TAB_INIT__) return;
   window.__PHY_TAB_INIT__ = true;
   const TAB_ID = {tab_id_json};
-  const ADBLOCK = {adblock_flag};
+  let ADBLOCK = {adblock_flag};
+  let ADBLOCK_LEVEL = {adblock_lvl};
   const INITIAL_REGION = {region_json};
 
   const REGION_PRESETS = {{
@@ -267,13 +274,116 @@ pub fn tab_init_script(tab_id: &str, adblock_enabled: bool, region: &str) -> Str
     }}
   }}, true);
 
-  // ---- Lightweight Cosmetic Ad-Blocker ----
+  // ---- Multi-Level Cosmetic Ad-Blocker (1: Standard, 2: Aggressive, 3: Strict) ----
+  let __phyAdObserver = null;
+  let __phyAdSweepTimer = 0;
+  const __origWinOpen = window.open;
+
+  const __adDomainRx = /(doubleclick|googlesyndication|adnxs|exoclick|exosrv|realsrv|exdynsrv|magsrv|adsterra|taboola|outbrain|trafficjunky|juicyads|tsyndicate|adtng|popads|propeller|adcash|hilltopads|clickadu|plugrush|trafficstars|adskeeper|mgid|traffichaus|thaudray|xlirdr|xlivrdr|mnaspm|contentabc|mbsrv2|twinrdsrv|crakrevenue|awempire|bngpt|stripst|jerkmate|chaturbate|stripchat|bongacams|livejasmin|cam4|streamate)/i;
+
+  window.open = function(url, name, specs) {{
+    if (ADBLOCK && ADBLOCK_LEVEL >= 2) {{
+      const u = String(url || '').trim();
+      if (!u || u === 'about:blank' || __adDomainRx.test(u)) {{
+        return null;
+      }}
+    }}
+    return __origWinOpen.apply(window, arguments);
+  }};
+
+  const IAB_SIZES = new Set([
+    '300x250', '300x600', '160x600', '728x90', '970x90', '970x250',
+    '320x50', '320x100', '300x100', '468x60', '250x250', '336x280', '120x600'
+  ]);
+
+  function hideAdNode(el) {{
+    if (!el || el === document.body || el === document.documentElement) return;
+    if (el.dataset && el.dataset.phyAdHidden) return;
+    if (el.dataset) el.dataset.phyAdHidden = '1';
+    el.style.setProperty('display', 'none', 'important');
+    el.style.setProperty('visibility', 'hidden', 'important');
+    el.style.setProperty('height', '0', 'important');
+    el.style.setProperty('min-height', '0', 'important');
+    el.style.setProperty('max-height', '0', 'important');
+    el.style.setProperty('overflow', 'hidden', 'important');
+    el.style.setProperty('pointer-events', 'none', 'important');
+  }}
+
+  function sweepDynamicAds() {{
+    if (!ADBLOCK || ADBLOCK_LEVEL < 2) return;
+    try {{
+      // 1. Auto-click video ad skip buttons
+      const skipBtns = document.querySelectorAll(
+        '.ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, [class*="skip-ad" i], [class*="skipAd" i], #skip-ad, .ad-skip'
+      );
+      skipBtns.forEach((b) => {{ try {{ if (b.offsetParent !== null) b.click(); }} catch (_) {{}} }});
+
+      // 2. Hide ad iframes (by ad domain OR standard IAB banner size)
+      document.querySelectorAll('iframe').forEach((f) => {{
+        const s = (f.src || '') + ' ' + (f.id || '') + ' ' + (f.className || '') + ' ' + (f.name || '');
+        if (__adDomainRx.test(s)) {{
+          hideAdNode(f);
+          return;
+        }}
+        const r = f.getBoundingClientRect();
+        const key = `${{Math.round(r.width)}}x${{Math.round(r.height)}}`;
+        if (IAB_SIZES.has(key)) {{
+          let sameOrigin = false;
+          try {{ sameOrigin = !f.src || new URL(f.src, location.href).hostname === location.hostname; }} catch (_) {{}}
+          if (!sameOrigin || /ad|banner|exo|promo|sponsor|vast/i.test(s)) {{
+            hideAdNode(f);
+          }}
+        }}
+      }});
+
+      // 3. Level 3 Strict: hide ad links & label-marked ad boxes ("Advertising", "Sponsored", "Remove Ads")
+      if (ADBLOCK_LEVEL >= 3) {{
+        document.querySelectorAll('a[href]').forEach((a) => {{
+          const href = a.href || '';
+          if (__adDomainRx.test(href)) {{
+            const box = a.closest('aside, .ad, [class*="ad-"], [id*="ad-"], [class*="ads-"], [id*="ads-"], [class*="banner"], [class*="promo"], [class*="sponsor"], [class*="exo"]') || a;
+            if (box && !box.querySelector('video')) hideAdNode(box);
+          }}
+        }});
+        const labelRx = /^(advertising|advertisement|sponsored|ads by\b|remove ads|iklan)$/i;
+        document.querySelectorAll('span, p, small, div, a').forEach((el) => {{
+          if (el.children.length > 1) return;
+          const txt = (el.textContent || '').trim();
+          if (txt.length < 3 || txt.length > 26 || !labelRx.test(txt)) return;
+          let target = el.parentElement;
+          for (let i = 0; i < 3 && target && target !== document.body; i++) {{
+            const r = target.getBoundingClientRect();
+            if (target.querySelector('video, main, article')) break;
+            if ((r.width > 0 && r.width <= 480) || (r.height > 0 && r.height <= 360)) {{
+              hideAdNode(target);
+              return;
+            }}
+            target = target.parentElement;
+          }}
+        }});
+      }}
+    }} catch (_) {{}}
+  }}
+
   function applyAdblock() {{
     try {{
-      if (document.getElementById('__phy_adblock_css')) return;
-      const style = document.createElement('style');
-      style.id = '__phy_adblock_css';
-      style.textContent = `
+      const existing = document.getElementById('__phy_adblock_css');
+      if (!ADBLOCK) {{
+        if (existing) existing.remove();
+        if (__phyAdObserver) {{ __phyAdObserver.disconnect(); __phyAdObserver = null; }}
+        document.querySelectorAll('[data-phy-ad-hidden]').forEach((el) => {{
+          delete el.dataset.phyAdHidden;
+          el.style.removeProperty('display');
+          el.style.removeProperty('visibility');
+          el.style.removeProperty('height');
+          el.style.removeProperty('min-height');
+          el.style.removeProperty('max-height');
+          el.style.removeProperty('overflow');
+          el.style.removeProperty('pointer-events');
+        }});
+        return;
+      }}
+      const l1 = `
         ins.adsbygoogle,
         iframe[src*="doubleclick.net"],
         iframe[src*="googlesyndication.com"],
@@ -285,16 +395,101 @@ pub fn tab_init_script(tab_id: &str, adblock_enabled: bool, region: &str) -> Str
         div[id^="google_ads_iframe"],
         div[data-ad-slot],
         [id^="taboola-"], [id^="outbrain_widget"],
-        .ad-banner, .ad-container, .sponsored-ad {{
-          display: none !important;
-          visibility: hidden !important;
-          height: 0 !important;
-          min-height: 0 !important;
-        }}
+        .ad-banner, .ad-container, .sponsored-ad
       `;
-      (document.head || document.documentElement).appendChild(style);
+      const l2 = `
+        , iframe[src*="exosrv"], iframe[src*="realsrv"], iframe[src*="exdynsrv"],
+        iframe[src*="magsrv"], iframe[src*="trafficjunky"], iframe[src*="juicyads"],
+        iframe[src*="tsyndicate"], iframe[src*="adtng"], iframe[src*="popads"],
+        iframe[src*="propeller"], iframe[src*="adcash"], iframe[src*="hilltopads"],
+        iframe[src*="clickadu"], iframe[src*="trafficstars"], iframe[src*="plugrush"],
+        iframe[src*="traffichaus"], iframe[src*="mnaspm"], iframe[src*="xlirdr"],
+        iframe[src*="xlivrdr"], iframe[src*="contentabc"], iframe[src*="twinrdsrv"],
+        iframe[width="300"][height="250"], iframe[width="300"][height="600"],
+        iframe[width="160"][height="600"], iframe[width="728"][height="90"],
+        iframe[width="970"][height="250"], iframe[width="320"][height="50"],
+        iframe[width="468"][height="60"],
+        [data-zoneid], [data-ad-unit], [data-ad-client], [data-ad-region],
+        [id*="exoclick"], [id*="juicyads"], [id*="trafficjunky"],
+        [id^="exo"], [class*="exo-"], .exo-ipp,
+        #ad-footer, #ad-header, #ad-sidebar, #ad-right, #ad-left, #ad-top, #ad-bottom,
+        #video-ad, #video-sponsor-links, .video-sponsor, .thumb-ad,
+        .ad-footer, .ad-header, .ad-sidebar, .ad-right, .ad-left, .ad-top, .ad-bottom,
+        .ad-block, .ad-wrapper, .ad-holder, .ad-zone,
+        .ads-box, .ads-container, .ads-wrapper, .ads-sidebar, .ads-banner,
+        .advertising, .advertisement, .remove-ads,
+        .sidebar-ad, .side-ad, [class*="ad-sidebar"], [id*="ad-sidebar"],
+        .video-ad, .video-ads, .ytp-ad-module, .ytp-ad-overlay-container,
+        .vjs-ad-playing .vjs-ad-overlay, .ima-ad-container,
+        .ad-overlay, .ad-sticky, .sticky-ad, .floating-ad, .ad-popup
+      `;
+      const l3 = `
+        , aside[class*="ad" i], aside[id*="ad" i],
+        [id^="ads_"], [id^="ad_"], [class^="ad-"], [class^="ads-"],
+        [class*="-ad-"], [id*="-ad-"], [class*="_ad_"], [id*="_ad_"],
+        div[class*="banner-ad" i], div[id*="banner-ad" i],
+        div[class*="ad-box" i], div[id*="ad-box" i],
+        div[class*="ad-wrap" i], div[id*="ad-wrap" i],
+        div[class*="ad-slot" i], div[id*="ad-slot" i],
+        div[class*="ad-unit" i], div[id*="ad-unit" i],
+        div[class*="ad-space" i], div[id*="ad-space" i],
+        div[class*="promo-banner" i], div[class*="sponsor-banner" i],
+        iframe[src*="ads"], iframe[src*="banner"], iframe[src*="syndication"],
+        iframe[src*="traffic"], iframe[src*="promo"], iframe[src*="sponsor"],
+        a[href*="exoclick"], a[href*="juicyads"], a[href*="trafficjunky"],
+        a[href*="tsyndicate"], a[href*="chaturbate"], a[href*="stripchat"],
+        a[href*="bongacams"], a[href*="livejasmin"], a[href*="jerkmate"]
+      `;
+      let selectors = l1;
+      if (ADBLOCK_LEVEL >= 2) selectors += l2;
+      if (ADBLOCK_LEVEL >= 3) selectors += l3;
+
+      const style = existing || document.createElement('style');
+      style.id = '__phy_adblock_css';
+      style.textContent = selectors + ` {{
+        display: none !important;
+        visibility: hidden !important;
+        height: 0 !important;
+        min-height: 0 !important;
+        max-height: 0 !important;
+        overflow: hidden !important;
+        pointer-events: none !important;
+      }}`;
+      const mount = document.head || document.documentElement;
+      if (!existing && mount) mount.appendChild(style);
+
+      if (ADBLOCK_LEVEL >= 2) {{
+        sweepDynamicAds();
+        const obsRoot = document.body || document.documentElement;
+        if (!__phyAdObserver && obsRoot) {{
+          __phyAdObserver = new MutationObserver(() => {{
+            if (__phyAdSweepTimer) return;
+            __phyAdSweepTimer = setTimeout(() => {{
+              __phyAdSweepTimer = 0;
+              sweepDynamicAds();
+            }}, 300);
+          }});
+          __phyAdObserver.observe(obsRoot, {{ childList: true, subtree: true }});
+        }}
+      }} else if (__phyAdObserver) {{
+        __phyAdObserver.disconnect();
+        __phyAdObserver = null;
+      }}
     }} catch (_) {{}}
   }}
+
+  if (ADBLOCK && (document.head || document.documentElement)) {{
+    applyAdblock();
+  }}
+  window.addEventListener('load', () => {{
+    if (ADBLOCK) applyAdblock();
+  }});
+
+  window.__PHY_SET_ADBLOCK__ = function(enabled, level) {{
+    ADBLOCK = !!enabled;
+    ADBLOCK_LEVEL = Math.max(1, Math.min(3, Number(level) || 1));
+    applyAdblock();
+  }};
 
   // ---- Sleek Modern Scrollbar for Web Pages ----
   function applyModernScrollbar() {{

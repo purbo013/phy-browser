@@ -515,9 +515,9 @@
     const isHttps = tab && tab.url && tab.url.startsWith('https://');
     $('omnibox-sec').textContent = isHttps ? '🔒' : tab && tab.url && tab.url.startsWith('http://') ? '⚠️' : '🔍';
 
-    // Zoom label
+    // Zoom label (in Quick Menu)
     const z = tab ? Math.round((tab.zoom_level || 1.0) * 100) : 100;
-    $('btn-zoom-reset').textContent = `${z}%`;
+    if ($('qm-zoom-reset')) $('qm-zoom-reset').textContent = `${z}%`;
 
     // Bookmark star
     const bmBtn = $('btn-bookmark');

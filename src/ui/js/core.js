@@ -24,6 +24,8 @@
       tab_layout: 'vertical',
       search_engine: 'google',
       adblock_enabled: true,
+      adblock_level: 1,
+      ntp_wallpaper: '',
       auto_sleep_minutes: 10,
       max_active_tabs: 5,
       max_active_profiles: 2,
@@ -31,7 +33,6 @@
       sidebar_collapsed: false,
       sidebar_floating: false,
       profile_rail_autohide: false,
-      floating_opacity: 78,
       show_bookmarks_bar: true,
       restore_session: true,
       ask_save_password: true,
@@ -225,6 +226,13 @@
         cutouts.push({ x: blkRect.left, y: blkRect.top, width: blkRect.width, height: blkRect.height });
       }
     }
+    const qm = $('quick-menu-popover');
+    if (qm && !qm.classList.contains('hidden')) {
+      const qmRect = qm.getBoundingClientRect();
+      if (qmRect.width > 0 && qmRect.height > 0) {
+        cutouts.push({ x: qmRect.left, y: qmRect.top, width: qmRect.width, height: qmRect.height });
+      }
+    }
     send({
       cmd: 'update_layout',
       x: rect.left,
@@ -305,11 +313,8 @@
     const showBmBar = state.settings.show_bookmarks_bar !== false;
     $('bookmarks-bar').classList.toggle('hidden', !showBmBar);
 
-    // Adblock toggle active state
-    $('btn-adblock-toggle').classList.toggle('active', !!state.settings.adblock_enabled);
-    $('btn-adblock-toggle').title = state.settings.adblock_enabled
-      ? 'Ad-Blocker Aktif (Klik untuk nonaktifkan)'
-      : 'Ad-Blocker Nonaktif (Klik untuk aktifkan)';
+    applyNtpWallpaper();
+    renderQuickMenu();
 
     // Region selector
     const activeRegion = state.settings.region || 'auto';
@@ -346,4 +351,75 @@
     const g = parseInt(h.slice(2, 4), 16);
     const b = parseInt(h.slice(4, 6), 16);
     return `rgba(${r},${g},${b},${alpha})`;
+  }
+
+  const NTP_WALLPAPER_PRESETS = {
+    'preset:aurora': 'radial-gradient(circle at 20% 20%, rgba(59,130,246,0.55), transparent 55%), radial-gradient(circle at 80% 80%, rgba(168,85,247,0.5), #0f172a 75%)',
+    'preset:ocean': 'linear-gradient(135deg, #0b132b 0%, #1c2541 48%, #0e7490 100%)',
+    'preset:sunset': 'linear-gradient(135deg, #1e1b4b 0%, #9d174d 52%, #ea580c 100%)',
+    'preset:emerald': 'linear-gradient(135deg, #052e16 0%, #065f46 50%, #0f172a 100%)',
+    'preset:midnight': 'radial-gradient(circle at 75% 25%, rgba(99,102,241,0.5), transparent 52%), linear-gradient(160deg, #090d16 0%, #1e1b4b 100%)',
+  };
+
+  function applyNtpWallpaper() {
+    const ntp = $('view-newtab');
+    if (!ntp) return;
+    const wp = (state.settings.ntp_wallpaper || '').trim();
+    if (!wp) {
+      ntp.style.backgroundImage = '';
+      ntp.classList.remove('has-wallpaper');
+      return;
+    }
+    if (NTP_WALLPAPER_PRESETS[wp]) {
+      ntp.style.backgroundImage = NTP_WALLPAPER_PRESETS[wp];
+      ntp.classList.add('has-wallpaper');
+    } else {
+      const safeUrl = wp.replace(/["'()\\\r\n]/g, '');
+      ntp.style.backgroundImage = `url("${safeUrl}")`;
+      ntp.classList.add('has-wallpaper');
+    }
+  }
+
+  function renderQuickMenu() {
+    const abEnabled = !!state.settings.adblock_enabled;
+    const abLvl = Math.max(1, Math.min(3, Number(state.settings.adblock_level) || 1));
+    const abDescs = {
+      1: 'Standard: blokir iklan & tracker umum dengan aman.',
+      2: 'Aggressive: tambah blokir iklan video (VAST/pre-roll), sidebar & pop-up.',
+      3: 'Strict: blokir maksimal termasuk banner/promo samping & tracker ketat.',
+    };
+    if ($('qm-bookmarks-bar')) $('qm-bookmarks-bar').checked = state.settings.show_bookmarks_bar !== false;
+    if ($('qm-adblock-toggle')) $('qm-adblock-toggle').checked = abEnabled;
+    if ($('qm-adblock-levels')) $('qm-adblock-levels').classList.toggle('disabled', !abEnabled);
+    if ($('qm-adblock-desc')) $('qm-adblock-desc').textContent = abEnabled ? abDescs[abLvl] : 'Ad-Blocker sedang nonaktif.';
+    const abBadge = $('qm-adblock-badge');
+    if (abBadge) {
+      const abNames = { 1: 'STANDARD', 2: 'AGGRESSIVE', 3: 'STRICT' };
+      const cnt = Number(state.adblock_blocked || 0);
+      abBadge.textContent = abEnabled
+        ? `AKTIF • ${abNames[abLvl]}${cnt > 0 ? ` • ${cnt} diblokir` : ''}`
+        : 'NONAKTIF';
+      abBadge.classList.toggle('off', !abEnabled);
+    }
+    document.querySelectorAll('[data-qm-adblock-level]').forEach((b) => {
+      b.classList.toggle('active', Number(b.getAttribute('data-qm-adblock-level')) === abLvl);
+    });
+    const wp = (state.settings.ntp_wallpaper || '').trim();
+    document.querySelectorAll('[data-qm-wp]').forEach((b) => {
+      b.classList.toggle('active', (b.getAttribute('data-qm-wp') || '') === wp);
+    });
+    if ($('qm-wp-url') && document.activeElement !== $('qm-wp-url')) {
+      $('qm-wp-url').value = wp.startsWith('http') ? wp : '';
+    }
+    if ($('qm-sidebar-floating')) $('qm-sidebar-floating').checked = !!state.settings.sidebar_floating;
+    if ($('qm-rail-autohide')) $('qm-rail-autohide').checked = !!state.settings.profile_rail_autohide;
+  }
+
+  function closeQuickMenu() {
+    const qm = $('quick-menu-popover');
+    if (qm && !qm.classList.contains('hidden')) {
+      qm.classList.add('hidden');
+      if ($('btn-quick-menu')) $('btn-quick-menu').classList.remove('active');
+      scheduleViewportLayoutSync();
+    }
   }

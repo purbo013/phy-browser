@@ -412,16 +412,7 @@
   $('btn-back').onclick = () => send({ cmd: 'go_back' });
   $('btn-forward').onclick = () => send({ cmd: 'go_forward' });
   $('btn-reload').onclick = () => send({ cmd: 'reload' });
-  $('btn-zoom-in').onclick = () => send({ cmd: 'zoom', delta: 0.1 });
-  $('btn-zoom-out').onclick = () => send({ cmd: 'zoom', delta: -0.1 });
-  $('btn-zoom-reset').onclick = () => send({ cmd: 'zoom', delta: 0.0, reset: true });
   $('btn-devtools').onclick = () => send({ cmd: 'toggle_devtools' });
-
-  $('btn-adblock-toggle').onclick = () => {
-    const next = !state.settings.adblock_enabled;
-    send({ cmd: 'update_settings', settings: { ...state.settings, adblock_enabled: next } });
-    showToast(next ? 'Ad-Blocker diaktifkan' : 'Ad-Blocker dinonaktifkan');
-  };
 
   $('region-select').onchange = (e) => {
     const region = e.target.value || 'auto';
@@ -480,6 +471,107 @@
   $('btn-open-settings').onclick = () => state.overlay === 'settings' ? closeOverlay() : openOverlay('settings');
   $('btn-cmd-palette').onclick = () => state.overlay === 'cmd-palette' ? closeOverlay() : openOverlay('cmd-palette');
   $('btn-ram-monitor').onclick = () => { send({ cmd: 'sleep_inactive_tabs' }); };
+
+  // ---- Top-Right Quick Menu Popover ----
+  $('btn-quick-menu').onclick = (e) => {
+    e.stopPropagation();
+    const qm = $('quick-menu-popover');
+    const willOpen = qm.classList.contains('hidden');
+    qm.classList.toggle('hidden', !willOpen);
+    $('btn-quick-menu').classList.toggle('active', willOpen);
+    if (willOpen) renderQuickMenu();
+    scheduleViewportLayoutSync();
+  };
+  $('qm-close').onclick = closeQuickMenu;
+  $('quick-menu-popover').addEventListener('click', (e) => e.stopPropagation());
+  window.addEventListener('click', () => closeQuickMenu());
+
+  $('qm-zoom-out').onclick = () => send({ cmd: 'zoom', delta: -0.1 });
+  $('qm-zoom-reset').onclick = () => send({ cmd: 'zoom', delta: 0.0, reset: true });
+  $('qm-zoom-in').onclick = () => send({ cmd: 'zoom', delta: 0.1 });
+
+  $('qm-bookmarks-bar').onchange = () => {
+    const next = $('qm-bookmarks-bar').checked;
+    send({ cmd: 'update_settings', settings: { ...state.settings, show_bookmarks_bar: next } });
+    showToast(next ? 'Bookmark Bar ditampilkan' : 'Bookmark Bar disembunyikan');
+  };
+
+  $('qm-adblock-toggle').onchange = () => {
+    const next = $('qm-adblock-toggle').checked;
+    send({ cmd: 'update_settings', settings: { ...state.settings, adblock_enabled: next } });
+    showToast(next ? 'Ad-Blocker diaktifkan' : 'Ad-Blocker dinonaktifkan');
+  };
+  document.querySelectorAll('[data-qm-adblock-level]').forEach((btn) => {
+    btn.onclick = () => {
+      const level = Number(btn.getAttribute('data-qm-adblock-level')) || 1;
+      const names = { 1: 'Standard', 2: 'Aggressive', 3: 'Strict' };
+      send({ cmd: 'update_settings', settings: { ...state.settings, adblock_enabled: true, adblock_level: level } });
+      showToast(`Ad-Blocker diatur ke level ${names[level]}`);
+    };
+  });
+
+  document.querySelectorAll('[data-qm-wp]').forEach((btn) => {
+    btn.onclick = () => {
+      const wp = btn.getAttribute('data-qm-wp') || '';
+      send({ cmd: 'update_settings', settings: { ...state.settings, ntp_wallpaper: wp } });
+      showToast(wp ? 'Wallpaper New Tab diperbarui' : 'Wallpaper dikembalikan ke default');
+    };
+  });
+  $('qm-wp-reset').onclick = () => {
+    send({ cmd: 'update_settings', settings: { ...state.settings, ntp_wallpaper: '' } });
+    showToast('Wallpaper dikembalikan ke default');
+  };
+  $('qm-wp-apply').onclick = () => {
+    const url = ($('qm-wp-url').value || '').trim();
+    if (!url || !/^https?:\/\//i.test(url)) {
+      showToast('Masukkan URL gambar diawali http:// atau https://');
+      return;
+    }
+    send({ cmd: 'update_settings', settings: { ...state.settings, ntp_wallpaper: url } });
+    showToast('Wallpaper URL diterapkan');
+  };
+  $('qm-wp-url').onkeydown = (e) => { if (e.key === 'Enter') $('qm-wp-apply').click(); };
+  $('qm-wp-upload').onclick = () => $('qm-wp-file').click();
+  $('qm-wp-file').onchange = (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const maxDim = 1600;
+        let w = img.width;
+        let h = img.height;
+        if (w > maxDim || h > maxDim) {
+          const ratio = Math.min(maxDim / w, maxDim / h);
+          w = Math.round(w * ratio);
+          h = Math.round(h * ratio);
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, w, h);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+        send({ cmd: 'update_settings', settings: { ...state.settings, ntp_wallpaper: dataUrl } });
+        showToast('Wallpaper lokal diterapkan!');
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
+  $('qm-sidebar-floating').onchange = () => {
+    const next = $('qm-sidebar-floating').checked;
+    send({ cmd: 'update_settings', settings: { ...state.settings, sidebar_floating: next } });
+    showToast(next ? 'Sidebar Floating diaktifkan' : 'Sidebar Floating dinonaktifkan');
+  };
+  $('qm-rail-autohide').onchange = () => {
+    const next = $('qm-rail-autohide').checked;
+    send({ cmd: 'update_settings', settings: { ...state.settings, profile_rail_autohide: next } });
+    showToast(next ? 'Auto-Hide Profile Rail diaktifkan' : 'Profile Rail selalu tampil');
+  };
 
   document.querySelectorAll('[data-close-overlay]').forEach((b) => (b.onclick = closeOverlay));
   document.querySelectorAll('.modal-backdrop').forEach((bd) => {
@@ -810,8 +902,20 @@
     showToast('Bookmark disimpan!');
   };
 
-  $('hist-search').oninput = renderHistory;
-  $('btn-clear-history').onclick = () => { send({ cmd: 'clear_history' }); showToast('Riwayat dihapus'); };
+  $('hist-search').oninput = () => { state.histPage = 1; renderHistory(); };
+  $('hist-prev').onclick = () => {
+    if ((state.histPage || 1) > 1) {
+      state.histPage = (state.histPage || 1) - 1;
+      renderHistory();
+      $('view-history').scrollTop = 0;
+    }
+  };
+  $('hist-next').onclick = () => {
+    state.histPage = (state.histPage || 1) + 1;
+    renderHistory();
+    $('view-history').scrollTop = 0;
+  };
+  $('btn-clear-history').onclick = () => { state.histPage = 1; send({ cmd: 'clear_history' }); showToast('Riwayat dihapus'); };
   let railHideTimer = 0;
   function showAutoHideRail() {
     if (!state.settings.profile_rail_autohide) return;
@@ -954,9 +1058,16 @@
 
   // Global keyboard shortcuts inside Shell UI
   window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && state.overlay) {
-      closeOverlay();
-      return;
+    if (e.key === 'Escape') {
+      const qm = $('quick-menu-popover');
+      if (qm && !qm.classList.contains('hidden')) {
+        closeQuickMenu();
+        return;
+      }
+      if (state.overlay) {
+        closeOverlay();
+        return;
+      }
     }
     if (e.ctrlKey && !e.altKey) {
       const k = e.key.toLowerCase();

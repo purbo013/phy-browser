@@ -960,8 +960,14 @@ impl BrowserApp {
             ShellCommand::UpdateSettings { mut settings } => {
                 let region_changed = self.state.settings.region != settings.region;
                 let theme_changed = self.state.settings.theme != settings.theme;
+                let adblock_changed = self.state.settings.adblock_enabled != settings.adblock_enabled
+                    || self.state.settings.adblock_level != settings.adblock_level;
                 let new_region = settings.region.clone();
-                adblock::set_enabled(settings.adblock_enabled);
+                settings.adblock_level = settings.adblock_level.clamp(1, 3);
+                let new_adblock_enabled = settings.adblock_enabled;
+                let new_adblock_level = settings.adblock_level;
+                adblock::set_enabled(new_adblock_enabled);
+                adblock::set_level(new_adblock_level);
                 settings.vault_passcode_hash = self.state.settings.vault_passcode_hash.clone();
                 if let Ok(mut g) = self.vpn_adapter_shared.write() {
                     *g = settings.vpn_adapter.clone();
@@ -987,6 +993,16 @@ impl BrowserApp {
                     );
                     for wv in self.tab_webviews.values() {
                         let _ = wv.evaluate_script(&region_js);
+                    }
+                }
+                if adblock_changed {
+                    let ab_js = format!(
+                        "if(window.__PHY_SET_ADBLOCK__) window.__PHY_SET_ADBLOCK__({}, {});",
+                        if new_adblock_enabled { "true" } else { "false" },
+                        new_adblock_level
+                    );
+                    for wv in self.tab_webviews.values() {
+                        let _ = wv.evaluate_script(&ab_js);
                     }
                 }
             }

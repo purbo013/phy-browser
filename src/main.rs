@@ -120,6 +120,7 @@ impl BrowserApp {
         logger::init(storage.base_dir().to_path_buf());
         let state = storage.load_state();
         adblock::set_enabled(state.settings.adblock_enabled);
+        adblock::set_level(state.settings.adblock_level);
         let passwords = storage.load_passwords();
         let extensions = load_extensions(storage.base_dir());
         let blocker = BlockerEngine::load(storage.base_dir());
@@ -396,6 +397,7 @@ impl BrowserApp {
             "pending_password": self.pending_password,
             "extensions": self.extensions,
             "blocker": self.blocker.config,
+            "adblock_blocked": adblock::blocked_count(),
         });
         let js = format!("window.__PHY_RECEIVE__ && window.__PHY_RECEIVE__({payload});");
         if let Err(e) = shell_wv.evaluate_script(&js) {
@@ -440,6 +442,7 @@ impl BrowserApp {
                 "shell_mb": stats.shell_mb,
                 "webview_mb": stats.webview_mb,
                 "process_count": stats.process_count,
+                "adblock_blocked": adblock::blocked_count(),
             }),
         );
     }
@@ -660,6 +663,7 @@ impl BrowserApp {
         let mut init_js = tab_init_script(
             &tab.id,
             self.state.settings.adblock_enabled,
+            self.state.settings.adblock_level,
             &self.state.settings.region,
         );
         let ext_js = build_extensions_init_script(&self.extensions);
@@ -1243,6 +1247,17 @@ fn main() -> wry::Result<()> {
                     }
                 }
                 UserEvent::TabNewWindow { tab_id, url } => {
+                    if adblock::is_enabled()
+                        && adblock::get_level() >= 2
+                        && adblock::should_block_url(&url)
+                    {
+                        adblock::record_blocked();
+                        app.push_event(
+                            &shell_wv,
+                            json!({ "type": "toast", "message": "🛡️ Pop-up iklan diblokir" }),
+                        );
+                        return;
+                    }
                     // Links/OAuth popups opened from inside a tab inherit that tab's session_id
                     let (pid, sid) = app
                         .state

@@ -414,19 +414,36 @@
     const currentFilter = state.histFilter || 'all';
     renderProfileFilterMenu('hist-profile-menu', state.history, currentFilter, (id) => {
       state.histFilter = id;
+      state.histPage = 1;
       renderHistory();
     });
 
-    const items = state.history.filter((h) => {
+    const filtered = state.history.filter((h) => {
       if (currentFilter !== 'all' && h.profile_id !== currentFilter) return false;
       if (!q) return true;
       return h.title.toLowerCase().includes(q) || h.url.toLowerCase().includes(q);
-    }).slice(0, 120);
+    });
     const list = $('history-list');
-    if (!items.length) {
+    const pager = $('hist-pagination');
+    if (!filtered.length) {
       list.innerHTML = '<div class="empty-state">Riwayat browsing masih kosong.</div>';
+      if (pager) pager.classList.add('hidden');
       return;
     }
+
+    const perPage = 25;
+    const totalPages = Math.max(1, Math.ceil(filtered.length / perPage));
+    state.histPage = Math.max(1, Math.min(state.histPage || 1, totalPages));
+    const start = (state.histPage - 1) * perPage;
+    const items = filtered.slice(start, start + perPage);
+
+    if (pager) {
+      pager.classList.toggle('hidden', totalPages <= 1);
+      $('hist-page-info').textContent = `Halaman ${state.histPage} / ${totalPages} • ${filtered.length} riwayat`;
+      $('hist-prev').disabled = state.histPage <= 1;
+      $('hist-next').disabled = state.histPage >= totalPages;
+    }
+
     list.innerHTML = '';
     for (const h of items) {
       const prof = state.profiles.find((p) => p.id === h.profile_id);
@@ -440,7 +457,7 @@
         <div class="item-main">
           <div class="item-title">
             <span>🌐 ${escapeHtml(h.title || h.url)}</span>
-            ${prof ? `<span class="item-tag">${escapeHtml(getProfileDisplayIcon(prof))} ${escapeHtml(prof.name)}</span>` : ''}
+            ${prof ? `<span class="item-tag">${getProfileIconHtml(prof)} ${escapeHtml(prof.name)}</span>` : ''}
           </div>
           <div class="item-sub">${escapeHtml(h.url)}${timeStr ? ` • ${timeStr}` : ''}${h.visit_count > 1 ? ` (${h.visit_count}x)` : ''}</div>
         </div>

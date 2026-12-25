@@ -123,9 +123,6 @@
           <button class="nav-btn" id="btn-reload" title="Muat Ulang (Ctrl+R)">
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
           </button>
-          <button class="nav-btn" id="btn-adblock-toggle" title="Ad-Blocker Aktif">
-            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-          </button>
         </div>
 
         <!-- Smart Omnibox -->
@@ -163,9 +160,6 @@
           <button class="nav-btn" id="btn-open-ext" title="Extensions &amp; Userscripts (Load Unpacked)">
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M19.439 7.85c-.049.322.059.648.289.878l1.568 1.568c.47.47.706 1.087.706 1.704s-.235 1.233-.706 1.704l-1.611 1.611a.98.98 0 0 1-.837.276c-.47-.07-.802-.48-.968-.925a2.501 2.501 0 1 0-3.214 3.214c.446.166.855.497.925.968a.979.979 0 0 1-.276.837l-1.61 1.61a2.404 2.404 0 0 1-1.705.707 2.402 2.402 0 0 1-1.704-.706l-1.568-1.568a1.026 1.026 0 0 0-.877-.29c-.493.074-.84.504-1.02.968a2.5 2.5 0 1 1-3.237-3.237c.464-.18.894-.527.967-1.02a1.026 1.026 0 0 0-.289-.877l-1.568-1.568A2.402 2.402 0 0 1 1.998 12c0-.617.236-1.234.706-1.704L4.23 8.77c.24-.24.581-.353.917-.303.515.077.877.528 1.073 1.01a2.5 2.5 0 1 0 3.259-3.259c-.482-.196-.933-.558-1.01-1.073-.05-.336.062-.676.303-.917l1.525-1.525A2.402 2.402 0 0 1 12 1.998c.617 0 1.234.236 1.704.706l1.568 1.568c.23.23.556.338.877.29.493-.074.84-.504 1.02-.968a2.5 2.5 0 1 1 3.237 3.237c-.464.18-.894.527-.967 1.02Z"/></svg>
           </button>
-          <button class="nav-btn" id="btn-zoom-out" title="Perkecil">−</button>
-          <button class="nav-btn zoom-label" id="btn-zoom-reset" title="Reset Zoom">100%</button>
-          <button class="nav-btn" id="btn-zoom-in" title="Perbesar">+</button>
           <button class="nav-btn" id="btn-devtools" title="Developer Tools (F12)">
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
           </button>
@@ -188,6 +182,9 @@
           <button class="ram-pill" id="btn-ram-monitor" title="Memori PhyBrowser — Klik untuk tidurkan tab latar belakang">
             <span class="ram-dot" id="ram-dot"></span>
             <span id="ram-value">-- MB</span>
+          </button>
+          <button class="nav-btn qm-trigger-btn" id="btn-quick-menu" title="Menu Cepat (Zoom, Bookmark, Ad-Blocker, Wallpaper, Floating)">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
           </button>
         </div>
       </header>
@@ -362,6 +359,11 @@
                   <input type="text" id="hist-search" class="panel-search" placeholder="Cari riwayat..." />
                 </div>
                 <div class="cards-list" id="history-list"></div>
+                <div class="hist-pager hidden" id="hist-pagination">
+                  <button class="btn-ghost-sm" id="hist-prev">‹ Sebelumnya</button>
+                  <span class="hist-page-info" id="hist-page-info">Halaman 1 / 1</span>
+                  <button class="btn-ghost-sm" id="hist-next">Berikutnya ›</button>
+                </div>
               </div>
             </div>
           </div>
@@ -1020,6 +1022,108 @@
         </section>
       </div>
     </main>
+  </div>
+
+  <!-- Quick Menu Popover (Top-Right next to RAM) -->
+  <div class="qm-popover hidden" id="quick-menu-popover">
+    <div class="qm-header">
+      <div class="qm-header-left">
+        <span class="qm-header-icon">⚡</span>
+        <div>
+          <div class="qm-title">Menu Cepat</div>
+          <div class="qm-subtitle">Tampilan, Privasi &amp; Ruang Kerja</div>
+        </div>
+      </div>
+      <button class="btn-close-panel qm-close" id="qm-close" title="Tutup">✕</button>
+    </div>
+
+    <div class="qm-body">
+      <!-- Card 1: Zoom & Bookmark Bar -->
+      <div class="qm-card">
+        <div class="qm-row">
+          <div class="qm-label-wrap">
+            <span class="qm-icon-badge">🔍</span>
+            <span class="qm-label">Zoom Halaman</span>
+          </div>
+          <div class="qm-zoom-controls">
+            <button class="qm-step-btn" id="qm-zoom-out" title="Perkecil">−</button>
+            <button class="qm-zoom-val" id="qm-zoom-reset" title="Reset 100%">100%</button>
+            <button class="qm-step-btn" id="qm-zoom-in" title="Perbesar">+</button>
+          </div>
+        </div>
+        <div class="qm-divider"></div>
+        <div class="qm-row">
+          <div class="qm-label-wrap">
+            <span class="qm-icon-badge">⭐</span>
+            <span class="qm-label">Bookmark Bar</span>
+          </div>
+          <label class="switch"><input type="checkbox" id="qm-bookmarks-bar" /><span class="slider"></span></label>
+        </div>
+      </div>
+
+      <!-- Card 2: Multi-Level Ad-Blocker -->
+      <div class="qm-card">
+        <div class="qm-row">
+          <div class="qm-label-wrap">
+            <span class="qm-icon-badge qm-icon-shield">🛡️</span>
+            <div>
+              <div class="qm-label">Ad-Blocker</div>
+              <span class="qm-status-pill" id="qm-adblock-badge">AKTIF • STANDARD</span>
+            </div>
+          </div>
+          <label class="switch"><input type="checkbox" id="qm-adblock-toggle" /><span class="slider"></span></label>
+        </div>
+        <div class="qm-seg-group" id="qm-adblock-levels">
+          <button class="qm-seg-btn" data-qm-adblock-level="1">Standard</button>
+          <button class="qm-seg-btn" data-qm-adblock-level="2">Aggressive</button>
+          <button class="qm-seg-btn" data-qm-adblock-level="3">Strict</button>
+        </div>
+        <div class="qm-hint" id="qm-adblock-desc">Blokir iklan &amp; tracker umum dengan aman.</div>
+      </div>
+
+      <!-- Card 3: New Tab Wallpaper -->
+      <div class="qm-card">
+        <div class="qm-row">
+          <div class="qm-label-wrap">
+            <span class="qm-icon-badge">🖼️</span>
+            <span class="qm-label">Wallpaper New Tab</span>
+          </div>
+          <button class="qm-link-btn" id="qm-wp-reset" title="Kembalikan default">Reset</button>
+        </div>
+        <div class="qm-wp-presets" id="qm-wp-presets">
+          <button class="qm-wp-swatch qm-wp-default" data-qm-wp="" title="Default Tema"></button>
+          <button class="qm-wp-swatch qm-wp-aurora" data-qm-wp="preset:aurora" title="Aurora"></button>
+          <button class="qm-wp-swatch qm-wp-ocean" data-qm-wp="preset:ocean" title="Midnight Ocean"></button>
+          <button class="qm-wp-swatch qm-wp-sunset" data-qm-wp="preset:sunset" title="Sunset Glow"></button>
+          <button class="qm-wp-swatch qm-wp-emerald" data-qm-wp="preset:emerald" title="Emerald Night"></button>
+          <button class="qm-wp-swatch qm-wp-midnight" data-qm-wp="preset:midnight" title="Cosmic Violet"></button>
+        </div>
+        <div class="qm-wp-custom">
+          <input type="text" id="qm-wp-url" class="qm-input" placeholder="Tempel URL gambar (https://...)" />
+          <button class="qm-pill-btn" id="qm-wp-apply" title="Terapkan URL">Pakai</button>
+          <button class="qm-pill-btn qm-icon-only" id="qm-wp-upload" title="Pilih gambar dari PC">📁</button>
+          <input type="file" id="qm-wp-file" accept="image/*" class="hidden" />
+        </div>
+      </div>
+
+      <!-- Card 4: Floating Menu Tab -->
+      <div class="qm-card">
+        <div class="qm-row" style="margin-bottom:2px;">
+          <div class="qm-label-wrap">
+            <span class="qm-icon-badge">🪟</span>
+            <span class="qm-label">Floating Menu Tab</span>
+          </div>
+        </div>
+        <div class="qm-row">
+          <span class="qm-label-sm">Sidebar Melayang (Floating)</span>
+          <label class="switch"><input type="checkbox" id="qm-sidebar-floating" /><span class="slider"></span></label>
+        </div>
+        <div class="qm-row">
+          <span class="qm-label-sm">Auto-Hide Profile Rail</span>
+          <label class="switch"><input type="checkbox" id="qm-rail-autohide" /><span class="slider"></span></label>
+        </div>
+      </div>
+    </div>
   </div>
 
   <!-- Bookmark Context Menu -->

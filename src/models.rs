@@ -114,6 +114,10 @@ pub struct BrowserSettings {
     pub search_engine: String,
     #[serde(default = "default_true")]
     pub adblock_enabled: bool,
+    #[serde(default = "default_adblock_level")]
+    pub adblock_level: u8,
+    #[serde(default)]
+    pub ntp_wallpaper: String,
     #[serde(default = "default_auto_sleep")]
     pub auto_sleep_minutes: u32,
     #[serde(default = "default_max_active_tabs")]
@@ -128,8 +132,6 @@ pub struct BrowserSettings {
     pub sidebar_floating: bool,
     #[serde(default)]
     pub profile_rail_autohide: bool,
-    #[serde(default = "default_floating_opacity")]
-    pub floating_opacity: u32,
     #[serde(default = "default_true")]
     pub show_bookmarks_bar: bool,
     #[serde(default = "default_true")]
@@ -187,8 +189,8 @@ fn default_region() -> String {
 fn default_homepage() -> String {
     "phy://newtab".to_string()
 }
-fn default_floating_opacity() -> u32 {
-    78
+fn default_adblock_level() -> u8 {
+    1
 }
 
 impl Default for BrowserSettings {
@@ -198,6 +200,8 @@ impl Default for BrowserSettings {
             tab_layout: default_tab_layout(),
             search_engine: default_search_engine(),
             adblock_enabled: true,
+            adblock_level: default_adblock_level(),
+            ntp_wallpaper: String::new(),
             auto_sleep_minutes: 10,
             max_active_tabs: 5,
             max_active_profiles: 2,
@@ -205,7 +209,6 @@ impl Default for BrowserSettings {
             sidebar_collapsed: false,
             sidebar_floating: false,
             profile_rail_autohide: false,
-            floating_opacity: default_floating_opacity(),
             show_bookmarks_bar: true,
             restore_session: true,
             ask_save_password: true,

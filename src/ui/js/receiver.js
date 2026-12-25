@@ -14,6 +14,7 @@
       if (event.extensions !== undefined) state.extensions = event.extensions || [];
       if (event.blocker !== undefined) state.blocker = event.blocker || state.blocker;
       if (event.settings !== undefined) state.settings = event.settings || state.settings;
+      if (event.adblock_blocked !== undefined) state.adblock_blocked = event.adblock_blocked || 0;
       if (event.pending_password !== undefined) state.pending_password = event.pending_password || null;
       if (event.tabs_only) renderTabsOnly();
       else renderAll();
@@ -29,6 +30,10 @@
       else if (event.action === 'toggle_sidebar') { $('btn-toggle-sidebar').click(); }
       else if (event.action === 'toggle_bmbar') { toggleBookmarksBar(); }
     } else if (event.type === 'ram_stats') {
+      if (event.adblock_blocked !== undefined) {
+        state.adblock_blocked = event.adblock_blocked || 0;
+        renderQuickMenu();
+      }
       const mb = event.total_mb || 0;
       const pill = $('btn-ram-monitor');
       const val = $('ram-value');

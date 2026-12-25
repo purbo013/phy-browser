@@ -1,11 +1,15 @@
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::OnceLock;
 
 use wry::{WebView, WebViewExtWindows};
 
 static ADBLOCK_ENABLED: AtomicBool = AtomicBool::new(true);
+/// 1 = Standard, 2 = Aggressive, 3 = Strict
+static ADBLOCK_LEVEL: AtomicU8 = AtomicU8::new(1);
+static BLOCKED_COUNT: AtomicU64 = AtomicU64::new(0);
 static BLOCKED_DOMAINS: OnceLock<HashSet<&'static str>> = OnceLock::new();
+static AGGRESSIVE_DOMAINS: OnceLock<HashSet<&'static str>> = OnceLock::new();
 static SAFE_DOMAINS: OnceLock<HashSet<&'static str>> = OnceLock::new();
 
 pub fn set_enabled(enabled: bool) {
@@ -14,6 +18,22 @@ pub fn set_enabled(enabled: bool) {
 
 pub fn is_enabled() -> bool {
     ADBLOCK_ENABLED.load(Ordering::Relaxed)
+}
+
+pub fn set_level(level: u8) {
+    ADBLOCK_LEVEL.store(level.clamp(1, 3), Ordering::Relaxed);
+}
+
+pub fn get_level() -> u8 {
+    ADBLOCK_LEVEL.load(Ordering::Relaxed).clamp(1, 3)
+}
+
+pub fn record_blocked() {
+    BLOCKED_COUNT.fetch_add(1, Ordering::Relaxed);
+}
+
+pub fn blocked_count() -> u64 {
+    BLOCKED_COUNT.load(Ordering::Relaxed)
 }
 
 fn blocked_domains() -> &'static HashSet<&'static str> {
@@ -185,6 +205,93 @@ fn blocked_domains() -> &'static HashSet<&'static str> {
     })
 }
 
+fn aggressive_domains() -> &'static HashSet<&'static str> {
+    AGGRESSIVE_DOMAINS.get_or_init(|| {
+        [
+            // Video & Streaming Pre-roll / VAST / VPAID Ad Networks
+            "imasdk.googleapis.com",
+            "2mdn.net",
+            "s0.2mdn.net",
+            "fwmrm.net",
+            "spotx.tv",
+            "tremorhub.com",
+            "vidible.tv",
+            "aniview.com",
+            "brid.tv",
+            "connatix.com",
+            "primis.tech",
+            "vidoomy.com",
+            "jwpltx.com",
+            // Aggressive Banner, Sidebar, Popunder & Adult Ad Servers
+            "exdynsrv.com",
+            "magsrv.com",
+            "trafficstars.com",
+            "plugrush.com",
+            "adxpansion.com",
+            "acint.net",
+            "adskeeper.co.uk",
+            "adskeeper.com",
+            "bidgear.com",
+            "clickaine.com",
+            "mondiad.com",
+            "rollerads.com",
+            "a-ads.com",
+            "coinzilla.com",
+            "bitmedia.io",
+            "playwire.com",
+            "mediavine.com",
+            "adthrive.com",
+            "raptive.com",
+            "ezoic.net",
+            "ezojs.com",
+            "snigelweb.com",
+            "freestar.com",
+            "publift.com",
+            "setupad.com",
+            "optad360.io",
+            "revive-adserver.net",
+            "ylx-1.com",
+            "ylx-2.com",
+            "ylx-3.com",
+            "ylx-4.com",
+            "adsco.re",
+            "trackwilltrk.com",
+            "traffichaus.com",
+            "thaudray.com",
+            "xlirdr.com",
+            "xlivrdr.com",
+            "mnaspm.com",
+            "contentabc.com",
+            "aucdn.net",
+            "mbsrv2.com",
+            "rtmark.net",
+            "onmarshtompor.com",
+            "twinrdsrv.com",
+            "crakrevenue.com",
+            "awempire.com",
+            "jasmin.com",
+            "bngpt.com",
+            "doppiocdn.com",
+            "stripst.com",
+            "mmcdn.com",
+            "jerkmate.com",
+            "xhamsterlive.com",
+            "streamate.com",
+            "cam4.com",
+            "myfreecams.com",
+            "flirt4free.com",
+            "imlive.com",
+            "ad-maven.com",
+            "chaturbate.com",
+            "stripchat.com",
+            "bongacams.com",
+            "livejasmin.com",
+        ]
+        .into_iter()
+        .collect()
+    })
+}
+
 fn safe_domains() -> &'static HashSet<&'static str> {
     SAFE_DOMAINS.get_or_init(|| {
         [
@@ -236,6 +343,10 @@ fn host_matches_set(host_lower: &str, set: &HashSet<&'static str>) -> bool {
 }
 
 pub fn should_block_url(uri: &str) -> bool {
+    should_block_url_at_level(uri, get_level())
+}
+
+pub fn should_block_url_at_level(uri: &str, level: u8) -> bool {
     let Some(raw_host) = extract_host(uri) else {
         return false;
     };
@@ -243,7 +354,92 @@ pub fn should_block_url(uri: &str) -> bool {
     if host_matches_set(&host, safe_domains()) {
         return false;
     }
-    host_matches_set(&host, blocked_domains())
+    if host_matches_set(&host, blocked_domains()) {
+        return true;
+    }
+    if level >= 2 {
+        if host_matches_set(&host, aggressive_domains()) {
+            return true;
+        }
+        let lower = uri.to_ascii_lowercase();
+        const L2_PATTERNS: &[&str] = &[
+            "/vast",
+            "/vpaid",
+            "/preroll",
+            "/midroll",
+            "/adserver",
+            "/ad-banner",
+            "/popunder",
+            "/pop.js",
+            "/ads.js",
+            "/adframe",
+            "/adrotate",
+            "/pagead/",
+            "vast.xml",
+            "ad_tag=",
+            "adtag=",
+            "exoclick",
+            "trafficjunky",
+            "juicyads",
+        ];
+        if L2_PATTERNS.iter().any(|p| lower.contains(p)) {
+            return true;
+        }
+    }
+    if level >= 3 {
+        const L3_HOST_PREFIXES: &[&str] = &[
+            "ads.",
+            "ad.",
+            "adserver.",
+            "adservice.",
+            "adcdn.",
+            "adimg.",
+            "adtrack.",
+            "static-ads.",
+            "cdn-ads.",
+            "syndication.",
+            "banner.",
+            "banners.",
+            "pop.",
+            "pops.",
+            "promo.",
+            "tracker.",
+            "track.",
+            "telemetry.",
+            "metrics.",
+            "pixel.",
+            "beacon.",
+        ];
+        if L3_HOST_PREFIXES.iter().any(|p| host.starts_with(p)) {
+            return true;
+        }
+        let lower = uri.to_ascii_lowercase();
+        const L3_PATTERNS: &[&str] = &[
+            "/ads/",
+            "/ad/",
+            "/ad-",
+            "_ad_",
+            "/banner/",
+            "/banners/",
+            "/sponsor/",
+            "/sponsored/",
+            "/promo/",
+            "/affiliate/",
+            "/clicktrack",
+            "/tracker.",
+            "/pixel.",
+            "/beacon.",
+            "/analytics.",
+            "/ad_iframe",
+            "/ad_banner",
+            "/exo/",
+            "/pop/",
+        ];
+        if L3_PATTERNS.iter().any(|p| lower.contains(p)) {
+            return true;
+        }
+    }
+    false
 }
 
 pub fn attach_webview_adblocker(wv: &WebView) {
@@ -290,6 +486,7 @@ pub fn attach_webview_adblocker(wv: &WebView) {
             }
             let uri = take_pwstr(uri_pw);
             if should_block_url(&uri) {
+                record_blocked();
                 if let Ok(resp) = env.CreateWebResourceResponse(
                     None,
                     200,
@@ -302,5 +499,32 @@ pub fn attach_webview_adblocker(wv: &WebView) {
             Ok(())
         }));
         let _ = core.add_WebResourceRequested(&handler, &mut token);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_adblock_levels_and_safe_domains() {
+        // Safe domains never blocked even at Strict (level 3)
+        assert!(!should_block_url_at_level("https://accounts.google.com/signin", 3));
+        assert!(!should_block_url_at_level("https://r1---sn.googlevideo.com/videoplayback", 3));
+        assert!(!should_block_url_at_level("https://challenges.cloudflare.com/cdn-cgi/challenge", 3));
+
+        // Level 1: Standard blocks core ad domains
+        assert!(should_block_url_at_level("https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js", 1));
+        assert!(!should_block_url_at_level("https://cdn.example.com/vast/preroll.xml", 1));
+
+        // Level 2: Aggressive blocks video VAST/preroll & expanded ad networks
+        assert!(should_block_url_at_level("https://cdn.example.com/vast/preroll.xml", 2));
+        assert!(should_block_url_at_level("https://imasdk.googleapis.com/js/sdkloader/ima3.js", 2));
+        assert!(!should_block_url_at_level("https://ads.randomsite.com/img.png", 2));
+
+        // Level 3: Strict blocks ads./tracker./banner. subdomains & promo paths
+        assert!(should_block_url_at_level("https://ads.randomsite.com/img.png", 3));
+        assert!(should_block_url_at_level("https://example.com/banners/side.jpg", 3));
+        assert!(!should_block_url_at_level("https://example.com/watch?v=123", 3));
     }
 }
