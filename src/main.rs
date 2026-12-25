@@ -2589,7 +2589,23 @@ fn main() -> wry::Result<()> {
         .build(&event_loop)
         .expect("Failed to create context menu window");
 
-    let mut ctx_wv: Option<WebView> = None;
+    let ctx_html = include_str!("ui/context_menu.html");
+    let ctx_proxy = proxy.clone();
+    let mut ctx_wv: Option<WebView> = match WebViewBuilder::with_web_context(&mut shell_context)
+        .with_html(ctx_html)
+        .with_transparent(true)
+        .with_additional_browser_args(&shell_args)
+        .with_ipc_handler(move |req| {
+            let _ = ctx_proxy.send_event(UserEvent::CtxIpc(req.body().to_string()));
+        })
+        .build(&ctx_window)
+    {
+        Ok(wv) => Some(wv),
+        Err(e) => {
+            logger::log_error("CTX_WEBVIEW", &format!("{e:?}"));
+            None
+        }
+    };
     let mut pending_ctx_payload: Option<Value> = None;
     let mut last_state_save = Instant::now();
     let mut last_blocker_save = Instant::now();
@@ -2839,22 +2855,8 @@ fn main() -> wry::Result<()> {
                         "profiles": profiles_list,
                         "has_lan_peers": has_lan_peers,
                     });
-                    if ctx_wv.is_none() {
+                    if let Some(wv) = &ctx_wv {
                         pending_ctx_payload = Some(payload.clone());
-                        let ctx_html = include_str!("ui/context_menu.html");
-                        let ctx_proxy = proxy.clone();
-                        match WebViewBuilder::with_web_context(&mut shell_context)
-                            .with_html(ctx_html)
-                            .with_transparent(true)
-                            .with_ipc_handler(move |req| {
-                                let _ = ctx_proxy.send_event(UserEvent::CtxIpc(req.body().to_string()));
-                            })
-                            .build(&ctx_window)
-                        {
-                            Ok(wv) => ctx_wv = Some(wv),
-                            Err(e) => logger::log_error("CTX_WEBVIEW", &format!("{e:?}")),
-                        }
-                    } else if let Some(wv) = &ctx_wv {
                         let js = format!(
                             "window.__PHY_SHOW_CTX__ && window.__PHY_SHOW_CTX__({payload});"
                         );
