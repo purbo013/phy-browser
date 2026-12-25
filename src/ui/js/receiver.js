@@ -1,0 +1,136 @@
+
+  // ---- Rust -> Shell Event Receiver ----
+  window.__PHY_RECEIVE__ = function (event) {
+    if (!event) return;
+    if (event.type === 'state_sync') {
+      if (event.profiles !== undefined) state.profiles = event.profiles || [];
+      if (event.tabs !== undefined) state.tabs = event.tabs || [];
+      if (event.active_profile_id !== undefined) state.active_profile_id = event.active_profile_id || '';
+      if (event.active_tab_id !== undefined) state.active_tab_id = event.active_tab_id || null;
+      if (event.bookmarks !== undefined) state.bookmarks = event.bookmarks || [];
+      if (event.history !== undefined) state.history = event.history || [];
+      if (event.notes !== undefined) state.notes = event.notes || [];
+      if (event.passwords !== undefined) state.passwords = event.passwords || [];
+      if (event.extensions !== undefined) state.extensions = event.extensions || [];
+      if (event.blocker !== undefined) state.blocker = event.blocker || state.blocker;
+      if (event.settings !== undefined) state.settings = event.settings || state.settings;
+      if (event.pending_password !== undefined) state.pending_password = event.pending_password || null;
+      if (event.tabs_only) renderTabsOnly();
+      else renderAll();
+    } else if (event.type === 'generated_password') {
+      $('gen-pw-output').textContent = event.password;
+      $('gen-banner').classList.remove('hidden');
+      if (!$('add-pw-form').classList.contains('hidden')) {
+        $('pw-form-password').value = event.password;
+      }
+    } else if (event.type === 'shortcut') {
+      if (event.action === 'focus_url') { $('url-input').focus(); $('url-input').select(); }
+      else if (event.action === 'command_palette') { openOverlay('cmd-palette'); }
+      else if (event.action === 'toggle_sidebar') { $('btn-toggle-sidebar').click(); }
+      else if (event.action === 'toggle_bmbar') { toggleBookmarksBar(); }
+    } else if (event.type === 'ram_stats') {
+      const mb = event.total_mb || 0;
+      const pill = $('btn-ram-monitor');
+      const val = $('ram-value');
+      if (pill && val) {
+        val.textContent = mb >= 1024 ? `${(mb / 1024).toFixed(2)} GB` : `${mb} MB`;
+        pill.classList.remove('warn', 'high');
+        if (mb >= 1200) pill.classList.add('high');
+        else if (mb >= 500) pill.classList.add('warn');
+        pill.title = `Total RAM: ${mb} MB (Shell: ${event.shell_mb || 0} MB • WebView2: ${event.webview_mb || 0} MB • ${event.process_count || 1} proses)\nKlik untuk tidurkan tab latar belakang`;
+      }
+    } else if (event.type === 'edit_bookmark') {
+      openEditBookmarkModal(event.bookmark);
+    } else if (event.type === 'rename_tab') {
+      openRenameTabModal(event.tab_id, event.title);
+    } else if (event.type === 'network_adapters') {
+      activeAdapters = event.adapters || [];
+      renderIpPill();
+      const sel = $('set-vpn-adapter');
+      if (sel) {
+        const current = state.settings.vpn_adapter || '';
+        const list = event.adapters || [];
+        sel.innerHTML = '<option value="">Nonaktif (Koneksi Normal)</option>';
+        let foundCurrent = !current;
+        for (const a of list) {
+          const opt = document.createElement('option');
+          opt.value = a.name;
+          const statusTxt = a.is_up ? `Up${a.ipv4 ? ' - ' + a.ipv4 : ''}` : 'Disconnected';
+          opt.textContent = `${a.name} (${statusTxt})`;
+          if (a.name === current) foundCurrent = true;
+          sel.appendChild(opt);
+        }
+        if (current && !foundCurrent) {
+          const opt = document.createElement('option');
+          opt.value = current;
+          opt.textContent = `${current} (Tersimpan)`;
+          sel.appendChild(opt);
+        }
+        sel.value = current;
+      }
+    } else if (event.type === 'vault_unlocked') {
+      state.vaultUnlocked = true;
+      if ($('vum-pass-input')) $('vum-pass-input').value = '';
+      openOverlay('vault');
+    } else if (event.type === 'vault_passcode_error') {
+      const errEl = $('vum-pass-error');
+      const inpEl = $('vum-pass-input');
+      if (errEl) {
+        errEl.textContent = event.message || 'Passcode salah!';
+        errEl.classList.remove('hidden');
+      }
+      if (inpEl) {
+        inpEl.value = '';
+        inpEl.focus();
+      }
+    } else if (event.type === 'vault_passcode_updated') {
+      if ($('set-vault-cur-pass')) $('set-vault-cur-pass').value = '';
+      if ($('set-vault-new-pass')) $('set-vault-new-pass').value = '';
+      showToast(event.cleared ? 'Passcode Vault dihapus' : 'Passcode Vault disimpan');
+    } else if (event.type === 'profile_unlocked') {
+      state.switchingProfileId = null;
+      if ($('spm-pin-input')) $('spm-pin-input').value = '';
+      if (state.overlay === 'switch-profile-modal') closeOverlay();
+    } else if (event.type === 'profile_pin_error') {
+      const errEl = $('spm-pin-error');
+      const inpEl = $('spm-pin-input');
+      if (errEl) {
+        errEl.textContent = event.message || 'PIN salah!';
+        errEl.classList.remove('hidden');
+      }
+      if (inpEl) {
+        inpEl.value = '';
+        inpEl.focus();
+      }
+    } else if (event.type === 'edit_profile') {
+      const prof = event.profile;
+      if (prof) {
+        state.editingProfileId = prof.id;
+        state.clearingProfilePin = false;
+        state.selectedEmoji = prof.icon ?? '';
+        state.selectedColor = prof.color;
+        $('pm-name').value = prof.name;
+        $('pm-emails').value = (prof.emails || []).join('\n');
+        $('pm-pin').value = '';
+        $('pm-dns').value = prof.dns_provider || '';
+        openOverlay('profile-modal');
+      }
+    } else if (event.type === 'confirm_delete_profile') {
+      openDeleteProfileModal(event.profile);
+    } else if (event.type === 'lan_sync') {
+      state.lan.device_name = event.device_name || '';
+      state.lan.tcp_port = event.tcp_port || 45889;
+      state.lan.has_pin = !!event.has_pin;
+      state.lan.peers = event.peers || [];
+      state.lan.items = event.items || [];
+      if (event.unread && state.overlay !== 'lan') {
+        state.lan.unread = true;
+        $('lan-unread-dot').classList.remove('hidden');
+      }
+      if (state.overlay === 'lan') renderLanPanel();
+    } else if (event.type === 'toast') {
+      showToast(event.message || '');
+    }
+  };
+
+  send({ cmd: 'init' });

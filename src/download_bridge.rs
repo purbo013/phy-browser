@@ -51,6 +51,7 @@ pub fn send_download_async(
     filename: Option<String>,
     referrer: String,
     proxy: EventLoopProxy<UserEvent>,
+    net_proxy: Option<String>,
 ) {
     std::thread::spawn(move || {
         let body = json!({
@@ -59,6 +60,7 @@ pub fn send_download_async(
             "cookies": "",
             "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
             "referrer": referrer,
+            "proxy": net_proxy.unwrap_or_default(),
         })
         .to_string();
 
@@ -78,7 +80,12 @@ pub fn send_download_async(
     });
 }
 
-pub fn send_media_grab_async(url: String, title: String, proxy: EventLoopProxy<UserEvent>) {
+pub fn send_media_grab_async(
+    url: String,
+    title: String,
+    proxy: EventLoopProxy<UserEvent>,
+    net_proxy: Option<String>,
+) {
     std::thread::spawn(move || {
         let body = json!({
             "url": url,
@@ -87,6 +94,7 @@ pub fn send_media_grab_async(url: String, title: String, proxy: EventLoopProxy<U
             "cookies_txt": "",
             "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
             "referer": url,
+            "proxy": net_proxy.unwrap_or_default(),
         })
         .to_string();
 
@@ -99,7 +107,11 @@ pub fn send_media_grab_async(url: String, title: String, proxy: EventLoopProxy<U
     });
 }
 
-pub fn attach_webview_download_handler(wv: &WebView, proxy: EventLoopProxy<UserEvent>) {
+pub fn attach_webview_download_handler(
+    wv: &WebView,
+    proxy: EventLoopProxy<UserEvent>,
+    net_proxy: Option<String>,
+) {
     use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_4;
     use webview2_com::{take_pwstr, DownloadStartingEventHandler};
     use windows::core::Interface;
@@ -143,7 +155,7 @@ pub fn attach_webview_download_handler(wv: &WebView, proxy: EventLoopProxy<UserE
 
             let _ = args.SetCancel(true);
             let _ = args.SetHandled(true);
-            send_download_async(url, filename, String::new(), proxy.clone());
+            send_download_async(url, filename, String::new(), proxy.clone(), net_proxy.clone());
             Ok(())
         }));
         let _ = core4.add_DownloadStarting(&handler, &mut token);
@@ -155,9 +167,11 @@ pub fn handle_rpc_async(
     req_id: String,
     payload: serde_json::Value,
     proxy: EventLoopProxy<UserEvent>,
+    net_proxy: Option<String>,
 ) {
     std::thread::spawn(move || {
         let msg_type = payload.get("type").and_then(|v| v.as_str()).unwrap_or("");
+        let net_proxy_str = net_proxy.unwrap_or_default();
         let resp_val = match msg_type {
             "PROBE_MEDIA" => {
                 let url = payload.get("url").and_then(|v| v.as_str()).unwrap_or("");
@@ -166,6 +180,7 @@ pub fn handle_rpc_async(
                     "url": url,
                     "referer": referer,
                     "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                    "proxy": net_proxy_str,
                 })
                 .to_string();
                 match http_request("POST", "/api/media/probe", Some(&body)) {
@@ -186,6 +201,7 @@ pub fn handle_rpc_async(
                     "cookies_txt": "",
                     "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
                     "referer": payload.get("referer").and_then(|v| v.as_str()).unwrap_or(""),
+                    "proxy": net_proxy_str,
                 })
                 .to_string();
                 match http_request("POST", "/api/media/download", Some(&body)) {
@@ -199,22 +215,59 @@ pub fn handle_rpc_async(
                 }
             }
             "DIRECT_VIDEO_DOWNLOAD" | "BRIDGE_DOWNLOAD" => {
-                let body = json!({
-                    "url": payload.get("url").and_then(|v| v.as_str()).unwrap_or(""),
-                    "filename": payload.get("filename"),
-                    "cookies": "",
-                    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-                    "referrer": payload.get("referrer").and_then(|v| v.as_str()).unwrap_or(""),
-                })
-                .to_string();
-                match http_request("POST", "/add-download", Some(&body)) {
-                    Ok((200..=299, resp)) => {
-                        let data: serde_json::Value =
-                            serde_json::from_str(&resp).unwrap_or_else(|_| json!({}));
-                        json!({ "success": true, "data": data })
+                let raw_url = payload.get("url").and_then(|v| v.as_str()).unwrap_or("");
+                let clean_path = raw_url.to_lowercase();
+                let path_no_q = clean_path.split('?').next().unwrap_or("");
+                let is_hls = payload.get("is_hls").and_then(|v| v.as_bool()).unwrap_or(false)
+                    || path_no_q.ends_with(".m3u8")
+                    || path_no_q.ends_with(".mpd");
+
+                if is_hls {
+                    let raw_title = payload
+                        .get("filename")
+                        .or_else(|| payload.get("title"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("Web Video");
+                    let clean_title = raw_title.strip_suffix(".mp4").unwrap_or(raw_title);
+                    let body = json!({
+                        "url": raw_url,
+                        "format_id": "bestvideo+bestaudio/b/best",
+                        "title": clean_title,
+                        "cookies_txt": "",
+                        "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                        "referer": payload.get("referrer").or_else(|| payload.get("referer")).and_then(|v| v.as_str()).unwrap_or(""),
+                        "proxy": net_proxy_str,
+                    })
+                    .to_string();
+                    match http_request("POST", "/api/media/download", Some(&body)) {
+                        Ok((200..=299, resp)) => {
+                            let data: serde_json::Value =
+                                serde_json::from_str(&resp).unwrap_or_else(|_| json!({}));
+                            json!({ "success": true, "data": data })
+                        }
+                        Ok((code, resp)) => json!({ "success": false, "error": format!("HTTP {code}: {resp}") }),
+                        Err(e) => json!({ "success": false, "offline": true, "error": e }),
                     }
-                    Ok((code, resp)) => json!({ "success": false, "error": format!("HTTP {code}: {resp}") }),
-                    Err(e) => json!({ "success": false, "offline": true, "error": e }),
+                } else {
+                    let body = json!({
+                        "url": raw_url,
+                        "filename": payload.get("filename"),
+                        "cookies": "",
+                        "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                        "referrer": payload.get("referrer").and_then(|v| v.as_str()).unwrap_or(""),
+                        "proxy": net_proxy_str,
+                        "auto_start": true,
+                    })
+                    .to_string();
+                    match http_request("POST", "/api/downloads", Some(&body)) {
+                        Ok((200..=299, resp)) => {
+                            let data: serde_json::Value =
+                                serde_json::from_str(&resp).unwrap_or_else(|_| json!({}));
+                            json!({ "success": true, "data": data })
+                        }
+                        Ok((code, resp)) => json!({ "success": false, "error": format!("HTTP {code}: {resp}") }),
+                        Err(e) => json!({ "success": false, "offline": true, "error": e }),
+                    }
                 }
             }
             "GET_DOWNLOAD_STATUS" => {

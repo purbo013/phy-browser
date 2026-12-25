@@ -230,7 +230,13 @@ pub struct GlobalNote {
     pub title: String,
     pub content: String,
     #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub color: String,
+    #[serde(default)]
     pub pinned: bool,
+    #[serde(default)]
+    pub created_at: String,
     pub updated_at: String,
 }
 
@@ -424,6 +430,10 @@ pub enum ShellCommand {
         id: Option<String>,
         title: String,
         content: String,
+        #[serde(default)]
+        tags: Vec<String>,
+        #[serde(default)]
+        color: String,
         pinned: Option<bool>,
     },
     DeleteNote {

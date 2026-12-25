@@ -421,7 +421,7 @@
           <div class="panel-container">
             <div class="panel-header">
               <div>
-                <h2>📝 Catatan Global</h2>
+                <h2>📝 Catatan Global <span class="item-tag" id="notes-stats" style="margin-left:6px;vertical-align:middle">0 catatan</span></h2>
                 <p class="panel-sub">Catatan tersimpan lokal &amp; otomatis terhubung ke semua profil</p>
               </div>
               <div class="panel-header-actions">
@@ -429,20 +429,57 @@
                 <button class="btn-close-panel" data-close-overlay>✕</button>
               </div>
             </div>
-            <div class="panel-toolbar">
-              <input type="text" id="notes-search" class="panel-search" placeholder="Cari judul atau isi catatan..." />
-            </div>
-            <div class="inline-form hidden" id="note-form">
-              <input type="text" id="note-form-title" placeholder="Judul catatan (opsional)..." />
-              <textarea id="note-form-content" class="lan-textarea" rows="4" placeholder="Tulis catatan, prompt, akun, atau link penting di sini..."></textarea>
-              <div class="form-actions" style="display:flex;align-items:center;gap:8px;width:100%">
-                <button class="btn-ghost-sm" id="btn-note-insert-url">🔗 Sisipkan URL Tab Aktif</button>
-                <div style="flex:1"></div>
-                <button class="btn-primary-sm" id="note-form-save">Simpan Catatan</button>
-                <button class="btn-ghost-sm" id="note-form-cancel">Batal</button>
+            <div class="panel-toolbar notes-toolbar">
+              <input type="text" id="notes-search" class="panel-search" placeholder="Cari judul, isi, atau #tag..." />
+              <select id="notes-sort" class="panel-select" title="Urutkan catatan">
+                <option value="newest">Terbaru</option>
+                <option value="oldest">Terlama</option>
+                <option value="title">Judul A–Z</option>
+              </select>
+              <button class="btn-ghost-sm" id="btn-notes-pinned-only" title="Tampilkan hanya yang disematkan">📌 Pin</button>
+              <div class="notes-view-toggle" title="Mode Tampilan">
+                <button class="notes-view-btn active" id="btn-notes-view-grid" data-view="grid" title="Tampilan Grid">▦</button>
+                <button class="notes-view-btn" id="btn-notes-view-list" data-view="list" title="Tampilan List">☰</button>
+                <button class="notes-view-btn" id="btn-notes-view-compact" data-view="compact" title="Tampilan Ringkas">▤</button>
               </div>
             </div>
-            <div class="cards-list" id="notes-list"></div>
+            <div class="notes-tag-bar" id="notes-tag-bar"></div>
+            <div class="notes-container notes-grid" id="notes-list"></div>
+          </div>
+
+          <!-- Add / Edit Note Popup Modal -->
+          <div class="note-modal-backdrop hidden" id="note-form">
+            <div class="modal-card note-modal-card">
+              <div class="panel-header">
+                <h3 id="note-modal-title">📝 Tambah Catatan</h3>
+                <button class="btn-close-panel" id="note-form-close">✕</button>
+              </div>
+              <div class="modal-body note-modal-body">
+                <div class="note-form-row">
+                  <div style="flex:1.3;min-width:200px">
+                    <label class="field-label" style="margin-top:0">Judul Catatan</label>
+                    <input type="text" id="note-form-title" class="panel-search" style="width:100%" placeholder="Judul catatan..." />
+                  </div>
+                  <div style="flex:1;min-width:180px">
+                    <label class="field-label" style="margin-top:0">Tag (pisah koma)</label>
+                    <input type="text" id="note-form-tags" class="panel-search" style="width:100%" placeholder="prompt, kerja, akun" />
+                  </div>
+                </div>
+                <div class="note-color-row">
+                  <span class="note-color-label">Warna Kartu:</span>
+                  <div class="note-color-picker" id="note-color-picker"></div>
+                  <div style="flex:1"></div>
+                  <span class="note-form-meta" id="note-form-meta">0 kata • 0 karakter</span>
+                </div>
+                <textarea id="note-form-content" class="lan-textarea" rows="9" placeholder="Tulis catatan, prompt, akun, atau link penting di sini... (Ctrl+Enter untuk simpan)"></textarea>
+              </div>
+              <div class="modal-footer">
+                <button class="btn-ghost-sm" id="btn-note-insert-url">🔗 Sisipkan URL Tab Aktif</button>
+                <div style="flex:1"></div>
+                <button class="btn-ghost" id="note-form-cancel">Batal</button>
+                <button class="btn-primary" id="note-form-save">Simpan Catatan</button>
+              </div>
+            </div>
           </div>
         </section>
 

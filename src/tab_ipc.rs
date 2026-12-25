@@ -1,0 +1,158 @@
+use serde_json::{json, Value};
+use tao::event_loop::EventLoopProxy;
+use tao::window::Window;
+use wry::WebView;
+
+use crate::models::PendingPasswordPrompt;
+use crate::{download_bridge, BrowserApp, UserEvent};
+
+impl BrowserApp {
+    pub(crate) fn handle_tab_ipc(
+        &mut self,
+        raw: &str,
+        window: &Window,
+        shell_wv: &WebView,
+        proxy: &EventLoopProxy<UserEvent>,
+    ) {
+        let Ok(val) = serde_json::from_str::<Value>(raw) else {
+            return;
+        };
+        let msg_type = val.get("type").and_then(|v| v.as_str()).unwrap_or("");
+        let tab_id = val.get("tab_id").and_then(|v| v.as_str()).unwrap_or("");
+
+        match msg_type {
+            "meta" => {
+                let title = val.get("title").and_then(|v| v.as_str()).unwrap_or("");
+                let url = val.get("url").and_then(|v| v.as_str()).unwrap_or("");
+                let favicon = val.get("favicon").and_then(|v| v.as_str()).unwrap_or("");
+                let mut profile_id_for_hist = None;
+                let mut changed = false;
+
+                if let Some(tab) = self.state.tabs.iter_mut().find(|t| t.id == tab_id) {
+                    if !title.is_empty() && tab.title != title {
+                        tab.title = title.to_string();
+                        changed = true;
+                    }
+                    if !url.is_empty() && tab.url != url {
+                        tab.url = url.to_string();
+                        profile_id_for_hist = Some(tab.profile_id.clone());
+                        changed = true;
+                    }
+                    if !favicon.is_empty() && tab.favicon != favicon {
+                        tab.favicon = favicon.to_string();
+                        changed = true;
+                    }
+                    tab.is_loading = false;
+                }
+                if let Some(pid) = profile_id_for_hist {
+                    self.record_history(&pid, title, url);
+                    self.save_all();
+                    if self.enforce_blocker_for_tab(window, proxy, shell_wv, tab_id, url) {
+                        self.push_state(shell_wv);
+                        return;
+                    }
+                    changed = true;
+                }
+                if changed {
+                    self.push_state(shell_wv);
+                }
+            }
+            "password_capture" => {
+                if !self.state.settings.ask_save_password {
+                    return;
+                }
+                let domain = val.get("domain").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let url = val.get("url").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let username = val.get("username").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let password = val.get("password").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                if domain.is_empty() || password.is_empty() {
+                    return;
+                }
+                let profile_id = self
+                    .state
+                    .tabs
+                    .iter()
+                    .find(|t| t.id == tab_id)
+                    .map(|t| t.profile_id.clone())
+                    .unwrap_or_else(|| self.state.active_profile_id.clone());
+
+                // Don't prompt if exact credential is already saved
+                let already_saved = self.passwords.iter().any(|p| {
+                    p.domain == domain
+                        && p.username == username
+                        && p.password == password
+                        && p.profile_id == profile_id
+                });
+                if !already_saved {
+                    self.pending_password = Some(PendingPasswordPrompt {
+                        tab_id: tab_id.to_string(),
+                        profile_id,
+                        domain,
+                        url,
+                        username,
+                        password,
+                    });
+                    self.push_state(shell_wv);
+                }
+            }
+            "shortcut" => {
+                let action = val.get("action").and_then(|v| v.as_str()).unwrap_or("");
+                match action {
+                    "new_tab" => {
+                        let _ = self.create_tab(window, proxy, None, None, None, None);
+                        self.push_state(shell_wv);
+                    }
+                    "new_isolated_tab" => {
+                        let _ = self.create_tab(window, proxy, None, None, Some(true), None);
+                        self.push_state(shell_wv);
+                    }
+                    "close_tab" => {
+                        if let Some(aid) = self.state.active_tab_id.clone() {
+                            self.close_tab(window, proxy, &aid);
+                            self.push_state(shell_wv);
+                        }
+                    }
+                    other => {
+                        self.push_event(
+                            shell_wv,
+                            json!({ "type": "shortcut", "action": other }),
+                        );
+                    }
+                }
+            }
+            "open_new_tab" => {
+                let url = val
+                    .get("url")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                if !url.is_empty() {
+                    let (pid, sid) = self
+                        .state
+                        .tabs
+                        .iter()
+                        .find(|t| t.id == tab_id)
+                        .map(|t| (Some(t.profile_id.clone()), Some(t.session_id.clone())))
+                        .unwrap_or((None, None));
+                    let _ = self.create_tab(window, proxy, pid, Some(url), None, sid);
+                    self.push_state(shell_wv);
+                }
+            }
+            "phy_dm_rpc" => {
+                let req_id = val.get("req_id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let payload = val.get("payload").cloned().unwrap_or_else(|| json!({}));
+                if !req_id.is_empty() {
+                    download_bridge::handle_rpc_async(
+                        tab_id.to_string(),
+                        req_id,
+                        payload,
+                        proxy.clone(),
+                        self.effective_proxy_for_tab(tab_id),
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+}
