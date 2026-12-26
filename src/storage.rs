@@ -103,6 +103,91 @@ impl Storage {
         }
     }
 
+    pub fn cleanup_orphan_thumbs(&self, state: &PersistedState) {
+        let dir = self.base_dir.join("favbook_thumbs");
+        let Ok(entries) = fs::read_dir(&dir) else {
+            return;
+        };
+        let mut active: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for f in &state.favorite_books {
+            if let Some(fname) = f.thumbnail.strip_prefix("thumb:") {
+                active.insert(fname.to_string());
+            }
+        }
+        for b in &state.bookmarks {
+            if let Some(fname) = b.thumbnail.strip_prefix("thumb:") {
+                active.insert(fname.to_string());
+            }
+        }
+        for entry in entries.flatten() {
+            if let Some(name) = entry.file_name().to_str() {
+                if !active.contains(name) {
+                    let _ = fs::remove_file(entry.path());
+                }
+            }
+        }
+    }
+
+    pub fn pick_save_backup_dialog(hwnd_raw: isize) -> Option<PathBuf> {
+        use windows::core::PWSTR;
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::Controls::Dialogs::{
+            GetSaveFileNameW, OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT, OPENFILENAMEW,
+        };
+        let default_name = format!("phybrowser-backup-{}.phybackup", Utc::now().format("%Y%m%d"));
+        let mut buffer = vec![0u16; 4096];
+        for (i, u) in default_name.encode_utf16().enumerate() {
+            if i + 1 < buffer.len() {
+                buffer[i] = u;
+            }
+        }
+        let filter: Vec<u16> = "PhyBrowser Backup (*.phybackup)\0*.phybackup\0JSON (*.json)\0*.json\0\0"
+            .encode_utf16()
+            .collect();
+        let def_ext: Vec<u16> = "phybackup\0".encode_utf16().collect();
+        let mut ofn = OPENFILENAMEW::default();
+        ofn.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
+        ofn.hwndOwner = HWND(hwnd_raw as *mut core::ffi::c_void);
+        ofn.lpstrFilter = windows::core::PCWSTR(filter.as_ptr());
+        ofn.lpstrFile = PWSTR(buffer.as_mut_ptr());
+        ofn.nMaxFile = buffer.len() as u32;
+        ofn.lpstrDefExt = windows::core::PCWSTR(def_ext.as_ptr());
+        ofn.Flags = OFN_OVERWRITEPROMPT | OFN_NOCHANGEDIR;
+        unsafe {
+            if GetSaveFileNameW(&mut ofn).as_bool() {
+                let len = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
+                return Some(PathBuf::from(String::from_utf16_lossy(&buffer[..len])));
+            }
+        }
+        None
+    }
+
+    pub fn pick_open_backup_dialog(hwnd_raw: isize) -> Option<PathBuf> {
+        use windows::core::PWSTR;
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::Controls::Dialogs::{
+            GetOpenFileNameW, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST, OPENFILENAMEW,
+        };
+        let mut buffer = vec![0u16; 4096];
+        let filter: Vec<u16> = "PhyBrowser Backup (*.phybackup;*.json)\0*.phybackup;*.json\0\0"
+            .encode_utf16()
+            .collect();
+        let mut ofn = OPENFILENAMEW::default();
+        ofn.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
+        ofn.hwndOwner = HWND(hwnd_raw as *mut core::ffi::c_void);
+        ofn.lpstrFilter = windows::core::PCWSTR(filter.as_ptr());
+        ofn.lpstrFile = PWSTR(buffer.as_mut_ptr());
+        ofn.nMaxFile = buffer.len() as u32;
+        ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+        unsafe {
+            if GetOpenFileNameW(&mut ofn).as_bool() {
+                let len = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
+                return Some(PathBuf::from(String::from_utf16_lossy(&buffer[..len])));
+            }
+        }
+        None
+    }
+
     pub fn shell_data_dir(&self) -> PathBuf {
         let dir = self.base_dir.join("shell_ui");
         let _ = fs::create_dir_all(&dir);
@@ -382,6 +467,8 @@ impl Storage {
             is_sleeping: false,
             is_isolated: false,
             is_pinned: false,
+            is_playing_audio: false,
+            is_muted: false,
             custom_title: None,
             zoom_level: 1.0,
             last_active_at: Utc::now().timestamp(),

@@ -306,6 +306,11 @@
     send({ cmd: 'set_content_blur', blurred: MODAL_OVERLAYS.has(name) });
     if (name === 'history') send({ cmd: 'request_history' });
     if (name === 'favbooks') send({ cmd: 'request_favorite_books' });
+    if (name === 'bookmarks') send({ cmd: 'request_bookmarks' });
+    if (name === 'cmd-palette') {
+      if (!(state.favorite_books || []).length) send({ cmd: 'request_favorite_books' });
+      send({ cmd: 'request_bookmarks' });
+    }
     renderOverlays();
     syncViewportLayout();
   }

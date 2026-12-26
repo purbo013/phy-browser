@@ -51,6 +51,10 @@ pub struct TabInfo {
     #[serde(default)]
     pub is_pinned: bool,
     #[serde(default)]
+    pub is_playing_audio: bool,
+    #[serde(default)]
+    pub is_muted: bool,
+    #[serde(default)]
     pub custom_title: Option<String>,
     #[serde(default = "default_zoom")]
     pub zoom_level: f64,
@@ -84,6 +88,8 @@ pub struct Bookmark {
     pub url: String,
     #[serde(default)]
     pub favicon: String,
+    #[serde(default)]
+    pub thumbnail: String,
     #[serde(default)]
     pub folder: String,
     pub created_at: String,
@@ -542,6 +548,12 @@ pub enum ShellCommand {
     ClearHistory,
     RequestHistory,
     RequestFavoriteBooks,
+    RequestBookmarks,
+    ToggleMuteTab {
+        tab_id: String,
+    },
+    ExportBackup,
+    ImportBackup,
     // Passwords
     SavePassword {
         id: Option<String>,

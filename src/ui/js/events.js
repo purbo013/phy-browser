@@ -1164,8 +1164,20 @@
   if ($('btn-open-log')) {
     $('btn-open-log').onclick = () => send({ cmd: 'open_log_file' });
   }
+  if ($('btn-export-backup')) {
+    $('btn-export-backup').onclick = () => send({ cmd: 'export_backup' });
+  }
+  if ($('btn-import-backup')) {
+    $('btn-import-backup').onclick = () => send({ cmd: 'import_backup' });
+  }
 
   $('cmd-input').oninput = renderCmdPalette;
+  $('cmd-input').onkeydown = (e) => {
+    if (e.key === 'Enter') {
+      const first = $('cmd-results') && $('cmd-results').querySelector('.cmd-item');
+      if (first) first.click();
+    }
+  };
 
   // Global Sidebar Web Panels listeners
   $('btn-add-web-panel').onclick = () => openWebPanelModal(null);

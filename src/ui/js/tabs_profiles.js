@@ -325,6 +325,7 @@
           <div class="tab-sub">${t.is_isolated ? '🔒 Terisolasi • ' : ''}${escapeHtml(domain)}</div>
         </div>
         <div class="tab-badges">
+          ${(t.is_playing_audio || t.is_muted) ? `<button class="tab-act-btn tab-audio-btn" title="${t.is_muted ? 'Unmute Tab' : 'Mute Tab'}">${t.is_muted ? '🔇' : '🔊'}</button>` : ''}
           ${t.is_sleeping ? '<span class="tab-badge" title="Tab Tidur (Hemat RAM)">💤</span>' : ''}
         </div>
         <div class="tab-actions">
@@ -334,6 +335,11 @@
       `;
 
       item.onclick = (e) => {
+        if (e.target.closest('.tab-audio-btn')) {
+          e.stopPropagation();
+          send({ cmd: 'toggle_mute_tab', tab_id: t.id });
+          return;
+        }
         if (e.target.closest('.close')) {
           send({ cmd: 'close_tab', tab_id: t.id });
           return;

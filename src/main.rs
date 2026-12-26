@@ -99,6 +99,14 @@ pub(crate) enum UserEvent {
     FavBookThumbCaptured {
         data_url: String,
     },
+    BookmarkThumbCaptured {
+        bookmark_id: String,
+        data_url: String,
+    },
+    TabAudioChanged {
+        tab_id: String,
+        is_playing: bool,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -160,7 +168,12 @@ impl BrowserApp {
     fn new(proxy: EventLoopProxy<UserEvent>) -> Self {
         let storage = Storage::new();
         logger::init(storage.base_dir().to_path_buf());
-        let state = storage.load_state();
+        let mut state = storage.load_state();
+        for t in &mut state.tabs {
+            t.is_playing_audio = false;
+            t.is_muted = false;
+        }
+        storage.cleanup_orphan_thumbs(&state);
         adblock::set_enabled(state.settings.adblock_enabled);
         adblock::set_level(state.settings.adblock_level);
         let passwords = storage.load_passwords();
@@ -504,6 +517,29 @@ impl BrowserApp {
         let payload = json!({
             "type": "favbooks_sync",
             "favorite_books": resolved,
+        });
+        let js = format!("window.__PHY_RECEIVE__ && window.__PHY_RECEIVE__({payload});");
+        if let Err(e) = shell_wv.evaluate_script(&js) {
+            logger::log_error("SHELL_EVAL", &format!("{e:?}"));
+        }
+    }
+
+    pub(crate) fn push_bookmarks_state(&self, shell_wv: &WebView) {
+        let resolved: Vec<crate::models::Bookmark> = self
+            .state
+            .bookmarks
+            .iter()
+            .map(|b| {
+                let mut item = b.clone();
+                if !item.thumbnail.is_empty() {
+                    item.thumbnail = self.storage.resolve_favbook_thumb(&item.thumbnail);
+                }
+                item
+            })
+            .collect();
+        let payload = json!({
+            "type": "bookmarks_sync",
+            "bookmarks": resolved,
         });
         let js = format!("window.__PHY_RECEIVE__ && window.__PHY_RECEIVE__({payload});");
         if let Err(e) = shell_wv.evaluate_script(&js) {
@@ -908,6 +944,7 @@ impl BrowserApp {
             let _ = wv.zoom(tab.zoom_level);
             attach_webview_context_menu(&wv, tab.id.clone(), proxy.clone());
             attach_webview_nav_guard(&wv, proxy.clone());
+            attach_webview_audio_listener(&wv, tab.id.clone(), proxy.clone());
             adblock::attach_webview_adblocker(&wv);
             download_bridge::attach_webview_download_handler(&wv, proxy.clone(), effective_proxy.clone());
             self.tab_webviews.insert(tab.id.clone(), wv);
@@ -1100,6 +1137,8 @@ impl BrowserApp {
             is_sleeping: false,
             is_isolated: !session_id.starts_with("prof_"),
             is_pinned: false,
+            is_playing_audio: false,
+            is_muted: false,
             custom_title: None,
             zoom_level: self.state.settings.default_zoom.clamp(0.5, 2.0),
             last_active_at: Utc::now().timestamp(),
@@ -1509,6 +1548,8 @@ fn main() -> wry::Result<()> {
                 Event::UserEvent(UserEvent::CtxIpc(_)) => "CtxIpc".to_string(),
                 Event::UserEvent(UserEvent::MigratePanelCookies { .. }) => "MigratePanelCookies".to_string(),
                 Event::UserEvent(UserEvent::FavBookThumbCaptured { .. }) => "FavBookThumbCaptured".to_string(),
+                Event::UserEvent(UserEvent::BookmarkThumbCaptured { .. }) => "BookmarkThumbCaptured".to_string(),
+                Event::UserEvent(UserEvent::TabAudioChanged { .. }) => "TabAudioChanged".to_string(),
                 Event::NewEvents(StartCause::ResumeTimeReached { .. }) => "TimerTick".to_string(),
                 Event::WindowEvent { event: we, .. } => format!("WindowEvent:{we:?}"),
                 Event::MainEventsCleared => "MainEventsCleared".to_string(),
@@ -2149,6 +2190,37 @@ fn main() -> wry::Result<()> {
                         }),
                     );
                 }
+                UserEvent::BookmarkThumbCaptured {
+                    bookmark_id,
+                    data_url,
+                } => {
+                    let stored = app.storage.save_favbook_thumb(&format!("bm_{bookmark_id}"), &data_url);
+                    if let Some(bm) = app.state.bookmarks.iter_mut().find(|b| b.id == bookmark_id) {
+                        bm.thumbnail = stored;
+                    }
+                    app.save_all();
+                    app.push_bookmarks_state(&shell_wv);
+                }
+                UserEvent::TabAudioChanged { tab_id, is_playing } => {
+                    let mut changed_muted = None;
+                    if let Some(t) = app.state.tabs.iter_mut().find(|x| x.id == tab_id) {
+                        if t.is_playing_audio != is_playing {
+                            t.is_playing_audio = is_playing;
+                            changed_muted = Some(t.is_muted);
+                        }
+                    }
+                    if let Some(is_muted) = changed_muted {
+                        app.push_event(
+                            &shell_wv,
+                            json!({
+                                "type": "tab_audio_update",
+                                "tab_id": tab_id,
+                                "is_playing_audio": is_playing,
+                                "is_muted": is_muted,
+                            }),
+                        );
+                    }
+                }
                 UserEvent::FloatIpc(raw) => {
                     if let Ok(val) = serde_json::from_str::<Value>(&raw) {
                         let cmd = val.get("cmd").and_then(|v| v.as_str()).unwrap_or("");
@@ -2548,6 +2620,98 @@ pub(crate) fn capture_tab_preview_jpeg(wv: &WebView, proxy: EventLoopProxy<UserE
             &stream,
             &handler,
         );
+    }
+}
+
+pub(crate) fn capture_bookmark_preview_jpeg(
+    wv: &WebView,
+    bookmark_id: String,
+    proxy: EventLoopProxy<UserEvent>,
+) {
+    use base64::Engine;
+    use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_JPEG;
+    use webview2_com::CapturePreviewCompletedHandler;
+    use windows::Win32::System::Com::STREAM_SEEK_SET;
+    use windows::Win32::UI::Shell::SHCreateMemStream;
+
+    unsafe {
+        let Ok(core) = wv.controller().CoreWebView2() else {
+            return;
+        };
+        let Some(stream) = SHCreateMemStream(None) else {
+            return;
+        };
+        let stream_clone = stream.clone();
+        let handler = CapturePreviewCompletedHandler::create(Box::new(move |err| {
+            if err.is_ok() && stream_clone.Seek(0, STREAM_SEEK_SET, None).is_ok() {
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 16384];
+                loop {
+                    let mut read_bytes = 0u32;
+                    let hr = stream_clone.Read(
+                        chunk.as_mut_ptr() as *mut core::ffi::c_void,
+                        chunk.len() as u32,
+                        Some(&mut read_bytes),
+                    );
+                    if hr.is_err() || read_bytes == 0 {
+                        break;
+                    }
+                    buf.extend_from_slice(&chunk[..read_bytes as usize]);
+                    if buf.len() > 4 * 1024 * 1024 {
+                        break;
+                    }
+                }
+                if !buf.is_empty() {
+                    let b64 = base64::engine::general_purpose::STANDARD.encode(&buf);
+                    let data_url = format!("data:image/jpeg;base64,{b64}");
+                    let _ = proxy.send_event(UserEvent::BookmarkThumbCaptured {
+                        bookmark_id,
+                        data_url,
+                    });
+                }
+            }
+            Ok(())
+        }));
+        let _ = core.CapturePreview(
+            COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_JPEG,
+            &stream,
+            &handler,
+        );
+    }
+}
+
+fn attach_webview_audio_listener(
+    wv: &WebView,
+    tab_id: String,
+    proxy: EventLoopProxy<UserEvent>,
+) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_8;
+    use webview2_com::IsDocumentPlayingAudioChangedEventHandler;
+    use windows::core::Interface;
+    use windows::Win32::Foundation::BOOL;
+
+    unsafe {
+        let Ok(core) = wv.controller().CoreWebView2() else {
+            return;
+        };
+        let Ok(core8) = core.cast::<ICoreWebView2_8>() else {
+            return;
+        };
+        let mut token = std::mem::zeroed();
+        let handler = IsDocumentPlayingAudioChangedEventHandler::create(Box::new(move |sender, _| {
+            if let Some(wv_sender) = sender {
+                if let Ok(wv8) = wv_sender.cast::<ICoreWebView2_8>() {
+                    let mut playing = BOOL(0);
+                    let _ = wv8.IsDocumentPlayingAudio(&mut playing);
+                    let _ = proxy.send_event(UserEvent::TabAudioChanged {
+                        tab_id: tab_id.clone(),
+                        is_playing: playing.as_bool(),
+                    });
+                }
+            }
+            Ok(())
+        }));
+        let _ = core8.add_IsDocumentPlayingAudioChanged(&handler, &mut token);
     }
 }
 

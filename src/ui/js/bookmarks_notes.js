@@ -190,12 +190,15 @@
       const profHtml = prof
         ? `<span class="hist-prof-badge" data-bm-prof="${escapeHtml(prof.id)}" title="Filter profil ${escapeHtml(prof.name)}">${getProfileIconHtml(prof)} ${escapeHtml(prof.name)}</span>`
         : '';
-      card.innerHTML = `
-        <div class="favbook-thumb-box" title="Klik untuk buka bookmark • Seret untuk urutkan">
-          <div class="favbook-thumb-placeholder">
+      const thumbHtml = bm.thumbnail
+        ? `<img class="favbook-thumb-img" src="${escapeHtml(bm.thumbnail)}" draggable="false" loading="lazy" />`
+        : `<div class="favbook-thumb-placeholder">
             <img src="${escapeHtml(favSrc)}" draggable="false" onerror="this.onerror=null;this.src='${APP_ICON_URI}'" />
             <span>${escapeHtml(dom || 'Bookmark')}</span>
-          </div>
+          </div>`;
+      card.innerHTML = `
+        <div class="favbook-thumb-box" title="Klik untuk buka bookmark • Seret untuk urutkan">
+          ${thumbHtml}
           <div class="favbook-thumb-overlay">
             <button class="btn-ghost-sm act-edit" title="Edit">✏️</button>
             <button class="btn-danger-sm act-del" title="Hapus">✕</button>
@@ -1117,7 +1120,36 @@
       });
     }
 
-    const filtered = actions.filter((a) => !q || a.title.toLowerCase().includes(q) || a.sub.toLowerCase().includes(q)).slice(0, 14);
+    for (const wp of (state.web_panels || [])) {
+      actions.push({
+        icon: '🧩',
+        title: `Web Panel: ${wp.title || wp.url}`,
+        sub: extractDomain(wp.url) || 'Global Panel',
+        searchExtra: wp.url || '',
+        run: () => { closeOverlay(); send({ cmd: 'open_web_panel', panel_id: wp.id }); },
+      });
+    }
+    for (const bm of (state.bookmarks || [])) {
+      actions.push({
+        icon: '⭐',
+        title: bm.title || bm.url,
+        sub: `Bookmark • ${extractDomain(bm.url) || ''}`,
+        searchExtra: bm.url || '',
+        run: () => { closeOverlay(); send({ cmd: 'new_tab', profile_id: bm.profile_id, url: bm.url, isolated: false }); },
+      });
+    }
+    for (const fb of (state.favorite_books || [])) {
+      const tagsTxt = (fb.tags || []).map((t) => '#' + t).join(' ');
+      actions.push({
+        icon: '📚',
+        title: fb.title || fb.url,
+        sub: `Favorite${fb.artist ? ` • ${fb.artist}` : ''} • ${extractDomain(fb.url) || ''}`,
+        searchExtra: `${fb.url || ''} ${fb.artist || ''} ${tagsTxt}`,
+        run: () => { closeOverlay(); send({ cmd: 'new_tab', profile_id: fb.profile_id || undefined, url: fb.url, isolated: false }); },
+      });
+    }
+
+    const filtered = actions.filter((a) => !q || a.title.toLowerCase().includes(q) || a.sub.toLowerCase().includes(q) || (a.searchExtra || '').toLowerCase().includes(q)).slice(0, 16);
     res.innerHTML = '';
     for (const item of filtered) {
       const div = document.createElement('div');

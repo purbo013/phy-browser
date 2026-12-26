@@ -28,6 +28,37 @@
     } else if (event.type === 'favbooks_sync') {
       state.favorite_books = event.favorite_books || [];
       if (state.overlay === 'favbooks') renderFavoriteBooks();
+      if (state.overlay === 'cmd-palette') renderCmdPalette();
+    } else if (event.type === 'bookmarks_sync') {
+      state.bookmarks = event.bookmarks || [];
+      if (state.overlay === 'bookmarks') renderBookmarks();
+      if (state.overlay === 'cmd-palette') renderCmdPalette();
+    } else if (event.type === 'tab_audio_update') {
+      const t = (state.tabs || []).find((x) => x.id === event.tab_id);
+      if (t) {
+        t.is_playing_audio = !!event.is_playing_audio;
+        t.is_muted = !!event.is_muted;
+        document.querySelectorAll(`[data-tab-id="${CSS.escape(t.id)}"]`).forEach((el) => {
+          const badges = el.querySelector('.tab-badges');
+          if (!badges) return;
+          let audioBtn = badges.querySelector('.tab-audio-btn');
+          if (t.is_playing_audio || t.is_muted) {
+            if (!audioBtn) {
+              audioBtn = document.createElement('button');
+              audioBtn.className = 'tab-act-btn tab-audio-btn';
+              audioBtn.onclick = (e) => {
+                e.stopPropagation();
+                send({ cmd: 'toggle_mute_tab', tab_id: t.id });
+              };
+              badges.prepend(audioBtn);
+            }
+            audioBtn.textContent = t.is_muted ? '🔇' : '🔊';
+            audioBtn.title = t.is_muted ? 'Unmute Tab' : 'Mute Tab';
+          } else if (audioBtn) {
+            audioBtn.remove();
+          }
+        });
+      }
     } else if (event.type === 'tab_title_update' || event.type === 'tab_meta_update') {
       const t = (state.tabs || []).find((x) => x.id === event.tab_id);
       if (t) {

@@ -4,7 +4,7 @@ use tao::event_loop::EventLoopProxy;
 use tao::platform::windows::WindowExtWindows;
 use tao::window::Window;
 use uuid::Uuid;
-use wry::WebView;
+use wry::{WebView, WebViewExtWindows};
 
 use crate::blocker::is_system_url;
 use crate::crypto::generate_strong_password;
@@ -800,20 +800,33 @@ impl BrowserApp {
                     .iter()
                     .position(|b| b.url == url && b.profile_id == profile_id)
                 {
+                    let old_thumb = self.state.bookmarks[pos].thumbnail.clone();
+                    self.storage.delete_favbook_thumb(&old_thumb);
                     self.state.bookmarks.remove(pos);
                 } else {
+                    let bm_id = Uuid::new_v4().to_string();
                     self.state.bookmarks.insert(
                         0,
                         Bookmark {
-                            id: Uuid::new_v4().to_string(),
+                            id: bm_id.clone(),
                             profile_id,
                             title,
-                            url,
+                            url: url.clone(),
                             favicon,
+                            thumbnail: String::new(),
                             folder: "General".to_string(),
                             created_at: Utc::now().to_rfc3339(),
                         },
                     );
+                    if let Some(ref tid) = self.state.active_tab_id {
+                        if let Some(t) = self.state.tabs.iter().find(|x| &x.id == tid) {
+                            if t.url == url {
+                                if let Some(wv) = self.tab_webviews.get(tid) {
+                                    crate::capture_bookmark_preview_jpeg(wv, bm_id, proxy.clone());
+                                }
+                            }
+                        }
+                    }
                 }
                 self.save_all();
                 self.push_state(shell_wv);
@@ -831,6 +844,9 @@ impl BrowserApp {
                 self.push_state(shell_wv);
             }
             ShellCommand::DeleteBookmark { bookmark_id } => {
+                if let Some(old) = self.state.bookmarks.iter().find(|b| b.id == bookmark_id) {
+                    self.storage.delete_favbook_thumb(&old.thumbnail);
+                }
                 self.state.bookmarks.retain(|b| b.id != bookmark_id);
                 self.save_all();
                 self.push_state(shell_wv);
@@ -1125,6 +1141,144 @@ impl BrowserApp {
             }
             ShellCommand::RequestFavoriteBooks => {
                 self.push_favbooks_state(shell_wv);
+            }
+            ShellCommand::RequestBookmarks => {
+                self.push_bookmarks_state(shell_wv);
+            }
+            ShellCommand::ToggleMuteTab { tab_id } => {
+                if let Some(wv) = self.tab_webviews.get(&tab_id) {
+                    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_8;
+                    use windows::core::Interface;
+                    use windows::Win32::Foundation::BOOL;
+                    unsafe {
+                        if let Ok(core) = wv.controller().CoreWebView2() {
+                            if let Ok(core8) = core.cast::<ICoreWebView2_8>() {
+                                let mut muted = BOOL(0);
+                                let _ = core8.IsMuted(&mut muted);
+                                let next_muted = !muted.as_bool();
+                                let _ = core8.SetIsMuted(BOOL::from(next_muted));
+                                let mut audio_info = None;
+                                if let Some(t) = self.state.tabs.iter_mut().find(|x| x.id == tab_id) {
+                                    t.is_muted = next_muted;
+                                    audio_info = Some(t.is_playing_audio);
+                                }
+                                if let Some(is_playing) = audio_info {
+                                    self.push_event(
+                                        shell_wv,
+                                        json!({
+                                            "type": "tab_audio_update",
+                                            "tab_id": tab_id,
+                                            "is_playing_audio": is_playing,
+                                            "is_muted": next_muted,
+                                        }),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            ShellCommand::ExportBackup => {
+                if let Some(path) = crate::storage::Storage::pick_save_backup_dialog(window.hwnd()) {
+                    let mut export_state = self.state.clone();
+                    for f in &mut export_state.favorite_books {
+                        if !f.thumbnail.is_empty() {
+                            f.thumbnail = self.storage.resolve_favbook_thumb(&f.thumbnail);
+                        }
+                    }
+                    for b in &mut export_state.bookmarks {
+                        if !b.thumbnail.is_empty() {
+                            b.thumbnail = self.storage.resolve_favbook_thumb(&b.thumbnail);
+                        }
+                    }
+                    let bundle = json!({
+                        "version": 1,
+                        "exported_at": Utc::now().to_rfc3339(),
+                        "state": export_state,
+                        "passwords": self.passwords,
+                        "blocker": self.blocker.config,
+                    });
+                    match serde_json::to_vec_pretty(&bundle) {
+                        Ok(bytes) => {
+                            if std::fs::write(&path, bytes).is_ok() {
+                                self.push_event(
+                                    shell_wv,
+                                    json!({ "type": "toast", "message": "✅ Backup berhasil diekspor!" }),
+                                );
+                            } else {
+                                self.push_event(
+                                    shell_wv,
+                                    json!({ "type": "toast", "message": "⚠️ Gagal menulis file backup" }),
+                                );
+                            }
+                        }
+                        Err(_) => {
+                            self.push_event(
+                                shell_wv,
+                                json!({ "type": "toast", "message": "⚠️ Gagal membuat data backup" }),
+                            );
+                        }
+                    }
+                }
+            }
+            ShellCommand::ImportBackup => {
+                if let Some(path) = crate::storage::Storage::pick_open_backup_dialog(window.hwnd()) {
+                    if let Ok(raw) = std::fs::read(&path) {
+                        if let Ok(val) = serde_json::from_slice::<serde_json::Value>(&raw) {
+                            let mut ok = false;
+                            if let Some(st_val) = val.get("state") {
+                                if let Ok(mut next_state) =
+                                    serde_json::from_value::<crate::models::PersistedState>(st_val.clone())
+                                {
+                                    for f in &mut next_state.favorite_books {
+                                        if f.thumbnail.starts_with("data:image/") {
+                                            f.thumbnail = self.storage.save_favbook_thumb(&f.id, &f.thumbnail);
+                                        }
+                                    }
+                                    for b in &mut next_state.bookmarks {
+                                        if b.thumbnail.starts_with("data:image/") {
+                                            b.thumbnail = self.storage.save_favbook_thumb(&format!("bm_{}", b.id), &b.thumbnail);
+                                        }
+                                    }
+                                    for t in &mut next_state.tabs {
+                                        t.is_playing_audio = false;
+                                        t.is_muted = false;
+                                    }
+                                    self.state = next_state;
+                                    ok = true;
+                                }
+                            }
+                            if let Some(pw_val) = val.get("passwords") {
+                                if let Ok(pws) = serde_json::from_value::<Vec<crate::models::PasswordEntry>>(pw_val.clone()) {
+                                    self.passwords = pws;
+                                    self.storage.save_passwords(&self.passwords);
+                                }
+                            }
+                            if let Some(blk_val) = val.get("blocker") {
+                                if let Ok(cfg) = serde_json::from_value::<crate::blocker::BlockerConfig>(blk_val.clone()) {
+                                    self.blocker.config = cfg;
+                                    self.blocker.save(self.storage.base_dir());
+                                }
+                            }
+                            if ok {
+                                self.save_all();
+                                self.push_state(shell_wv);
+                                self.push_bookmarks_state(shell_wv);
+                                self.push_favbooks_state(shell_wv);
+                                self.push_history_state(shell_wv);
+                                self.push_event(
+                                    shell_wv,
+                                    json!({ "type": "toast", "message": "✅ Backup berhasil dipulihkan!" }),
+                                );
+                            } else {
+                                self.push_event(
+                                    shell_wv,
+                                    json!({ "type": "toast", "message": "⚠️ Format file backup tidak valid" }),
+                                );
+                            }
+                        }
+                    }
+                }
             }
             ShellCommand::SavePassword {
                 id,
