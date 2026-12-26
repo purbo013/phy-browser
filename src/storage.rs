@@ -47,6 +47,62 @@ impl Storage {
         &self.base_dir
     }
 
+    pub fn save_favbook_thumb(&self, id: &str, data_url: &str) -> String {
+        use base64::Engine;
+        let trimmed = data_url.trim();
+        if trimmed.is_empty() {
+            return String::new();
+        }
+        if !trimmed.starts_with("data:image/") {
+            return trimmed.to_string();
+        }
+        let Some((_, b64)) = trimmed.split_once(',') else {
+            return trimmed.to_string();
+        };
+        let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64.trim()) else {
+            return trimmed.to_string();
+        };
+        let dir = self.base_dir.join("favbook_thumbs");
+        let _ = fs::create_dir_all(&dir);
+        let safe_id: String = id
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+            .collect();
+        let fname = format!("{safe_id}.jpg");
+        if fs::write(dir.join(&fname), &bytes).is_ok() {
+            format!("thumb:{fname}")
+        } else {
+            trimmed.to_string()
+        }
+    }
+
+    pub fn resolve_favbook_thumb(&self, thumb: &str) -> String {
+        use base64::Engine;
+        if let Some(fname) = thumb.strip_prefix("thumb:") {
+            let clean_name: String = fname
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_' || *c == '.')
+                .collect();
+            let path = self.base_dir.join("favbook_thumbs").join(clean_name);
+            if let Ok(bytes) = fs::read(path) {
+                let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+                return format!("data:image/jpeg;base64,{b64}");
+            }
+            return String::new();
+        }
+        thumb.to_string()
+    }
+
+    pub fn delete_favbook_thumb(&self, thumb: &str) {
+        if let Some(fname) = thumb.strip_prefix("thumb:") {
+            let clean_name: String = fname
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_' || *c == '.')
+                .collect();
+            let _ = fs::remove_file(self.base_dir.join("favbook_thumbs").join(clean_name));
+        }
+    }
+
     pub fn shell_data_dir(&self) -> PathBuf {
         let dir = self.base_dir.join("shell_ui");
         let _ = fs::create_dir_all(&dir);

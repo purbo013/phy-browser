@@ -22,6 +22,12 @@
       if (event.pending_password !== undefined) state.pending_password = event.pending_password || null;
       if (event.tabs_only) renderTabsOnly();
       else renderAll();
+    } else if (event.type === 'history_sync') {
+      state.history = event.history || [];
+      if (state.overlay === 'history') renderHistory();
+    } else if (event.type === 'favbooks_sync') {
+      state.favorite_books = event.favorite_books || [];
+      if (state.overlay === 'favbooks') renderFavoriteBooks();
     } else if (event.type === 'tab_title_update' || event.type === 'tab_meta_update') {
       const t = (state.tabs || []).find((x) => x.id === event.tab_id);
       if (t) {

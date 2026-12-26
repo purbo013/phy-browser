@@ -304,6 +304,8 @@
     }
     state.overlay = name;
     send({ cmd: 'set_content_blur', blurred: MODAL_OVERLAYS.has(name) });
+    if (name === 'history') send({ cmd: 'request_history' });
+    if (name === 'favbooks') send({ cmd: 'request_favorite_books' });
     renderOverlays();
     syncViewportLayout();
   }

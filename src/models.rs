@@ -540,6 +540,8 @@ pub enum ShellCommand {
         history_id: String,
     },
     ClearHistory,
+    RequestHistory,
+    RequestFavoriteBooks,
     // Passwords
     SavePassword {
         id: Option<String>,

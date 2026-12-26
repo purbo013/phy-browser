@@ -458,9 +458,9 @@ impl BrowserApp {
             "active_profile_id": self.state.active_profile_id,
             "active_tab_id": self.state.active_tab_id,
             "bookmarks": self.state.bookmarks,
-            "history": self.state.history,
+            "history_count": self.state.history.len(),
             "notes": self.state.notes,
-            "favorite_books": self.state.favorite_books,
+            "favbooks_count": self.state.favorite_books.len(),
             "web_panels": self.state.web_panels,
             "active_web_panel_id": self.active_web_panel_id,
             "passwords": self.passwords,
@@ -470,6 +470,40 @@ impl BrowserApp {
             "blocker": self.blocker.config,
             "adblock_blocked": adblock::blocked_count(),
             "vpn_split_status": vpn_proxy::get_split_tunnel_status(&self.state.settings.vpn_adapter),
+        });
+        let js = format!("window.__PHY_RECEIVE__ && window.__PHY_RECEIVE__({payload});");
+        if let Err(e) = shell_wv.evaluate_script(&js) {
+            logger::log_error("SHELL_EVAL", &format!("{e:?}"));
+        }
+    }
+
+    pub(crate) fn push_history_state(&self, shell_wv: &WebView) {
+        let payload = json!({
+            "type": "history_sync",
+            "history": self.state.history,
+        });
+        let js = format!("window.__PHY_RECEIVE__ && window.__PHY_RECEIVE__({payload});");
+        if let Err(e) = shell_wv.evaluate_script(&js) {
+            logger::log_error("SHELL_EVAL", &format!("{e:?}"));
+        }
+    }
+
+    pub(crate) fn push_favbooks_state(&self, shell_wv: &WebView) {
+        let resolved: Vec<crate::models::FavoriteBook> = self
+            .state
+            .favorite_books
+            .iter()
+            .map(|f| {
+                let mut item = f.clone();
+                if !item.thumbnail.is_empty() {
+                    item.thumbnail = self.storage.resolve_favbook_thumb(&item.thumbnail);
+                }
+                item
+            })
+            .collect();
+        let payload = json!({
+            "type": "favbooks_sync",
+            "favorite_books": resolved,
         });
         let js = format!("window.__PHY_RECEIVE__ && window.__PHY_RECEIVE__({payload});");
         if let Err(e) = shell_wv.evaluate_script(&js) {

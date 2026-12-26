@@ -961,6 +961,11 @@ impl BrowserApp {
                     title.trim().to_string()
                 };
                 if let Some(fid) = id {
+                    let stored_thumb = if !thumbnail.trim().is_empty() {
+                        Some(self.storage.save_favbook_thumb(&fid, &thumbnail))
+                    } else {
+                        None
+                    };
                     if let Some(existing) =
                         self.state.favorite_books.iter_mut().find(|f| f.id == fid)
                     {
@@ -972,8 +977,8 @@ impl BrowserApp {
                         if !favicon.trim().is_empty() {
                             existing.favicon = favicon;
                         }
-                        if !thumbnail.trim().is_empty() {
-                            existing.thumbnail = thumbnail;
+                        if let Some(st) = stored_thumb {
+                            existing.thumbnail = st;
                         }
                         if !profile_id.trim().is_empty() {
                             existing.profile_id = profile_id.trim().to_string();
@@ -990,17 +995,19 @@ impl BrowserApp {
                     }
                 } else {
                     use crate::models::FavoriteBook;
+                    let new_id = Uuid::new_v4().to_string();
+                    let stored_thumb = self.storage.save_favbook_thumb(&new_id, &thumbnail);
                     self.state.favorite_books.insert(
                         0,
                         FavoriteBook {
-                            id: Uuid::new_v4().to_string(),
+                            id: new_id,
                             title: clean_title,
                             url: url.trim().to_string(),
                             artist: clean_artist,
                             tags: clean_tags,
                             notes: clean_notes,
                             favicon,
-                            thumbnail,
+                            thumbnail: stored_thumb,
                             profile_id: clean_profile_id,
                             pinned: pinned.unwrap_or(false),
                             created_at: now.clone(),
@@ -1012,12 +1019,15 @@ impl BrowserApp {
                         .sort_by(|a, b| b.pinned.cmp(&a.pinned));
                 }
                 self.save_all();
-                self.push_state(shell_wv);
+                self.push_favbooks_state(shell_wv);
             }
             ShellCommand::DeleteFavoriteBook { fav_id } => {
+                if let Some(old) = self.state.favorite_books.iter().find(|f| f.id == fav_id) {
+                    self.storage.delete_favbook_thumb(&old.thumbnail);
+                }
                 self.state.favorite_books.retain(|f| f.id != fav_id);
                 self.save_all();
-                self.push_state(shell_wv);
+                self.push_favbooks_state(shell_wv);
             }
             ShellCommand::CaptureTabThumbnail { tab_id } => {
                 let tid = tab_id.or_else(|| self.state.active_tab_id.clone());
@@ -1040,7 +1050,7 @@ impl BrowserApp {
                     .favorite_books
                     .sort_by(|a, b| b.pinned.cmp(&a.pinned));
                 self.save_all();
-                self.push_state(shell_wv);
+                self.push_favbooks_state(shell_wv);
             }
             ShellCommand::ReorderBookmark {
                 bookmark_id,
@@ -1103,12 +1113,18 @@ impl BrowserApp {
             ShellCommand::DeleteHistoryItem { history_id } => {
                 self.state.history.retain(|h| h.id != history_id);
                 self.save_all();
-                self.push_state(shell_wv);
+                self.push_history_state(shell_wv);
             }
             ShellCommand::ClearHistory => {
                 self.state.history.clear();
                 self.save_all();
-                self.push_state(shell_wv);
+                self.push_history_state(shell_wv);
+            }
+            ShellCommand::RequestHistory => {
+                self.push_history_state(shell_wv);
+            }
+            ShellCommand::RequestFavoriteBooks => {
+                self.push_favbooks_state(shell_wv);
             }
             ShellCommand::SavePassword {
                 id,
