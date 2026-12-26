@@ -984,7 +984,13 @@
   $('profile-rail').addEventListener('mouseenter', showAutoHideRail);
   $('profile-rail').addEventListener('mouseleave', scheduleHideAutoHideRail);
 
-  ['set-theme', 'set-tab-layout', 'set-sidebar-floating', 'set-profile-rail-autohide', 'set-bookmarks-bar', 'set-homepage', 'set-default-zoom', 'set-region', 'set-vpn-adapter', 'set-proxy', 'set-search-engine', 'set-adblock', 'set-dnt', 'set-save-pw', 'set-clear-history-exit', 'set-restore', 'set-autosleep', 'set-max-tabs', 'set-max-profiles', 'set-sleep-other-profiles'].forEach((id) => {
+  if ($('set-floating-opacity')) {
+    $('set-floating-opacity').oninput = () => {
+      const v = Math.max(40, Math.min(100, parseInt($('set-floating-opacity').value || '92', 10)));
+      if ($('set-floating-opacity-val')) $('set-floating-opacity-val').textContent = `${v}%`;
+    };
+  }
+  ['set-theme', 'set-tab-layout', 'set-sidebar-floating', 'set-profile-rail-autohide', 'set-floating-opacity', 'set-bookmarks-bar', 'set-homepage', 'set-default-zoom', 'set-region', 'set-vpn-adapter', 'set-proxy', 'set-search-engine', 'set-adblock', 'set-dnt', 'set-save-pw', 'set-clear-history-exit', 'set-restore', 'set-autosleep', 'set-max-tabs', 'set-max-profiles', 'set-sleep-other-profiles'].forEach((id) => {
     $(id).onchange = pushSettingsUpdate;
   });
   document.querySelectorAll('[data-set-tab]').forEach((btn) => {

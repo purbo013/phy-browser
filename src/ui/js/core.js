@@ -35,6 +35,7 @@
       sidebar_collapsed: false,
       sidebar_floating: false,
       profile_rail_autohide: false,
+      floating_opacity: 92,
       show_bookmarks_bar: true,
       restore_session: true,
       ask_save_password: true,

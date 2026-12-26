@@ -657,6 +657,9 @@
     $('set-tab-layout').value = state.settings.tab_layout || 'vertical';
     $('set-sidebar-floating').checked = !!state.settings.sidebar_floating;
     $('set-profile-rail-autohide').checked = !!state.settings.profile_rail_autohide;
+    const floatOp = Math.max(40, Math.min(100, Number(state.settings.floating_opacity ?? 92)));
+    if ($('set-floating-opacity')) $('set-floating-opacity').value = String(floatOp);
+    if ($('set-floating-opacity-val')) $('set-floating-opacity-val').textContent = `${floatOp}%`;
     $('set-bookmarks-bar').checked = state.settings.show_bookmarks_bar !== false;
     $('set-homepage').value = state.settings.homepage || 'phy://newtab';
     const zoomStr = String(state.settings.default_zoom ?? 1);
@@ -688,6 +691,7 @@
       tab_layout: $('set-tab-layout').value,
       sidebar_floating: $('set-sidebar-floating').checked,
       profile_rail_autohide: $('set-profile-rail-autohide').checked,
+      floating_opacity: Math.max(40, Math.min(100, parseInt(($('set-floating-opacity') && $('set-floating-opacity').value) || '92', 10))),
       show_bookmarks_bar: $('set-bookmarks-bar').checked,
       homepage: ($('set-homepage').value || '').trim() || 'phy://newtab',
       default_zoom: parseFloat($('set-default-zoom').value || '1') || 1.0,

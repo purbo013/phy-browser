@@ -245,6 +245,26 @@ impl FloatingPanelHost {
             }
         }
     }
+
+    pub(crate) fn set_opacity_percent(&self, pct: u32) {
+        use windows::Win32::Foundation::{COLORREF, HWND};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetWindowLongW, SetLayeredWindowAttributes, SetWindowLongW, GWL_EXSTYLE, LWA_ALPHA,
+            WS_EX_LAYERED,
+        };
+
+        let clamped = pct.clamp(40, 100);
+        let alpha = ((clamped as f64) * 2.55).round().clamp(102.0, 255.0) as u8;
+        unsafe {
+            let hwnd = HWND(self.window.hwnd() as _);
+            let cur = GetWindowLongW(hwnd, GWL_EXSTYLE);
+            let layered = WS_EX_LAYERED.0 as i32;
+            if (cur & layered) == 0 {
+                let _ = SetWindowLongW(hwnd, GWL_EXSTYLE, cur | layered);
+            }
+            let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), alpha, LWA_ALPHA);
+        }
+    }
 }
 
 fn client_css_to_screen_physical(

@@ -62,10 +62,15 @@ pub(crate) fn compute_content_physical_bounds(
 }
 
 pub(crate) fn shell_bg_for_theme(theme: &str) -> (u8, u8, u8, u8) {
-    if theme.eq_ignore_ascii_case("light") {
-        (241, 245, 249, 255)
-    } else {
-        (11, 13, 18, 255)
+    match theme.to_ascii_lowercase().as_str() {
+        "light" => (241, 245, 249, 255),
+        "tokyo-night" => (22, 22, 30, 255),
+        "catppuccin" => (24, 24, 37, 255),
+        "nord" => (36, 41, 51, 255),
+        "rose-pine" => (25, 23, 36, 255),
+        "emerald" => (7, 20, 18, 255),
+        "amoled" => (0, 0, 0, 255),
+        _ => (11, 13, 18, 255),
     }
 }
 

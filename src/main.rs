@@ -1313,6 +1313,7 @@ fn main() -> wry::Result<()> {
         &shell_args,
         proxy.clone(),
     );
+    float_host.set_opacity_percent(app.state.settings.floating_opacity);
     let mut pending_ctx_payload: Option<Value> = None;
     let mut last_ctx_shown = Instant::now() - Duration::from_secs(10);
     let mut last_state_save = Instant::now();
@@ -1395,7 +1396,13 @@ fn main() -> wry::Result<()> {
             Event::UserEvent(user_ev) => match user_ev {
                 UserEvent::ShellIpc(body) => {
                     match serde_json::from_str::<ShellCommand>(&body) {
-                        Ok(cmd) => app.handle_shell_command(cmd, &window, &shell_wv, &proxy),
+                        Ok(cmd) => {
+                            let prev_op = app.state.settings.floating_opacity;
+                            app.handle_shell_command(cmd, &window, &shell_wv, &proxy);
+                            if app.state.settings.floating_opacity != prev_op {
+                                float_host.set_opacity_percent(app.state.settings.floating_opacity);
+                            }
+                        }
                         Err(e) => logger::log_error("SHELL_IPC", &format!("Invalid cmd ({e}): {body}")),
                     }
                 }
@@ -1905,6 +1912,7 @@ fn main() -> wry::Result<()> {
                     align_right,
                     payload,
                 } => {
+                    float_host.set_opacity_percent(app.state.settings.floating_opacity);
                     float_host.show_panel(&window, &kind, x, y, align_right, payload);
                 }
                 UserEvent::HideFloatingPanel { kind } => {

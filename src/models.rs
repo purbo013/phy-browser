@@ -134,6 +134,8 @@ pub struct BrowserSettings {
     pub sidebar_floating: bool,
     #[serde(default)]
     pub profile_rail_autohide: bool,
+    #[serde(default = "default_floating_opacity")]
+    pub floating_opacity: u32,
     #[serde(default = "default_true")]
     pub show_bookmarks_bar: bool,
     #[serde(default = "default_true")]
@@ -194,6 +196,9 @@ fn default_homepage() -> String {
 fn default_adblock_level() -> u8 {
     1
 }
+fn default_floating_opacity() -> u32 {
+    92
+}
 
 impl Default for BrowserSettings {
     fn default() -> Self {
@@ -212,6 +217,7 @@ impl Default for BrowserSettings {
             sidebar_collapsed: false,
             sidebar_floating: false,
             profile_rail_autohide: false,
+            floating_opacity: default_floating_opacity(),
             show_bookmarks_bar: true,
             restore_session: true,
             ask_save_password: true,
