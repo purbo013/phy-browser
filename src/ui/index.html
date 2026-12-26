@@ -22,6 +22,12 @@
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
       </button>
 
+      <div class="rail-sep"></div>
+      <div class="web-panel-list" id="web-panel-list"></div>
+      <button class="rail-btn rail-add-wp" id="btn-add-web-panel" title="Tambah Sidebar Web Panel Global (Lintas Semua Profil)">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="3" y="3" width="18" height="18" rx="3"/><line x1="9" y1="3" x2="9" y2="21"/><path d="M14 12h4M16 10v4"/></svg>
+      </button>
+
       <div class="rail-spacer"></div>
 
       <button class="rail-btn" id="btn-open-notes" title="Catatan Global (Terhubung ke Semua Profil)">
@@ -220,8 +226,27 @@
         </div>
       </div>
 
-      <!-- Content Viewport Container (Native WebView2 child occupies this exact rect when browsing web) -->
-      <div class="viewport-host" id="viewport-host">
+      <!-- Content Split: Optional Global Web Panel Drawer + Main Tab Viewport -->
+      <div class="content-split">
+        <aside class="web-panel-drawer hidden" id="web-panel-drawer">
+          <div class="wp-drawer-head">
+            <div class="wp-drawer-brand">
+              <img id="wp-drawer-icon" class="bm-favicon" src="__PHY_ICON_URI__" alt="" />
+              <span id="wp-drawer-title" class="wp-drawer-title">Web Panel</span>
+            </div>
+            <div class="wp-drawer-actions">
+              <button class="icon-btn-sm" id="wp-btn-reload" title="Muat Ulang Panel">🔄</button>
+              <button class="icon-btn-sm" id="wp-btn-open-tab" title="Buka di Tab Utama">↗️</button>
+              <button class="icon-btn-sm" id="wp-btn-edit" title="Edit / Hapus Panel">✏️</button>
+              <button class="icon-btn-sm" id="wp-btn-close" title="Tutup Panel">✕</button>
+            </div>
+          </div>
+          <div class="wp-viewport" id="web-panel-viewport"></div>
+          <div class="wp-resize-handle" id="wp-resize-handle" title="Seret untuk ubah lebar panel"></div>
+        </aside>
+
+        <!-- Content Viewport Container (Native WebView2 child occupies this exact rect when browsing web) -->
+        <div class="viewport-host" id="viewport-host">
         <!-- 1. Modern New Tab Page -->
         <section class="internal-view hidden" id="view-newtab">
           <div class="ntp-container">
@@ -327,11 +352,19 @@
                 <button class="btn-close-panel" data-close-overlay>✕</button>
               </div>
             </div>
-            <div class="settings-shell">
+            <div class="history-shell">
               <nav class="settings-nav" id="bm-profile-menu"></nav>
               <div class="settings-content">
-                <div class="panel-toolbar">
-                  <input type="text" id="bm-search" class="panel-search" placeholder="Cari bookmark..." />
+                <div class="panel-toolbar notes-toolbar">
+                  <input type="text" id="bm-search" class="panel-search" placeholder="Cari judul atau URL bookmark..." />
+                  <select id="bm-sort" class="panel-select" title="Urutkan Bookmark">
+                    <option value="order">Urutan Manual</option>
+                    <option value="title">Judul A–Z</option>
+                  </select>
+                  <div class="notes-view-toggle" title="Mode Tampilan">
+                    <button class="notes-view-btn active" id="btn-bm-view-grid" title="Tampilan Grid">▦</button>
+                    <button class="notes-view-btn" id="btn-bm-view-list" title="Tampilan List">☰</button>
+                  </div>
                 </div>
                 <div class="add-pw-form hidden" id="add-bm-form">
                   <div class="form-grid">
@@ -344,8 +377,14 @@
                     <button class="btn-primary-sm" id="bm-form-save">Simpan Bookmark</button>
                   </div>
                 </div>
-                <div class="cards-list" id="bookmarks-list"></div>
+                <div class="notes-container notes-grid" id="bookmarks-list"></div>
+                <div class="hist-pager hidden" id="bm-pagination">
+                  <button class="btn-ghost-sm" id="bm-prev">‹ Sebelumnya</button>
+                  <span class="hist-page-info" id="bm-page-info">Halaman 1 / 1</span>
+                  <button class="btn-ghost-sm" id="bm-next">Berikutnya ›</button>
+                </div>
               </div>
+              <aside class="settings-nav hist-domain-panel" id="bm-domain-menu"></aside>
             </div>
           </div>
         </section>
@@ -394,7 +433,8 @@
                 <button class="btn-close-panel" data-close-overlay>✕</button>
               </div>
             </div>
-            <div class="favbooks-shell">
+            <div class="history-shell">
+              <aside class="settings-nav hist-profile-menu" id="favbooks-profile-menu"></aside>
               <div class="settings-content">
                 <div class="panel-toolbar notes-toolbar">
                   <input type="text" id="favbooks-search" class="panel-search" placeholder="Cari judul, artist, #tag, URL, atau keterangan..." />
@@ -430,6 +470,16 @@
                 <button class="btn-close-panel" id="favbook-form-close">✕</button>
               </div>
               <div class="modal-body note-modal-body">
+                <div class="favbook-form-thumb-row" id="favbook-form-thumb-wrap">
+                  <div class="favbook-form-thumb-preview">
+                    <img id="favbook-form-thumb-img" class="hidden" alt="Preview" />
+                    <span id="favbook-form-thumb-empty" class="favbook-form-thumb-empty">🖼️ Preview otomatis diambil dari tab aktif</span>
+                  </div>
+                  <div class="favbook-form-thumb-actions">
+                    <button class="btn-ghost-sm" id="btn-favbook-recapture" type="button" title="Ambil ulang gambar highlight dari tab aktif">📸 Ambil Preview</button>
+                    <button class="btn-ghost-sm" id="btn-favbook-clear-thumb" type="button" title="Hapus gambar highlight">✕</button>
+                  </div>
+                </div>
                 <div class="form-grid">
                   <input type="text" id="favbook-form-title" placeholder="Judul konten..." />
                   <input type="text" id="favbook-form-artist" placeholder="Nama Artist / Creator (opsional)" />
@@ -438,7 +488,10 @@
                   <input type="text" id="favbook-form-url" class="panel-search" placeholder="URL konten langsung (https://...)" />
                   <button class="btn-ghost-sm" id="btn-favbook-use-active" type="button" title="Ambil URL &amp; judul tab aktif">🔗 Tab Aktif</button>
                 </div>
-                <input type="text" id="favbook-form-tags" class="panel-search" placeholder="Tag (pisah koma, misal: komik, 3d, favorit)" />
+                <div class="form-grid">
+                  <input type="text" id="favbook-form-tags" class="panel-search" placeholder="Tag (pisah koma, misal: komik, 3d, favorit)" />
+                  <select id="favbook-form-profile" class="panel-select" title="Asal Profil"></select>
+                </div>
                 <textarea id="favbook-form-notes" placeholder="Keterangan, episode/chapter terakhir, atau catatan tambahan..."></textarea>
               </div>
               <div class="modal-footer">
@@ -512,22 +565,27 @@
                 <button class="btn-close-panel" data-close-overlay>✕</button>
               </div>
             </div>
-            <div class="panel-toolbar notes-toolbar">
-              <input type="text" id="notes-search" class="panel-search" placeholder="Cari judul, isi, atau #tag..." />
-              <select id="notes-sort" class="panel-select" title="Urutkan catatan">
-                <option value="newest">Terbaru</option>
-                <option value="oldest">Terlama</option>
-                <option value="title">Judul A–Z</option>
-              </select>
-              <button class="btn-ghost-sm" id="btn-notes-pinned-only" title="Tampilkan hanya yang disematkan">📌 Pin</button>
-              <div class="notes-view-toggle" title="Mode Tampilan">
-                <button class="notes-view-btn active" id="btn-notes-view-grid" data-view="grid" title="Tampilan Grid">▦</button>
-                <button class="notes-view-btn" id="btn-notes-view-list" data-view="list" title="Tampilan List">☰</button>
-                <button class="notes-view-btn" id="btn-notes-view-compact" data-view="compact" title="Tampilan Ringkas">▤</button>
+            <div class="settings-shell">
+              <aside class="settings-nav hist-profile-menu" id="notes-profile-menu"></aside>
+              <div class="settings-content">
+                <div class="panel-toolbar notes-toolbar">
+                  <input type="text" id="notes-search" class="panel-search" placeholder="Cari judul, isi, atau #tag..." />
+                  <select id="notes-sort" class="panel-select" title="Urutkan catatan">
+                    <option value="newest">Terbaru</option>
+                    <option value="oldest">Terlama</option>
+                    <option value="title">Judul A–Z</option>
+                  </select>
+                  <button class="btn-ghost-sm" id="btn-notes-pinned-only" title="Tampilkan hanya yang disematkan">📌 Pin</button>
+                  <div class="notes-view-toggle" title="Mode Tampilan">
+                    <button class="notes-view-btn active" id="btn-notes-view-grid" data-view="grid" title="Tampilan Grid">▦</button>
+                    <button class="notes-view-btn" id="btn-notes-view-list" data-view="list" title="Tampilan List">☰</button>
+                    <button class="notes-view-btn" id="btn-notes-view-compact" data-view="compact" title="Tampilan Ringkas">▤</button>
+                  </div>
+                </div>
+                <div class="notes-tag-bar" id="notes-tag-bar"></div>
+                <div class="notes-container notes-grid" id="notes-list"></div>
               </div>
             </div>
-            <div class="notes-tag-bar" id="notes-tag-bar"></div>
-            <div class="notes-container notes-grid" id="notes-list"></div>
           </div>
 
           <!-- Add / Edit Note Popup Modal -->
@@ -546,6 +604,10 @@
                   <div style="flex:1;min-width:180px">
                     <label class="field-label" style="margin-top:0">Tag (pisah koma)</label>
                     <input type="text" id="note-form-tags" class="panel-search" style="width:100%" placeholder="prompt, kerja, akun" />
+                  </div>
+                  <div style="flex:0.8;min-width:140px">
+                    <label class="field-label" style="margin-top:0">Asal Profil</label>
+                    <select id="note-form-profile" class="panel-select" style="width:100%" title="Asal Profil"></select>
                   </div>
                 </div>
                 <div class="note-color-row">
@@ -1050,6 +1112,40 @@
             </div>
           </div>
         </section>
+
+        <!-- 12. Add / Edit Global Web Panel Modal -->
+        <section class="internal-view modal-backdrop hidden" id="view-web-panel-modal">
+          <div class="modal-card">
+            <div class="panel-header">
+              <h3 id="wpm-title">🧩 Tambah Web Panel Global</h3>
+              <button class="btn-close-panel" data-close-overlay>✕</button>
+            </div>
+            <div class="modal-body">
+              <p class="panel-sub">Website di panel ini bisa diakses dari semua profil &amp; tetap login lintas profil.</p>
+              <div class="notes-tag-bar" id="wpm-presets">
+                <button type="button" class="notes-tag-chip" data-wp-preset="Google Translate|https://translate.google.com|svg:translate">Translate</button>
+                <button type="button" class="notes-tag-chip" data-wp-preset="ChatGPT|https://chatgpt.com|svg:chatgpt">ChatGPT</button>
+                <button type="button" class="notes-tag-chip" data-wp-preset="Gemini|https://gemini.google.com|svg:gemini">Gemini</button>
+                <button type="button" class="notes-tag-chip" data-wp-preset="WhatsApp|https://web.whatsapp.com|svg:whatsapp">WhatsApp</button>
+                <button type="button" class="notes-tag-chip" data-wp-preset="Telegram|https://web.telegram.org|svg:telegram">Telegram</button>
+              </div>
+              <label class="field-label">Nama Panel</label>
+              <input type="text" id="wpm-name" class="panel-search" placeholder="Misal: Google Translate, ChatGPT..." />
+              <label class="field-label">URL Website</label>
+              <input type="text" id="wpm-url" class="panel-search" placeholder="https://translate.google.com" />
+              <label class="field-label">Pilih Ikon (Favicon Otomatis, Web Populer, atau Emoji)</label>
+              <input type="hidden" id="wpm-icon" value="" />
+              <div class="wpm-icon-picker" id="wpm-icon-picker"></div>
+            </div>
+            <div class="modal-footer">
+              <button class="btn-danger hidden" id="wpm-delete">Hapus Panel</button>
+              <div style="flex:1"></div>
+              <button class="btn-ghost" data-close-overlay>Batal</button>
+              <button class="btn-primary" id="wpm-save">Simpan Panel</button>
+            </div>
+          </div>
+        </section>
+      </div>
       </div>
     </main>
   </div>

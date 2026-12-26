@@ -341,6 +341,7 @@ impl Storage {
             history: Vec::new(),
             notes: Vec::new(),
             favorite_books: Vec::new(),
+            web_panels: Vec::new(),
             settings: BrowserSettings::default(),
         }
     }

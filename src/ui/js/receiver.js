@@ -11,6 +11,8 @@
       if (event.history !== undefined) state.history = event.history || [];
       if (event.notes !== undefined) state.notes = event.notes || [];
       if (event.favorite_books !== undefined) state.favorite_books = event.favorite_books || [];
+      if (event.web_panels !== undefined) state.web_panels = event.web_panels || [];
+      if (event.active_web_panel_id !== undefined) state.active_web_panel_id = event.active_web_panel_id || null;
       if (event.passwords !== undefined) state.passwords = event.passwords || [];
       if (event.extensions !== undefined) state.extensions = event.extensions || [];
       if (event.blocker !== undefined) state.blocker = event.blocker || state.blocker;
@@ -20,6 +22,30 @@
       if (event.pending_password !== undefined) state.pending_password = event.pending_password || null;
       if (event.tabs_only) renderTabsOnly();
       else renderAll();
+    } else if (event.type === 'tab_title_update' || event.type === 'tab_meta_update') {
+      const t = (state.tabs || []).find((x) => x.id === event.tab_id);
+      if (t) {
+        if (event.title) t.title = event.title;
+        if (event.favicon) t.favicon = event.favicon;
+        document.querySelectorAll(`[data-tab-id="${CSS.escape(t.id)}"]`).forEach((el) => {
+          if (event.title) {
+            const ttl = el.querySelector('.tab-title');
+            if (ttl) ttl.textContent = t.title || 'New Tab';
+            if (el.classList.contains('pinned-tab-chip')) {
+              el.title = `${t.title || 'Pinned Tab'}${t.is_isolated ? ' (Terisolasi)' : ''}\nKlik kanan untuk Unpin / Tutup • Seret untuk geser`;
+            } else {
+              el.title = `${t.title || 'New Tab'} — Seret untuk geser • Klik kanan untuk Pin/Tutup`;
+            }
+          }
+          if (event.favicon) {
+            const img = el.querySelector('.tab-favicon img');
+            if (img && img.getAttribute('data-fav-src') !== event.favicon) {
+              img.setAttribute('data-fav-src', event.favicon);
+              img.src = event.favicon;
+            }
+          }
+        });
+      }
     } else if (event.type === 'generated_password') {
       $('gen-pw-output').textContent = event.password;
       $('gen-banner').classList.remove('hidden');
@@ -154,7 +180,14 @@
         title: event.title || '',
         url: event.url || '',
         favicon: event.favicon || '',
+        profile_id: event.profile_id || state.active_profile_id || '',
       });
+    } else if (event.type === 'favbook_thumb_captured') {
+      if (event.data_url && typeof downscaleDataUrl === 'function' && typeof setFavBookModalThumb === 'function') {
+        downscaleDataUrl(event.data_url, 480, 300, (smallUrl) => {
+          setFavBookModalThumb(smallUrl);
+        });
+      }
     } else if (event.type === 'recheck_ip') {
       if (typeof checkPublicIp === 'function') checkPublicIp(true);
     } else if (event.type === 'toast') {

@@ -82,6 +82,86 @@ impl BrowserApp {
                     }
                 }
             }
+            ShellCommand::SaveWebPanel {
+                id,
+                title,
+                url,
+                icon,
+            } => {
+                use crate::models::GlobalWebPanel;
+                let clean_url = url.trim().to_string();
+                let clean_title = if title.trim().is_empty() {
+                    clean_url.clone()
+                } else {
+                    title.trim().to_string()
+                };
+                let clean_icon = icon.trim().to_string();
+                if let Some(pid) = id {
+                    let mut url_changed = false;
+                    if let Some(p) = self.state.web_panels.iter_mut().find(|x| x.id == pid) {
+                        url_changed = p.url != clean_url;
+                        p.title = clean_title;
+                        p.url = clean_url.clone();
+                        p.icon = clean_icon;
+                    }
+                    if url_changed {
+                        self.panel_webviews.remove(&pid);
+                    }
+                } else {
+                    let new_id = format!("wp_{}", Uuid::new_v4().simple());
+                    self.state.web_panels.push(GlobalWebPanel {
+                        id: new_id.clone(),
+                        title: clean_title,
+                        url: clean_url,
+                        icon: clean_icon,
+                    });
+                    self.active_web_panel_id = Some(new_id);
+                }
+                self.save_all();
+                self.push_state(shell_wv);
+                self.sync_webview_visibility_and_bounds(window, proxy);
+            }
+            ShellCommand::DeleteWebPanel { panel_id } => {
+                self.state.web_panels.retain(|p| p.id != panel_id);
+                self.panel_webviews.remove(&panel_id);
+                if self.active_web_panel_id.as_deref() == Some(panel_id.as_str()) {
+                    self.active_web_panel_id = None;
+                }
+                self.save_all();
+                self.push_state(shell_wv);
+                self.sync_webview_visibility_and_bounds(window, proxy);
+            }
+            ShellCommand::OpenWebPanel { panel_id } => {
+                if self.active_web_panel_id.as_deref() == Some(panel_id.as_str()) {
+                    self.active_web_panel_id = None;
+                } else if self.state.web_panels.iter().any(|p| p.id == panel_id) {
+                    self.active_web_panel_id = Some(panel_id);
+                }
+                self.push_state(shell_wv);
+                self.sync_webview_visibility_and_bounds(window, proxy);
+            }
+            ShellCommand::CloseWebPanel => {
+                self.active_web_panel_id = None;
+                self.push_state(shell_wv);
+                self.sync_webview_visibility_and_bounds(window, proxy);
+            }
+            ShellCommand::ReloadWebPanel => {
+                if let Some(ref pid) = self.active_web_panel_id {
+                    if let Some(wv) = self.panel_webviews.get(pid) {
+                        let _ = wv.evaluate_script("window.location.reload();");
+                    }
+                }
+            }
+            ShellCommand::OpenWebPanelInTab => {
+                if let Some(ref pid) = self.active_web_panel_id.clone() {
+                    if let Some(p) = self.state.web_panels.iter().find(|x| &x.id == pid).cloned() {
+                        self.active_web_panel_id = None;
+                        let _ = self.create_tab(window, proxy, None, Some(p.url), None, None);
+                        self.push_state(shell_wv);
+                        self.sync_webview_visibility_and_bounds(window, proxy);
+                    }
+                }
+            }
             ShellCommand::UpdateLayout {
                 x,
                 y,
@@ -90,6 +170,7 @@ impl BrowserApp {
                 vw,
                 vh,
                 cutouts,
+                panel_rect,
                 content_visible,
             } => {
                 if vw > 0.0 && vh > 0.0 {
@@ -101,6 +182,7 @@ impl BrowserApp {
                         vw,
                         vh,
                         cutouts,
+                        panel_rect,
                         content_visible,
                     };
                     self.layout_pending_resize = false;
@@ -110,9 +192,11 @@ impl BrowserApp {
                     self.layout.width = width;
                     self.layout.height = height;
                     self.layout.cutouts = cutouts;
+                    self.layout.panel_rect = panel_rect;
                     self.layout.content_visible = content_visible;
                     self.layout_pending_resize = false;
                 } else {
+                    self.layout.panel_rect = panel_rect;
                     self.layout.content_visible = content_visible;
                 }
                 self.sync_webview_visibility_and_bounds(window, proxy);
@@ -517,7 +601,8 @@ impl BrowserApp {
                 let can_sleep = !tab.is_sleeping
                     && !tab.url.starts_with("phy://")
                     && self.state.active_tab_id.as_deref() != Some(tab.id.as_str());
-                let choice = show_native_tab_menu(window.hwnd(), tab.is_pinned, can_sleep);
+                let can_move_global = tab.url.starts_with("http");
+                let choice = show_native_tab_menu(window.hwnd(), tab.is_pinned, can_sleep, can_move_global);
                 match choice {
                     1 => {
                         if let Some(t) = self.state.tabs.iter_mut().find(|x| x.id == tab_id) {
@@ -575,6 +660,15 @@ impl BrowserApp {
                             shell_wv,
                             json!({ "type": "rename_tab", "tab_id": tab.id, "title": tab.title }),
                         );
+                    }
+                    7 => {
+                        if tab.url.starts_with("http") {
+                            let _ = proxy.send_event(UserEvent::WebContextAction {
+                                tab_id: tab.id,
+                                action: "move_to_web_panel".to_string(),
+                                value: tab.url,
+                            });
+                        }
                     }
                     _ => {}
                 }
@@ -747,6 +841,7 @@ impl BrowserApp {
                 content,
                 tags,
                 color,
+                profile_id,
                 pinned,
             } => {
                 let now = Utc::now().to_rfc3339();
@@ -757,12 +852,22 @@ impl BrowserApp {
                         clean_tags.push(t);
                     }
                 }
+                let clean_profile_id = if profile_id.trim().is_empty() {
+                    self.state.active_profile_id.clone()
+                } else {
+                    profile_id.trim().to_string()
+                };
                 if let Some(nid) = id {
                     if let Some(existing) = self.state.notes.iter_mut().find(|n| n.id == nid) {
                         existing.title = title;
                         existing.content = content;
                         existing.tags = clean_tags;
                         existing.color = color;
+                        if !profile_id.trim().is_empty() {
+                            existing.profile_id = profile_id.trim().to_string();
+                        } else if existing.profile_id.is_empty() {
+                            existing.profile_id = clean_profile_id;
+                        }
                         if let Some(p) = pinned {
                             existing.pinned = p;
                         }
@@ -780,6 +885,7 @@ impl BrowserApp {
                             content,
                             tags: clean_tags,
                             color,
+                            profile_id: clean_profile_id,
                             pinned: pinned.unwrap_or(false),
                             created_at: now.clone(),
                             updated_at: now,
@@ -811,6 +917,8 @@ impl BrowserApp {
                 tags,
                 notes,
                 favicon,
+                thumbnail,
+                profile_id,
                 pinned,
             } => {
                 let now = Utc::now().to_rfc3339();
@@ -842,6 +950,11 @@ impl BrowserApp {
                 }
                 let clean_artist = artist.trim().to_string();
                 let clean_notes = notes.trim().to_string();
+                let clean_profile_id = if profile_id.trim().is_empty() {
+                    self.state.active_profile_id.clone()
+                } else {
+                    profile_id.trim().to_string()
+                };
                 let clean_title = if title.trim().is_empty() {
                     url.trim().to_string()
                 } else {
@@ -858,6 +971,14 @@ impl BrowserApp {
                         existing.notes = clean_notes;
                         if !favicon.trim().is_empty() {
                             existing.favicon = favicon;
+                        }
+                        if !thumbnail.trim().is_empty() {
+                            existing.thumbnail = thumbnail;
+                        }
+                        if !profile_id.trim().is_empty() {
+                            existing.profile_id = profile_id.trim().to_string();
+                        } else if existing.profile_id.is_empty() {
+                            existing.profile_id = clean_profile_id;
                         }
                         if let Some(p) = pinned {
                             existing.pinned = p;
@@ -879,6 +1000,8 @@ impl BrowserApp {
                             tags: clean_tags,
                             notes: clean_notes,
                             favicon,
+                            thumbnail,
+                            profile_id: clean_profile_id,
                             pinned: pinned.unwrap_or(false),
                             created_at: now.clone(),
                             updated_at: now,
@@ -895,6 +1018,14 @@ impl BrowserApp {
                 self.state.favorite_books.retain(|f| f.id != fav_id);
                 self.save_all();
                 self.push_state(shell_wv);
+            }
+            ShellCommand::CaptureTabThumbnail { tab_id } => {
+                let tid = tab_id.or_else(|| self.state.active_tab_id.clone());
+                if let Some(tid) = tid {
+                    if let Some(wv) = self.tab_webviews.get(&tid) {
+                        crate::capture_tab_preview_jpeg(wv, proxy.clone());
+                    }
+                }
             }
             ShellCommand::TogglePinFavoriteBook { fav_id } => {
                 if let Some(fav) = self

@@ -744,6 +744,7 @@
     $('note-form-title').value = '';
     $('note-form-tags').value = '';
     $('note-form-content').value = '';
+    if (typeof populateNoteProfileSelect === 'function') populateNoteProfileSelect(state.active_profile_id || '');
     renderNoteColorPicker();
     updateNoteFormMeta();
     $('note-form').classList.remove('hidden');
@@ -788,6 +789,7 @@
       content,
       tags,
       color: state.selectedNoteColor || '',
+      profile_id: ($('note-form-profile') && $('note-form-profile').value) || '',
     });
     state.editingNoteId = null;
     $('note-form').classList.add('hidden');
@@ -822,10 +824,12 @@
   $('btn-favbooks-view-list').onclick = () => { state.favBookView = 'list'; renderFavoriteBooks(); };
   $('btn-add-favbook').onclick = () => {
     const tab = getActiveTab();
-    const prefill = (tab && tab.url && !tab.url.startsWith('phy://'))
-      ? { title: tab.title || '', url: tab.url, favicon: tab.favicon || '' }
-      : null;
+    const hasHttp = tab && tab.url && tab.url.startsWith('http');
+    const prefill = hasHttp
+      ? { title: tab.title || '', url: tab.url, favicon: tab.favicon || '', profile_id: tab.profile_id || state.active_profile_id || '' }
+      : { profile_id: state.active_profile_id || '' };
     openFavoriteBookModal(null, prefill);
+    if (hasHttp) send({ cmd: 'capture_tab_thumbnail', tab_id: tab.id });
   };
   const closeFavBookModal = () => {
     state.editingFavBookId = null;
@@ -845,7 +849,25 @@
     if (!$('favbook-form-title').value.trim()) $('favbook-form-title').value = tab.title || '';
     $('favbook-form-url').value = tab.url;
     state.favBookPendingFavicon = tab.favicon || '';
+    if ($('favbook-form-profile')) $('favbook-form-profile').value = tab.profile_id || state.active_profile_id || '';
+    send({ cmd: 'capture_tab_thumbnail', tab_id: tab.id });
   };
+  if ($('btn-favbook-recapture')) {
+    $('btn-favbook-recapture').onclick = () => {
+      const tab = getActiveTab();
+      if (!tab || !tab.url || !tab.url.startsWith('http')) {
+        showToast('Tidak ada halaman web aktif untuk diambil preview');
+        return;
+      }
+      send({ cmd: 'capture_tab_thumbnail', tab_id: tab.id });
+      showToast('Mengambil gambar highlight...');
+    };
+  }
+  if ($('btn-favbook-clear-thumb')) {
+    $('btn-favbook-clear-thumb').onclick = () => {
+      if (typeof setFavBookModalThumb === 'function') setFavBookModalThumb('');
+    };
+  }
   $('favbook-form-save').onclick = () => {
     const title = ($('favbook-form-title').value || '').trim();
     let url = ($('favbook-form-url').value || '').trim();
@@ -878,6 +900,8 @@
       tags,
       notes,
       favicon: state.favBookPendingFavicon || '',
+      thumbnail: state.favBookPendingThumb || '',
+      profile_id: ($('favbook-form-profile') && $('favbook-form-profile').value) || '',
     });
     state.editingFavBookId = null;
     $('favbook-form').classList.add('hidden');
@@ -944,7 +968,12 @@
   };
 
   // Bookmarks / History / Settings listeners
-  $('bm-search').oninput = renderBookmarks;
+  $('bm-search').oninput = () => { state.bmPage = 1; renderBookmarks(); };
+  if ($('bm-sort')) $('bm-sort').onchange = () => { state.bmSort = $('bm-sort').value; state.bmPage = 1; renderBookmarks(); };
+  if ($('btn-bm-view-grid')) $('btn-bm-view-grid').onclick = () => { state.bmView = 'grid'; renderBookmarks(); };
+  if ($('btn-bm-view-list')) $('btn-bm-view-list').onclick = () => { state.bmView = 'list'; renderBookmarks(); };
+  if ($('bm-prev')) $('bm-prev').onclick = () => { if ((state.bmPage || 1) > 1) { state.bmPage -= 1; renderBookmarks(); $('view-bookmarks').scrollTop = 0; } };
+  if ($('bm-next')) $('bm-next').onclick = () => { state.bmPage = (state.bmPage || 1) + 1; renderBookmarks(); $('view-bookmarks').scrollTop = 0; };
   $('btn-add-bm').onclick = () => {
     const tab = getActiveTab();
     if (tab && tab.url && !tab.url.startsWith('phy://')) {
@@ -1137,6 +1166,65 @@
   }
 
   $('cmd-input').oninput = renderCmdPalette;
+
+  // Global Sidebar Web Panels listeners
+  $('btn-add-web-panel').onclick = () => openWebPanelModal(null);
+  $('wp-btn-reload').onclick = () => send({ cmd: 'reload_web_panel' });
+  $('wp-btn-open-tab').onclick = () => send({ cmd: 'open_web_panel_in_tab' });
+  $('wp-btn-close').onclick = () => send({ cmd: 'close_web_panel' });
+  $('wp-btn-edit').onclick = () => {
+    const wp = (state.web_panels || []).find((p) => p.id === state.active_web_panel_id);
+    if (wp) openWebPanelModal(wp);
+  };
+  document.querySelectorAll('[data-wp-preset]').forEach((btn) => {
+    btn.onclick = () => {
+      const [name, url, icon] = (btn.getAttribute('data-wp-preset') || '').split('|');
+      $('wpm-name').value = name || '';
+      $('wpm-url').value = url || '';
+      selectWebPanelIcon(icon || '');
+    };
+  });
+  $('wpm-save').onclick = () => {
+    const title = ($('wpm-name').value || '').trim();
+    let url = ($('wpm-url').value || '').trim();
+    const icon = ($('wpm-icon').value || '').trim();
+    if (!url) {
+      showToast('URL website wajib diisi');
+      $('wpm-url').focus();
+      return;
+    }
+    if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
+    send({ cmd: 'save_web_panel', id: state.editingWebPanelId || null, title: title || url, url, icon });
+    state.editingWebPanelId = null;
+    closeOverlay();
+    showToast('Web Panel global disimpan!');
+  };
+  $('wpm-url').onkeydown = (e) => { if (e.key === 'Enter') $('wpm-save').click(); };
+  $('wpm-delete').onclick = () => {
+    if (!state.editingWebPanelId) return;
+    send({ cmd: 'delete_web_panel', panel_id: state.editingWebPanelId });
+    state.editingWebPanelId = null;
+    closeOverlay();
+    showToast('Web Panel dihapus');
+  };
+  (() => {
+    const handle = $('wp-resize-handle');
+    const drawer = $('web-panel-drawer');
+    if (!handle || !drawer) return;
+    let dragging = false;
+    handle.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      dragging = true;
+    });
+    window.addEventListener('mousemove', (e) => {
+      if (!dragging) return;
+      const rect = drawer.getBoundingClientRect();
+      const nextW = Math.max(280, Math.min(window.innerWidth * 0.72, e.clientX - rect.left));
+      drawer.style.setProperty('--wp-width', `${Math.round(nextW)}px`);
+      scheduleViewportLayoutSync();
+    });
+    window.addEventListener('mouseup', () => { dragging = false; });
+  })();
 
   // Global keyboard shortcuts inside Shell UI
   window.addEventListener('keydown', (e) => {

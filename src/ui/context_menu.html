@@ -212,6 +212,7 @@
       allow: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="20 6 9 17 4 12"/></svg>',
       users: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/></svg>',
       download: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>',
+      globe: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>',
     };
 
     let currentPayload = null;
@@ -333,6 +334,7 @@
       if (p.page_uri && p.page_uri.startsWith('http')) {
         addItem(list, { icon: 'download', label: 'Grab Video/Media (Phy DM)', cls: 'accent', onClick: () => send({ cmd: 'action', tab_id: p.tab_id, action: 'phydm_grab_page', value: p.page_uri }) });
         addItem(list, { icon: 'star', label: 'Simpan ke Favorite Book', onClick: () => send({ cmd: 'action', tab_id: p.tab_id, action: 'save_favorite_book', value: p.page_uri }) });
+        addItem(list, { icon: 'globe', label: 'Pindah ke Web Global (Bawa Login)', onClick: () => send({ cmd: 'action', tab_id: p.tab_id, action: 'move_to_web_panel', value: p.page_uri }) });
       }
       if (p.page_uri) {
         addItem(list, { icon: 'copy', label: 'Salin URL Halaman', onClick: () => send({ cmd: 'action', tab_id: p.tab_id, action: 'copy_text', value: p.page_uri }) });

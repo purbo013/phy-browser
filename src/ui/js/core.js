@@ -7,6 +7,8 @@
     history: [],
     notes: [],
     favorite_books: [],
+    web_panels: [],
+    active_web_panel_id: null,
     passwords: [],
     extensions: [],
     blocker: {
@@ -55,6 +57,7 @@
     editingBookmarkId: null,
     editingNoteId: null,
     editingFavBookId: null,
+    editingWebPanelId: null,
     ctxBookmark: null,
     lan: {
       device_name: '',
@@ -199,6 +202,7 @@
     'delete-profile-modal',
     'switch-profile-modal',
     'vault-unlock-modal',
+    'web-panel-modal',
   ]);
 
   function isContentVisible() {
@@ -243,6 +247,16 @@
         pushRoundedCutout(mEl.querySelector('.modal-card, .palette-card'));
       }
     }
+    let panel_rect = null;
+    const wpDrawer = $('web-panel-drawer');
+    const wpVp = $('web-panel-viewport');
+    const showPanel = state.active_web_panel_id && wpDrawer && !wpDrawer.classList.contains('hidden') && wpVp && (!state.overlay || state.overlay === 'blocker' || MODAL_OVERLAYS.has(state.overlay));
+    if (showPanel) {
+      const pr = wpVp.getBoundingClientRect();
+      if (pr.width > 1 && pr.height > 1) {
+        panel_rect = { x: pr.left, y: pr.top, width: pr.width, height: pr.height, sharp: true };
+      }
+    }
     const payload = {
       cmd: 'update_layout',
       x: rect.left,
@@ -252,6 +266,7 @@
       vw,
       vh,
       cutouts,
+      panel_rect,
       content_visible: isContentVisible(),
     };
     const key = JSON.stringify(payload);
@@ -344,6 +359,7 @@
     $('region-select').classList.toggle('spoofed', activeRegion !== 'auto');
 
     renderProfiles();
+    if (typeof renderWebPanels === 'function') renderWebPanels();
     renderSidebar(prof, tab);
     if (isHorizontal) renderHorizontalTabbar(prof, tab);
     if (showBmBar) renderBookmarksBar(prof);

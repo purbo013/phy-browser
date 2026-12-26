@@ -28,9 +28,12 @@ impl BrowserApp {
                 let mut profile_id_for_hist = None;
                 let mut changed = false;
 
+                let mut updated_title = None;
+                let mut updated_favicon = None;
                 if let Some(tab) = self.state.tabs.iter_mut().find(|t| t.id == tab_id) {
-                    if !title.is_empty() && tab.title != title {
+                    if tab.custom_title.is_none() && !title.is_empty() && tab.title != title {
                         tab.title = title.to_string();
+                        updated_title = Some(tab.title.clone());
                         changed = true;
                     }
                     if !url.is_empty() && tab.url != url {
@@ -40,6 +43,7 @@ impl BrowserApp {
                     }
                     if !favicon.is_empty() && tab.favicon != favicon {
                         tab.favicon = favicon.to_string();
+                        updated_favicon = Some(tab.favicon.clone());
                         changed = true;
                     }
                     tab.is_loading = false;
@@ -51,10 +55,18 @@ impl BrowserApp {
                         self.push_state(shell_wv);
                         return;
                     }
-                    changed = true;
-                }
-                if changed {
-                    self.push_state(shell_wv);
+                    self.push_tabs_state(shell_wv);
+                } else if changed {
+                    self.mark_dirty();
+                    self.push_event(
+                        shell_wv,
+                        json!({
+                            "type": "tab_meta_update",
+                            "tab_id": tab_id,
+                            "title": updated_title,
+                            "favicon": updated_favicon,
+                        }),
+                    );
                 }
             }
             "password_capture" => {
@@ -100,16 +112,16 @@ impl BrowserApp {
                 match action {
                     "new_tab" => {
                         let _ = self.create_tab(window, proxy, None, None, None, None);
-                        self.push_state(shell_wv);
+                        self.push_tabs_state(shell_wv);
                     }
                     "new_isolated_tab" => {
                         let _ = self.create_tab(window, proxy, None, None, Some(true), None);
-                        self.push_state(shell_wv);
+                        self.push_tabs_state(shell_wv);
                     }
                     "close_tab" => {
                         if let Some(aid) = self.state.active_tab_id.clone() {
                             self.close_tab(window, proxy, &aid);
-                            self.push_state(shell_wv);
+                            self.push_tabs_state(shell_wv);
                         }
                     }
                     other => {
@@ -136,7 +148,7 @@ impl BrowserApp {
                         .map(|t| (Some(t.profile_id.clone()), Some(t.session_id.clone())))
                         .unwrap_or((None, None));
                     let _ = self.create_tab(window, proxy, pid, Some(url), None, sid);
-                    self.push_state(shell_wv);
+                    self.push_tabs_state(shell_wv);
                 }
             }
             "phy_dm_rpc" => {

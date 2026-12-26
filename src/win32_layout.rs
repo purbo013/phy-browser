@@ -261,6 +261,7 @@ mod tests {
             vw: 1340.0,
             vh: 840.0,
             cutouts: Vec::new(),
+            panel_rect: None,
             content_visible: true,
         };
         assert_eq!(compute_content_physical_bounds(&layout, 0, 0, 1.25, false), None);
@@ -276,6 +277,7 @@ mod tests {
             vw: 1536.0,
             vh: 793.6,
             cutouts: Vec::new(),
+            panel_rect: None,
             content_visible: true,
         };
         let (x, y, w, h) =
@@ -297,6 +299,7 @@ mod tests {
             vw: 1097.14,
             vh: 582.86,
             cutouts: Vec::new(),
+            panel_rect: None,
             content_visible: true,
         };
         let (x, y, w, h) =
@@ -316,6 +319,7 @@ mod tests {
             vw: 1340.0,
             vh: 840.0,
             cutouts: Vec::new(),
+            panel_rect: None,
             content_visible: true,
         };
         let (x, y, w, h) =

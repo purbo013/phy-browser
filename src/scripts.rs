@@ -185,7 +185,7 @@ pub fn tab_init_script(
     applyModernScrollbar();
   }});
   window.addEventListener('load', () => reportMeta(true));
-  setInterval(() => reportMeta(false), 1800);
+  setInterval(() => {{ if (!document.hidden) reportMeta(false); }}, 2500);
 
   // ---- Password Capture (Chrome-style Save Password detection) ----
   let lastCapturedKey = '';
@@ -486,11 +486,11 @@ pub fn tab_init_script(
         const obsRoot = document.body || document.documentElement;
         if (!__phyAdObserver && obsRoot) {{
           __phyAdObserver = new MutationObserver(() => {{
-            if (__phyAdSweepTimer) return;
+            if (document.hidden || __phyAdSweepTimer) return;
             __phyAdSweepTimer = setTimeout(() => {{
               __phyAdSweepTimer = 0;
-              sweepDynamicAds();
-            }}, 300);
+              if (!document.hidden) sweepDynamicAds();
+            }}, 400);
           }});
           __phyAdObserver.observe(obsRoot, {{ childList: true, subtree: true }});
         }}

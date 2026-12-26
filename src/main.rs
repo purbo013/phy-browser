@@ -91,6 +91,26 @@ pub(crate) enum UserEvent {
         req_id: String,
         response_json: String,
     },
+    MigratePanelCookies {
+        panel_id: String,
+        url: String,
+        cookies: Vec<MigratedCookie>,
+    },
+    FavBookThumbCaptured {
+        data_url: String,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct MigratedCookie {
+    name: String,
+    value: String,
+    domain: String,
+    path: String,
+    expires: f64,
+    is_http_only: bool,
+    is_secure: bool,
+    same_site: i32,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -132,6 +152,8 @@ struct BrowserApp {
     pip_playing_tabs: HashSet<String>,
     pip_active_tabs: HashSet<String>,
     auto_pip_tabs: HashSet<String>,
+    active_web_panel_id: Option<String>,
+    panel_webviews: HashMap<String, WebView>,
 }
 
 impl BrowserApp {
@@ -172,6 +194,7 @@ impl BrowserApp {
                 vw: 0.0,
                 vh: 0.0,
                 cutouts: Vec::new(),
+                panel_rect: None,
                 content_visible: false,
             },
             layout_pending_resize: false,
@@ -190,6 +213,8 @@ impl BrowserApp {
             pip_playing_tabs: HashSet::new(),
             pip_active_tabs: HashSet::new(),
             auto_pip_tabs: HashSet::new(),
+            active_web_panel_id: None,
+            panel_webviews: HashMap::new(),
         }
     }
 
@@ -436,6 +461,8 @@ impl BrowserApp {
             "history": self.state.history,
             "notes": self.state.notes,
             "favorite_books": self.state.favorite_books,
+            "web_panels": self.state.web_panels,
+            "active_web_panel_id": self.active_web_panel_id,
             "passwords": self.passwords,
             "settings": self.state.settings,
             "pending_password": self.pending_password,
@@ -857,6 +884,65 @@ impl BrowserApp {
         }
     }
 
+    fn panel_physical_bounds(&self, window: &Window) -> Option<(i32, i32, i32, i32)> {
+        let pr = self.layout.panel_rect.as_ref()?;
+        if pr.width <= 1.0 || pr.height <= 1.0 {
+            return None;
+        }
+        let (cw, ch) = window_client_physical_size(window);
+        if cw == 0 || ch == 0 {
+            return None;
+        }
+        let vw = self.layout.vw.max(1.0);
+        let vh = self.layout.vh.max(1.0);
+        let sx = cw as f64 / vw;
+        let sy = ch as f64 / vh;
+        let x = (pr.x * sx).round() as i32;
+        let y = (pr.y * sy).round() as i32;
+        let w = (pr.width * sx).round().max(1.0) as i32;
+        let h = (pr.height * sy).round().max(1.0) as i32;
+        Some((x, y, w, h))
+    }
+
+    pub(crate) fn ensure_panel_webview(&mut self, window: &Window, panel_id: &str) {
+        if self.panel_webviews.contains_key(panel_id) {
+            return;
+        }
+        let Some(panel) = self.state.web_panels.iter().find(|p| p.id == panel_id).cloned() else {
+            return;
+        };
+        let session_key = "global_panels".to_string();
+        let session_dir = self.storage.session_data_dir(&session_key);
+        let effective_proxy = self.effective_proxy_server();
+        let rect = self.content_rect(window);
+        let web_context = self
+            .web_contexts
+            .entry(session_key)
+            .or_insert_with(|| WebContext::new(Some(session_dir)));
+
+        let mut browser_args = String::from(
+            "--disable-gpu-shader-disk-cache --disk-cache-size=33554432 --media-cache-size=16777216 --renderer-process-limit=4",
+        );
+        if let Some(ref proxy_val) = effective_proxy {
+            browser_args.push_str(&format!(" --proxy-server={proxy_val}"));
+        }
+        let builder = WebViewBuilder::with_web_context(web_context)
+            .with_bounds(rect)
+            .with_visible(false)
+            .with_url(&panel.url)
+            .with_devtools(true)
+            .with_additional_browser_args(&browser_args);
+
+        if let Ok(wv) = builder.build_as_child(window) {
+            ensure_clipsiblings(&wv);
+            if let Some((x, y, w, h)) = self.panel_physical_bounds(window) {
+                apply_webview_physical_bounds(&wv, x, y, w, h, None);
+            }
+            adblock::attach_webview_adblocker(&wv);
+            self.panel_webviews.insert(panel.id, wv);
+        }
+    }
+
     fn sync_webview_visibility_and_bounds(&mut self, window: &Window, proxy: &EventLoopProxy<UserEvent>) {
         let active_id = self.state.active_tab_id.clone();
 
@@ -892,6 +978,27 @@ impl BrowserApp {
                 if !self.pip_active_tabs.contains(tid) && !self.pip_playing_tabs.contains(tid) {
                     let _ = wv.set_memory_usage_level(MemoryUsageLevel::Low);
                 }
+            }
+        }
+
+        if let Some(ref pid) = self.active_web_panel_id.clone() {
+            if self.panel_physical_bounds(window).is_some() {
+                self.ensure_panel_webview(window, pid);
+            }
+        }
+        let panel_bounds = self.panel_physical_bounds(window);
+        let active_panel = self.active_web_panel_id.clone();
+        for (pid, wv) in &self.panel_webviews {
+            let show = Some(pid.as_str()) == active_panel.as_deref() && panel_bounds.is_some();
+            if show {
+                let _ = wv.set_memory_usage_level(MemoryUsageLevel::Normal);
+                let _ = wv.set_visible(true);
+                if let Some((x, y, w, h)) = panel_bounds {
+                    let hwnd_top = windows::Win32::UI::WindowsAndMessaging::HWND_TOP;
+                    apply_webview_physical_bounds(wv, x, y, w, h, Some(hwnd_top));
+                }
+            } else {
+                let _ = wv.set_visible(false);
             }
         }
     }
@@ -1366,6 +1473,8 @@ fn main() -> wry::Result<()> {
                 Event::UserEvent(UserEvent::HideFloatingPanel { .. }) => "HideFloatingPanel".to_string(),
                 Event::UserEvent(UserEvent::UpdateFloatingPanel { .. }) => "UpdateFloatingPanel".to_string(),
                 Event::UserEvent(UserEvent::CtxIpc(_)) => "CtxIpc".to_string(),
+                Event::UserEvent(UserEvent::MigratePanelCookies { .. }) => "MigratePanelCookies".to_string(),
+                Event::UserEvent(UserEvent::FavBookThumbCaptured { .. }) => "FavBookThumbCaptured".to_string(),
                 Event::NewEvents(StartCause::ResumeTimeReached { .. }) => "TimerTick".to_string(),
                 Event::WindowEvent { event: we, .. } => format!("WindowEvent:{we:?}"),
                 Event::MainEventsCleared => "MainEventsCleared".to_string(),
@@ -1407,9 +1516,16 @@ fn main() -> wry::Result<()> {
                 UserEvent::TabTitleChanged { tab_id, title } => {
                     if let Some(tab) = app.state.tabs.iter_mut().find(|t| t.id == tab_id) {
                         if tab.custom_title.is_none() && !title.is_empty() && tab.title != title {
-                            tab.title = title;
+                            tab.title = title.clone();
                             app.mark_dirty();
-                            app.push_tabs_state(&shell_wv);
+                            app.push_event(
+                                &shell_wv,
+                                json!({
+                                    "type": "tab_title_update",
+                                    "tab_id": tab_id,
+                                    "title": title,
+                                }),
+                            );
                         }
                     }
                 }
@@ -1470,15 +1586,65 @@ fn main() -> wry::Result<()> {
                             let tab_meta = app.state.tabs.iter().find(|t| t.id == tab_id);
                             let title = tab_meta.map(|t| t.title.clone()).unwrap_or_default();
                             let favicon = tab_meta.map(|t| t.favicon.clone()).unwrap_or_default();
+                            let profile_id = tab_meta
+                                .map(|t| t.profile_id.clone())
+                                .filter(|p| !p.is_empty())
+                                .unwrap_or_else(|| app.state.active_profile_id.clone());
+                            if let Some(wv) = app.tab_webviews.get(&tab_id) {
+                                capture_tab_preview_jpeg(wv, proxy.clone());
+                            }
                             app.push_event(
                                 &shell_wv,
                                 json!({
                                     "type": "open_save_fav_book",
                                     "title": title,
                                     "url": value,
-                                    "favicon": favicon
+                                    "favicon": favicon,
+                                    "profile_id": profile_id
                                 }),
                             );
+                        }
+                        "move_to_web_panel" => {
+                            let target_url = value.trim().to_string();
+                            if target_url.starts_with("http") {
+                                let tab_meta = app.state.tabs.iter().find(|t| t.id == tab_id);
+                                let raw_title = tab_meta
+                                    .map(|t| t.title.trim().to_string())
+                                    .filter(|t| !t.is_empty())
+                                    .unwrap_or_else(|| {
+                                        url::Url::parse(&target_url)
+                                            .ok()
+                                            .and_then(|u| u.host_str().map(str::to_string))
+                                            .unwrap_or_else(|| "Web Panel".to_string())
+                                    });
+                                let panel_id = if let Some(existing) = app
+                                    .state
+                                    .web_panels
+                                    .iter_mut()
+                                    .find(|p| p.url.trim_end_matches('/') == target_url.trim_end_matches('/'))
+                                {
+                                    existing.title = raw_title;
+                                    existing.id.clone()
+                                } else {
+                                    let new_id = Uuid::new_v4().to_string();
+                                    app.state.web_panels.push(crate::models::GlobalWebPanel {
+                                        id: new_id.clone(),
+                                        title: raw_title,
+                                        url: target_url.clone(),
+                                        icon: String::new(),
+                                    });
+                                    new_id
+                                };
+                                app.active_web_panel_id = Some(panel_id.clone());
+                                app.save_all();
+                                app.push_state(&shell_wv);
+                                app.ensure_panel_webview(&window, &panel_id);
+                                app.sync_webview_visibility_and_bounds(&window, &proxy);
+
+                                if let Some(src_wv) = app.tab_webviews.get(&tab_id) {
+                                    copy_cookies_for_panel(src_wv, panel_id, target_url, proxy.clone());
+                                }
+                            }
                         }
                         "copy_image" => {
                             if let Some(wv) = app.tab_webviews.get(&tab_id) {
@@ -1923,6 +2089,32 @@ fn main() -> wry::Result<()> {
                 UserEvent::UpdateFloatingPanel { kind, payload } => {
                     float_host.update_live_payload(&kind, payload);
                 }
+                UserEvent::MigratePanelCookies {
+                    panel_id,
+                    url,
+                    cookies,
+                } => {
+                    app.ensure_panel_webview(&window, &panel_id);
+                    if let Some(panel_wv) = app.panel_webviews.get(&panel_id) {
+                        let applied = apply_cookies_to_webview(panel_wv, &cookies);
+                        let _ = panel_wv.load_url(&url);
+                        let msg = if applied > 0 {
+                            format!("✅ Dipindahkan ke Web Global ({applied} cookie login dibawa)")
+                        } else {
+                            "✅ Dipindahkan ke Web Global".to_string()
+                        };
+                        app.push_event(&shell_wv, json!({ "type": "toast", "message": msg }));
+                    }
+                }
+                UserEvent::FavBookThumbCaptured { data_url } => {
+                    app.push_event(
+                        &shell_wv,
+                        json!({
+                            "type": "favbook_thumb_captured",
+                            "data_url": data_url
+                        }),
+                    );
+                }
                 UserEvent::FloatIpc(raw) => {
                     if let Ok(val) = serde_json::from_str::<Value>(&raw) {
                         let cmd = val.get("cmd").and_then(|v| v.as_str()).unwrap_or("");
@@ -2154,6 +2346,174 @@ fn webview_go_back(wv: &WebView) -> bool {
             return false;
         };
         core.GoBack().is_ok()
+    }
+}
+
+fn copy_cookies_for_panel(
+    src_wv: &WebView,
+    panel_id: String,
+    target_url: String,
+    proxy: EventLoopProxy<UserEvent>,
+) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2_2, COREWEBVIEW2_COOKIE_SAME_SITE_KIND,
+    };
+    use webview2_com::{take_pwstr, GetCookiesCompletedHandler};
+    use windows::core::{Interface, HSTRING, PWSTR};
+    use windows::Win32::Foundation::BOOL;
+
+    unsafe {
+        let Ok(core) = src_wv.controller().CoreWebView2() else {
+            return;
+        };
+        let Ok(core2) = core.cast::<ICoreWebView2_2>() else {
+            return;
+        };
+        let Ok(cm) = core2.CookieManager() else {
+            return;
+        };
+        let url_for_cb = target_url.clone();
+        let handler = GetCookiesCompletedHandler::create(Box::new(move |err, list| {
+            let mut cookies = Vec::new();
+            if err.is_ok() {
+                if let Some(list) = list {
+                    let mut count = 0u32;
+                    if list.Count(&mut count).is_ok() {
+                        for i in 0..count {
+                            if let Ok(c) = list.GetValueAtIndex(i) {
+                                let mut name_p = PWSTR::null();
+                                let mut val_p = PWSTR::null();
+                                let mut dom_p = PWSTR::null();
+                                let mut path_p = PWSTR::null();
+                                let _ = c.Name(&mut name_p);
+                                let _ = c.Value(&mut val_p);
+                                let _ = c.Domain(&mut dom_p);
+                                let _ = c.Path(&mut path_p);
+                                let name = take_pwstr(name_p);
+                                let value = take_pwstr(val_p);
+                                let domain = take_pwstr(dom_p);
+                                let path = take_pwstr(path_p);
+                                let mut expires = -1.0f64;
+                                let _ = c.Expires(&mut expires);
+                                let mut http_only = BOOL(0);
+                                let _ = c.IsHttpOnly(&mut http_only);
+                                let mut secure = BOOL(0);
+                                let _ = c.IsSecure(&mut secure);
+                                let mut same_site = COREWEBVIEW2_COOKIE_SAME_SITE_KIND(0);
+                                let _ = c.SameSite(&mut same_site);
+                                cookies.push(MigratedCookie {
+                                    name,
+                                    value,
+                                    domain,
+                                    path,
+                                    expires,
+                                    is_http_only: http_only.as_bool(),
+                                    is_secure: secure.as_bool(),
+                                    same_site: same_site.0,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+            let _ = proxy.send_event(UserEvent::MigratePanelCookies {
+                panel_id,
+                url: url_for_cb,
+                cookies,
+            });
+            Ok(())
+        }));
+        let _ = cm.GetCookies(&HSTRING::from(target_url), &handler);
+    }
+}
+
+fn apply_cookies_to_webview(dst_wv: &WebView, cookies: &[MigratedCookie]) -> usize {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2_2, COREWEBVIEW2_COOKIE_SAME_SITE_KIND,
+    };
+    use windows::core::{Interface, HSTRING};
+    use windows::Win32::Foundation::BOOL;
+
+    let mut applied = 0usize;
+    unsafe {
+        let Ok(core) = dst_wv.controller().CoreWebView2() else {
+            return 0;
+        };
+        let Ok(core2) = core.cast::<ICoreWebView2_2>() else {
+            return 0;
+        };
+        let Ok(cm) = core2.CookieManager() else {
+            return 0;
+        };
+        for c in cookies {
+            if let Ok(cookie) = cm.CreateCookie(
+                &HSTRING::from(&c.name),
+                &HSTRING::from(&c.value),
+                &HSTRING::from(&c.domain),
+                &HSTRING::from(&c.path),
+            ) {
+                if c.expires > 0.0 {
+                    let _ = cookie.SetExpires(c.expires);
+                }
+                let _ = cookie.SetIsHttpOnly(BOOL::from(c.is_http_only));
+                let _ = cookie.SetIsSecure(BOOL::from(c.is_secure));
+                let _ = cookie.SetSameSite(COREWEBVIEW2_COOKIE_SAME_SITE_KIND(c.same_site));
+                if cm.AddOrUpdateCookie(&cookie).is_ok() {
+                    applied += 1;
+                }
+            }
+        }
+    }
+    applied
+}
+
+pub(crate) fn capture_tab_preview_jpeg(wv: &WebView, proxy: EventLoopProxy<UserEvent>) {
+    use base64::Engine;
+    use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_JPEG;
+    use webview2_com::CapturePreviewCompletedHandler;
+    use windows::Win32::System::Com::STREAM_SEEK_SET;
+    use windows::Win32::UI::Shell::SHCreateMemStream;
+
+    unsafe {
+        let Ok(core) = wv.controller().CoreWebView2() else {
+            return;
+        };
+        let Some(stream) = SHCreateMemStream(None) else {
+            return;
+        };
+        let stream_clone = stream.clone();
+        let handler = CapturePreviewCompletedHandler::create(Box::new(move |err| {
+            if err.is_ok() && stream_clone.Seek(0, STREAM_SEEK_SET, None).is_ok() {
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 16384];
+                loop {
+                    let mut read_bytes = 0u32;
+                    let hr = stream_clone.Read(
+                        chunk.as_mut_ptr() as *mut core::ffi::c_void,
+                        chunk.len() as u32,
+                        Some(&mut read_bytes),
+                    );
+                    if hr.is_err() || read_bytes == 0 {
+                        break;
+                    }
+                    buf.extend_from_slice(&chunk[..read_bytes as usize]);
+                    if buf.len() > 4 * 1024 * 1024 {
+                        break;
+                    }
+                }
+                if !buf.is_empty() {
+                    let b64 = base64::engine::general_purpose::STANDARD.encode(&buf);
+                    let data_url = format!("data:image/jpeg;base64,{b64}");
+                    let _ = proxy.send_event(UserEvent::FavBookThumbCaptured { data_url });
+                }
+            }
+            Ok(())
+        }));
+        let _ = core.CapturePreview(
+            COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_JPEG,
+            &stream,
+            &handler,
+        );
     }
 }
 

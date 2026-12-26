@@ -246,6 +246,8 @@ pub struct GlobalNote {
     #[serde(default)]
     pub color: String,
     #[serde(default)]
+    pub profile_id: String,
+    #[serde(default)]
     pub pinned: bool,
     #[serde(default)]
     pub created_at: String,
@@ -266,10 +268,23 @@ pub struct FavoriteBook {
     #[serde(default)]
     pub favicon: String,
     #[serde(default)]
+    pub thumbnail: String,
+    #[serde(default)]
+    pub profile_id: String,
+    #[serde(default)]
     pub pinned: bool,
     #[serde(default)]
     pub created_at: String,
     pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GlobalWebPanel {
+    pub id: String,
+    pub title: String,
+    pub url: String,
+    #[serde(default)]
+    pub icon: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -290,6 +305,8 @@ pub struct PersistedState {
     pub notes: Vec<GlobalNote>,
     #[serde(default)]
     pub favorite_books: Vec<FavoriteBook>,
+    #[serde(default)]
+    pub web_panels: Vec<GlobalWebPanel>,
     #[serde(default)]
     pub settings: BrowserSettings,
 }
@@ -326,6 +343,8 @@ pub struct ViewportLayout {
     pub vh: f64,
     #[serde(default)]
     pub cutouts: Vec<LayoutCutout>,
+    #[serde(default)]
+    pub panel_rect: Option<LayoutCutout>,
     pub content_visible: bool,
 }
 
@@ -344,6 +363,8 @@ pub enum ShellCommand {
         vh: f64,
         #[serde(default)]
         cutouts: Vec<LayoutCutout>,
+        #[serde(default)]
+        panel_rect: Option<LayoutCutout>,
         content_visible: bool,
     },
     // Profiles
@@ -469,6 +490,8 @@ pub enum ShellCommand {
         tags: Vec<String>,
         #[serde(default)]
         color: String,
+        #[serde(default)]
+        profile_id: String,
         pinned: Option<bool>,
     },
     DeleteNote {
@@ -489,10 +512,17 @@ pub enum ShellCommand {
         notes: String,
         #[serde(default)]
         favicon: String,
+        #[serde(default)]
+        thumbnail: String,
+        #[serde(default)]
+        profile_id: String,
         pinned: Option<bool>,
     },
     DeleteFavoriteBook {
         fav_id: String,
+    },
+    CaptureTabThumbnail {
+        tab_id: Option<String>,
     },
     TogglePinFavoriteBook {
         fav_id: String,
@@ -652,6 +682,22 @@ pub enum ShellCommand {
     SetContentBlur {
         blurred: bool,
     },
+    SaveWebPanel {
+        id: Option<String>,
+        title: String,
+        url: String,
+        #[serde(default)]
+        icon: String,
+    },
+    DeleteWebPanel {
+        panel_id: String,
+    },
+    OpenWebPanel {
+        panel_id: String,
+    },
+    CloseWebPanel,
+    ReloadWebPanel,
+    OpenWebPanelInTab,
     ShowFloatingPanel {
         kind: String,
         x: f64,

@@ -274,7 +274,12 @@ pub fn show_native_profile_menu(hwnd_raw: isize, can_delete: bool) -> u32 {
     }
 }
 
-pub fn show_native_tab_menu(hwnd_raw: isize, is_pinned: bool, can_sleep: bool) -> u32 {
+pub fn show_native_tab_menu(
+    hwnd_raw: isize,
+    is_pinned: bool,
+    can_sleep: bool,
+    can_move_global: bool,
+) -> u32 {
     use windows::core::w;
     use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -300,6 +305,12 @@ pub fn show_native_tab_menu(hwnd_raw: isize, is_pinned: bool, can_sleep: bool) -
             MF_STRING | MF_GRAYED
         };
         let _ = AppendMenuW(hmenu, sleep_flags, 2, w!("Tidurkan Tab (Hemat RAM)"));
+        let move_flags = if can_move_global {
+            MF_STRING
+        } else {
+            MF_STRING | MF_GRAYED
+        };
+        let _ = AppendMenuW(hmenu, move_flags, 7, w!("🌐 Pindah ke Web Global (Bawa Login)"));
         let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
         let _ = AppendMenuW(hmenu, MF_STRING, 4, w!("Blokir Domain Tab Ini"));
         let _ = AppendMenuW(hmenu, MF_STRING, 5, w!("Blokir Halaman Tab Ini (URL)"));
