@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashSet, VecDeque};
 use std::mem::size_of;
 
 use windows::Win32::Foundation::CloseHandle;
@@ -28,8 +28,10 @@ fn process_private_bytes(pid: u32) -> u64 {
         else {
             return 0;
         };
-        let mut pmc_ex = PROCESS_MEMORY_COUNTERS_EX::default();
-        pmc_ex.cb = size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+        let mut pmc_ex = PROCESS_MEMORY_COUNTERS_EX {
+            cb: size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
+            ..Default::default()
+        };
         let ok = GetProcessMemoryInfo(
             handle,
             (&mut pmc_ex as *mut PROCESS_MEMORY_COUNTERS_EX).cast::<PROCESS_MEMORY_COUNTERS>(),
@@ -49,18 +51,17 @@ fn process_private_bytes(pid: u32) -> u64 {
 /// descendant child processes (WebView2 renderer, GPU, network, etc.).
 pub fn measure_browser_ram() -> RamStats {
     let root_pid = std::process::id();
-    let mut children_map: HashMap<u32, Vec<u32>> = HashMap::new();
+    let mut edges: Vec<(u32, u32)> = Vec::with_capacity(256);
 
     unsafe {
         if let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) {
-            let mut entry = PROCESSENTRY32W::default();
-            entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+            let mut entry = PROCESSENTRY32W {
+                dwSize: size_of::<PROCESSENTRY32W>() as u32,
+                ..Default::default()
+            };
             if Process32FirstW(snap, &mut entry).is_ok() {
                 loop {
-                    children_map
-                        .entry(entry.th32ParentProcessID)
-                        .or_default()
-                        .push(entry.th32ProcessID);
+                    edges.push((entry.th32ParentProcessID, entry.th32ProcessID));
                     if Process32NextW(snap, &mut entry).is_err() {
                         break;
                     }
@@ -70,17 +71,21 @@ pub fn measure_browser_ram() -> RamStats {
         }
     }
 
-    let mut visited = HashSet::new();
-    let mut queue = VecDeque::new();
+    edges.sort_unstable_by_key(|&(ppid, _)| ppid);
+
+    let mut visited = HashSet::with_capacity(32);
+    let mut queue = VecDeque::with_capacity(32);
     visited.insert(root_pid);
     queue.push_back(root_pid);
 
     while let Some(pid) = queue.pop_front() {
-        if let Some(kids) = children_map.get(&pid) {
-            for &kid in kids {
-                if visited.insert(kid) {
-                    queue.push_back(kid);
-                }
+        let start = edges.partition_point(|&(ppid, _)| ppid < pid);
+        for &(ppid, kid) in &edges[start..] {
+            if ppid != pid {
+                break;
+            }
+            if visited.insert(kid) {
+                queue.push_back(kid);
             }
         }
     }

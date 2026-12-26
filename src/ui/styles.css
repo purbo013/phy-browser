@@ -475,10 +475,19 @@ html, body {
 }
 .nav-group, .tools-group { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
 .nav-btn {
+  position: relative;
   height: 30px; min-width: 30px; padding: 0 6px; border-radius: 8px;
   border: none; background: transparent; color: var(--text-secondary);
   display: flex; align-items: center; justify-content: center;
   cursor: pointer; font-size: 13px; font-weight: 600; transition: all .14s ease;
+}
+.nav-badge {
+  position: absolute; top: 1px; right: 1px;
+  min-width: 14px; height: 14px; padding: 0 3px;
+  border-radius: 999px; background: var(--danger); color: #fff;
+  font-size: 9px; font-weight: 800; line-height: 14px; text-align: center;
+  border: 1.5px solid var(--bg-topbar); pointer-events: none;
+  font-variant-numeric: tabular-nums;
 }
 .nav-btn svg { width: 15px; height: 15px; display: block; }
 .nav-btn:hover { background: var(--bg-surface-hover); color: var(--text-primary); }

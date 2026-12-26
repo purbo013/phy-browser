@@ -765,7 +765,7 @@ impl BrowserApp {
                             updated_at: now,
                         },
                     );
-                    self.state.notes.sort_by(|a, b| b.pinned.cmp(&a.pinned));
+                    self.state.notes.sort_by_key(|a| std::cmp::Reverse(a.pinned));
                 }
                 self.save_all();
                 self.push_state(shell_wv);
@@ -779,7 +779,7 @@ impl BrowserApp {
                 if let Some(note) = self.state.notes.iter_mut().find(|n| n.id == note_id) {
                     note.pinned = !note.pinned;
                 }
-                self.state.notes.sort_by(|a, b| b.pinned.cmp(&a.pinned));
+                self.state.notes.sort_by_key(|a| std::cmp::Reverse(a.pinned));
                 self.save_all();
                 self.push_state(shell_wv);
             }

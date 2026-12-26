@@ -40,9 +40,9 @@ struct CachedAdapter {
     ipv4: Ipv4Addr,
 }
 
+type DohCacheMap = HashMap<(String, String), (Instant, Vec<Ipv4Addr>)>;
 static ADAPTER_CACHE: Mutex<Option<CachedAdapter>> = Mutex::new(None);
-static DOH_CACHE: OnceLock<Mutex<HashMap<(String, String), (Instant, Vec<Ipv4Addr>)>>> =
-    OnceLock::new();
+static DOH_CACHE: OnceLock<Mutex<DohCacheMap>> = OnceLock::new();
 
 fn doh_server_ip(provider: &str) -> Option<&'static str> {
     match provider.trim() {
@@ -508,7 +508,7 @@ fn handle_client(mut stream: TcpStream, adapter_name: Arc<RwLock<String>>, dns_p
     if reader.read_line(&mut request_line).unwrap_or(0) == 0 {
         return;
     }
-    let parts: Vec<&str> = request_line.trim_end().split_whitespace().collect();
+    let parts: Vec<&str> = request_line.split_whitespace().collect();
     if parts.len() < 3 {
         return;
     }
@@ -566,8 +566,9 @@ fn handle_client(mut stream: TcpStream, adapter_name: Arc<RwLock<String>>, dns_p
             let host_hdr = headers
                 .iter()
                 .find_map(|h| {
-                    let lower = h.to_lowercase();
-                    lower.strip_prefix("host:").map(|_| h[5..].trim().to_string())
+                    h.get(..5)
+                        .is_some_and(|p| p.eq_ignore_ascii_case("host:"))
+                        .then(|| h[5..].trim().to_string())
                 })
                 .unwrap_or_default();
             if host_hdr.is_empty() {
@@ -585,7 +586,7 @@ fn handle_client(mut stream: TcpStream, adapter_name: Arc<RwLock<String>>, dns_p
             Ok(mut remote) => {
                 let mut req_buf = format!("{method} {path} {version}\r\n");
                 for h in &headers {
-                    if !h.to_lowercase().starts_with("proxy-connection:") {
+                    if !h.get(..17).is_some_and(|p| p.eq_ignore_ascii_case("proxy-connection:")) {
                         req_buf.push_str(h);
                     }
                 }
@@ -647,12 +648,10 @@ fn start_proxy_with_dns(
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
     thread::spawn(move || {
-        for conn in listener.incoming() {
-            if let Ok(stream) = conn {
-                let adapter_ref = Arc::clone(&adapter_name);
-                let dns_ref = dns_provider.clone();
-                thread::spawn(move || handle_client(stream, adapter_ref, dns_ref));
-            }
+        for stream in listener.incoming().flatten() {
+            let adapter_ref = Arc::clone(&adapter_name);
+            let dns_ref = dns_provider.clone();
+            thread::spawn(move || handle_client(stream, adapter_ref, dns_ref));
         }
     });
     Ok(port)

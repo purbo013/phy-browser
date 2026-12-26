@@ -89,9 +89,6 @@
         el.classList.remove('hidden');
       }
     } catch (_) {}
-  });
-
-  window.addEventListener('error', (e) => {
     send({
       cmd: 'log_js_error',
       message: e.message || String(e),

@@ -351,7 +351,7 @@ pub fn tab_init_script(
         }});
         const labelRx = /^(advertising|advertisement|sponsored|ads by\b|remove ads|iklan)$/i;
         document.querySelectorAll('span, p, small, div, a').forEach((el) => {{
-          if (el.children.length > 1) return;
+          if (el.childElementCount > 1) return;
           const txt = (el.textContent || '').trim();
           if (txt.length < 3 || txt.length > 26 || !labelRx.test(txt)) return;
           let target = el.parentElement;
@@ -679,11 +679,16 @@ pub fn tab_init_script(
   document.addEventListener('enterpictureinpicture', () => reportVideoState(), true);
   document.addEventListener('leavepictureinpicture', () => reportVideoState(), true);
 
+  let __phyPipLastScan = 0;
   document.addEventListener('mousemove', (e) => {{
     const t = e.target;
     if (t === __phyPipBtn) return;
     let vid = (t && t.tagName === 'VIDEO') ? t : null;
     if (!vid) {{
+      const now = performance.now();
+      if (now - __phyPipLastScan < 80) return;
+      __phyPipLastScan = now;
+      if (!document.getElementsByTagName('video').length && !document.getElementsByTagName('iframe').length) return;
       const vids = collectVideos();
       for (const v of vids) {{
         const r = v.getBoundingClientRect();

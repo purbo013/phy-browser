@@ -90,9 +90,13 @@
     const container = $('profile-list');
     container.innerHTML = '';
     const visibleProfiles = state.profiles.filter((p) => !p.is_ephemeral);
+    const tabCounts = new Map();
+    for (const t of state.tabs) {
+      tabCounts.set(t.profile_id, (tabCounts.get(t.profile_id) || 0) + 1);
+    }
 
     for (const p of visibleProfiles) {
-      const count = state.tabs.filter((t) => t.profile_id === p.id).length;
+      const count = tabCounts.get(p.id) || 0;
       const isInitial = !p.icon || p.icon.trim() === '';
       const btn = document.createElement('button');
       btn.className = 'profile-pill' + (p.id === state.active_profile_id ? ' active' : '') + (isInitial ? ' is-initial' : '');
@@ -523,6 +527,21 @@
     const bmBtn = $('btn-bookmark');
     const isBookmarked = tab && state.bookmarks.some((b) => b.url === tab.url && b.profile_id === tab.profile_id);
     bmBtn.classList.toggle('starred', !!isBookmarked);
+
+    // Tab Blocker pending badge
+    const blkBadge = $('blocker-pending-badge');
+    const blkBtn = $('btn-open-blocker');
+    if (blkBadge && blkBtn) {
+      const pendingCount = (state.blocker && Array.isArray(state.blocker.pending)) ? state.blocker.pending.length : 0;
+      if (pendingCount > 0) {
+        blkBadge.textContent = pendingCount > 99 ? '99+' : String(pendingCount);
+        blkBadge.classList.remove('hidden');
+        blkBtn.title = `Kelola Tab Blocker (${pendingCount} tab baru terdeteksi)`;
+      } else {
+        blkBadge.classList.add('hidden');
+        blkBtn.title = 'Kelola Tab Blocker (Domain, URL & Kata Kunci)';
+      }
+    }
 
     // Matching saved passwords for current domain
     const domain = tab ? extractDomain(tab.url) : '';

@@ -1092,7 +1092,7 @@ fn hash_profile_pin(pin: &str) -> String {
 fn build_shell_html() -> String {
     let html = include_str!("ui/index.html");
     let css = include_str!("ui/styles.css");
-    let js = [
+    let js_parts = [
         "(() => {\n",
         include_str!("ui/js/core.js"),
         "\n",
@@ -1108,14 +1108,37 @@ fn build_shell_html() -> String {
         "\n",
         include_str!("ui/js/receiver.js"),
         "\n})();",
-    ]
-    .concat();
+    ];
+    let js_len: usize = js_parts.iter().map(|s| s.len()).sum();
     let icon_png = include_bytes!("../assets/icon_64.png");
-    let icon_uri = format!("data:image/png;base64,{}", B64.encode(icon_png));
+    let icon_b64_len = (icon_png.len() + 2) / 3 * 4 + 22;
 
-    html.replace("/*__PHY_CSS__*/", css)
-        .replace("/*__PHY_JS__*/", &js)
-        .replace("__PHY_ICON_URI__", &icon_uri)
+    let mut out = String::with_capacity(html.len() + css.len() + js_len + icon_b64_len);
+    let rest = if let Some((head, tail)) = html.split_once("/*__PHY_CSS__*/") {
+        out.push_str(head);
+        out.push_str(css);
+        tail
+    } else {
+        html
+    };
+    let rest = if let Some((head, tail)) = rest.split_once("/*__PHY_JS__*/") {
+        out.push_str(head);
+        for part in js_parts {
+            out.push_str(part);
+        }
+        tail
+    } else {
+        rest
+    };
+    if let Some((head, tail)) = rest.split_once("__PHY_ICON_URI__") {
+        out.push_str(head);
+        out.push_str("data:image/png;base64,");
+        B64.encode_string(icon_png, &mut out);
+        out.push_str(tail);
+    } else {
+        out.push_str(rest);
+    }
+    out
 }
 
 
@@ -1419,16 +1442,14 @@ fn main() -> wry::Result<()> {
                                 );
                             }
                         }
-                        "block_keyword" => {
-                            if app.blocker.add_keyword(&value) {
-                                let _ = app.sweep_open_tabs_against_blocker(&window, &proxy, &shell_wv);
-                                app.blocker.save(app.storage.base_dir());
-                                app.push_state(&shell_wv);
-                                app.push_event(
-                                    &shell_wv,
-                                    json!({ "type": "toast", "message": format!("🔤 Kata kunci diblokir: {}", value.trim()) }),
-                                );
-                            }
+                        "block_keyword" if app.blocker.add_keyword(&value) => {
+                            let _ = app.sweep_open_tabs_against_blocker(&window, &proxy, &shell_wv);
+                            app.blocker.save(app.storage.base_dir());
+                            app.push_state(&shell_wv);
+                            app.push_event(
+                                &shell_wv,
+                                json!({ "type": "toast", "message": format!("🔤 Kata kunci diblokir: {}", value.trim()) }),
+                            );
                         }
                         _ => {}
                     }

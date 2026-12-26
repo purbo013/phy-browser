@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::OnceLock;
@@ -346,11 +347,20 @@ pub fn should_block_url(uri: &str) -> bool {
     should_block_url_at_level(uri, get_level())
 }
 
+#[inline]
+fn to_ascii_lower_cow(s: &str) -> Cow<'_, str> {
+    if s.bytes().any(|b| b.is_ascii_uppercase()) {
+        Cow::Owned(s.to_ascii_lowercase())
+    } else {
+        Cow::Borrowed(s)
+    }
+}
+
 pub fn should_block_url_at_level(uri: &str, level: u8) -> bool {
     let Some(raw_host) = extract_host(uri) else {
         return false;
     };
-    let host = raw_host.to_ascii_lowercase();
+    let host = to_ascii_lower_cow(raw_host);
     if host_matches_set(&host, safe_domains()) {
         return false;
     }
@@ -361,7 +371,7 @@ pub fn should_block_url_at_level(uri: &str, level: u8) -> bool {
         if host_matches_set(&host, aggressive_domains()) {
             return true;
         }
-        let lower = uri.to_ascii_lowercase();
+        let lower_uri = to_ascii_lower_cow(uri);
         const L2_PATTERNS: &[&str] = &[
             "/vast",
             "/vpaid",
@@ -382,61 +392,60 @@ pub fn should_block_url_at_level(uri: &str, level: u8) -> bool {
             "trafficjunky",
             "juicyads",
         ];
-        if L2_PATTERNS.iter().any(|p| lower.contains(p)) {
+        if L2_PATTERNS.iter().any(|p| lower_uri.contains(p)) {
             return true;
         }
-    }
-    if level >= 3 {
-        const L3_HOST_PREFIXES: &[&str] = &[
-            "ads.",
-            "ad.",
-            "adserver.",
-            "adservice.",
-            "adcdn.",
-            "adimg.",
-            "adtrack.",
-            "static-ads.",
-            "cdn-ads.",
-            "syndication.",
-            "banner.",
-            "banners.",
-            "pop.",
-            "pops.",
-            "promo.",
-            "tracker.",
-            "track.",
-            "telemetry.",
-            "metrics.",
-            "pixel.",
-            "beacon.",
-        ];
-        if L3_HOST_PREFIXES.iter().any(|p| host.starts_with(p)) {
-            return true;
-        }
-        let lower = uri.to_ascii_lowercase();
-        const L3_PATTERNS: &[&str] = &[
-            "/ads/",
-            "/ad/",
-            "/ad-",
-            "_ad_",
-            "/banner/",
-            "/banners/",
-            "/sponsor/",
-            "/sponsored/",
-            "/promo/",
-            "/affiliate/",
-            "/clicktrack",
-            "/tracker.",
-            "/pixel.",
-            "/beacon.",
-            "/analytics.",
-            "/ad_iframe",
-            "/ad_banner",
-            "/exo/",
-            "/pop/",
-        ];
-        if L3_PATTERNS.iter().any(|p| lower.contains(p)) {
-            return true;
+        if level >= 3 {
+            const L3_HOST_PREFIXES: &[&str] = &[
+                "ads.",
+                "ad.",
+                "adserver.",
+                "adservice.",
+                "adcdn.",
+                "adimg.",
+                "adtrack.",
+                "static-ads.",
+                "cdn-ads.",
+                "syndication.",
+                "banner.",
+                "banners.",
+                "pop.",
+                "pops.",
+                "promo.",
+                "tracker.",
+                "track.",
+                "telemetry.",
+                "metrics.",
+                "pixel.",
+                "beacon.",
+            ];
+            if L3_HOST_PREFIXES.iter().any(|p| host.starts_with(p)) {
+                return true;
+            }
+            const L3_PATTERNS: &[&str] = &[
+                "/ads/",
+                "/ad/",
+                "/ad-",
+                "_ad_",
+                "/banner/",
+                "/banners/",
+                "/sponsor/",
+                "/sponsored/",
+                "/promo/",
+                "/affiliate/",
+                "/clicktrack",
+                "/tracker.",
+                "/pixel.",
+                "/beacon.",
+                "/analytics.",
+                "/ad_iframe",
+                "/ad_banner",
+                "/exo/",
+                "/pop/",
+            ];
+            if L3_PATTERNS.iter().any(|p| lower_uri.contains(p)) {
+                return true;
+            }
         }
     }
     false
