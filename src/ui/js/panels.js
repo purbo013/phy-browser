@@ -60,11 +60,46 @@
     }
   }
 
+  function renderDomainFilterMenu(containerId, itemsList, getDomainFn, currentDomain, onSelect) {
+    const domMenu = $(containerId);
+    if (!domMenu) return;
+    const domCounts = new Map();
+    for (const item of itemsList) {
+      const d = (getDomainFn(item) || '').replace(/^www\./i, '').toLowerCase();
+      if (!d) continue;
+      domCounts.set(d, (domCounts.get(d) || 0) + 1);
+    }
+    const sortedDomains = [...domCounts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    domMenu.innerHTML = '<div class="hist-domain-head">🌐 Filter Domain</div>';
+    const mkDomBtn = (domKey, label, count) => {
+      const btn = document.createElement('button');
+      btn.className = 'settings-nav-btn' + (currentDomain === domKey ? ' active' : '');
+      btn.title = label;
+      btn.innerHTML = `<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(label)}</span><span class="prof-menu-count">${count}</span>`;
+      btn.onclick = () => onSelect((domKey !== 'all' && currentDomain === domKey) ? 'all' : domKey);
+      domMenu.appendChild(btn);
+    };
+    mkDomBtn('all', 'Semua Domain', itemsList.length);
+    for (const [dom, cnt] of sortedDomains) {
+      mkDomBtn(dom, dom, cnt);
+    }
+  }
+
   function renderVault() {
     const q = ($('vault-search').value || '').toLowerCase();
     const currentFilter = state.vaultFilter || 'all';
+    const currentDomain = state.vaultDomainFilter || 'all';
     renderProfileFilterMenu('vault-profile-menu', state.passwords, currentFilter, (id) => {
       state.vaultFilter = id;
+      state.vaultDomainFilter = 'all';
+      state.vaultPage = 1;
+      renderVault();
+    });
+
+    const profileScoped = state.passwords.filter((p) => currentFilter === 'all' || p.profile_id === currentFilter);
+    renderDomainFilterMenu('vault-domain-menu', profileScoped, (p) => p.domain || extractDomain(p.url), currentDomain, (dom) => {
+      state.vaultDomainFilter = dom;
+      state.vaultPage = 1;
       renderVault();
     });
 
@@ -75,20 +110,37 @@
       .join('');
 
     const list = $('vault-list');
-    const items = state.passwords.filter((p) => {
-      if (currentFilter !== 'all' && p.profile_id !== currentFilter) return false;
+    const pager = $('vault-pagination');
+    const filtered = profileScoped.filter((p) => {
+      const dom = (p.domain || extractDomain(p.url) || '').replace(/^www\./i, '').toLowerCase();
+      if (currentDomain !== 'all' && dom !== currentDomain) return false;
       if (!q) return true;
       return (p.domain || '').toLowerCase().includes(q) || (p.username || '').toLowerCase().includes(q);
     });
 
-    if (!items.length) {
+    if (!filtered.length) {
       list.innerHTML = `<div class="empty-state">Belum ada password tersimpan.<br/>Login di situs mana pun untuk munculkan prompt simpan otomatis, atau klik "+ Tambah Password".</div>`;
+      if (pager) pager.classList.add('hidden');
       return;
+    }
+
+    const perPage = 25;
+    const totalPages = Math.max(1, Math.ceil(filtered.length / perPage));
+    state.vaultPage = Math.max(1, Math.min(state.vaultPage || 1, totalPages));
+    const start = (state.vaultPage - 1) * perPage;
+    const items = filtered.slice(start, start + perPage);
+
+    if (pager) {
+      pager.classList.remove('hidden');
+      $('vault-page-info').textContent = `Halaman ${state.vaultPage} / ${totalPages} • ${filtered.length} akun`;
+      $('vault-prev').disabled = state.vaultPage <= 1;
+      $('vault-next').disabled = state.vaultPage >= totalPages;
     }
 
     list.innerHTML = '';
     for (const pw of items) {
       const prof = state.profiles.find((pr) => pr.id === pw.profile_id);
+      const dom = (pw.domain || extractDomain(pw.url) || '').replace(/^www\./i, '').toLowerCase();
       const revealed = state.revealedPwIds.has(pw.id);
       const card = document.createElement('div');
       card.className = 'item-card';
@@ -96,7 +148,8 @@
         <div class="item-main">
           <div class="item-title">
             <span>🔐 ${escapeHtml(pw.domain)}</span>
-            ${prof ? `<span class="item-tag">${escapeHtml(getProfileDisplayIcon(prof))} ${escapeHtml(prof.name)}</span>` : ''}
+            ${prof ? `<span class="item-tag">${getProfileIconHtml(prof)} ${escapeHtml(prof.name)}</span>` : ''}
+            ${dom ? `<span class="item-tag hist-dom-badge${currentDomain === dom ? ' active' : ''}" title="Filter domain ${escapeHtml(dom)}">${escapeHtml(dom)}</span>` : ''}
           </div>
           <div class="item-sub">User: <strong>${escapeHtml(pw.username)}</strong> • Pass: <code>${revealed ? escapeHtml(pw.password) : '••••••••••••'}</code></div>
         </div>
@@ -108,6 +161,14 @@
           <button class="btn-danger-sm act-del">Hapus</button>
         </div>
       `;
+      const domBadge = card.querySelector('.hist-dom-badge');
+      if (domBadge) {
+        domBadge.onclick = () => {
+          state.vaultDomainFilter = state.vaultDomainFilter === dom ? 'all' : dom;
+          state.vaultPage = 1;
+          renderVault();
+        };
+      }
       card.querySelector('.act-autofill').onclick = () => {
         closeOverlay();
         send({ cmd: 'autofill_password', password_id: pw.id });

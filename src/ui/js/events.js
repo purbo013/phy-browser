@@ -795,13 +795,27 @@
   };
 
   // Favorite Book listeners
-  $('favbooks-search').oninput = renderFavoriteBooks;
+  $('favbooks-search').oninput = () => { state.favBookPage = 1; renderFavoriteBooks(); };
+  $('favbooks-prev').onclick = () => {
+    if ((state.favBookPage || 1) > 1) {
+      state.favBookPage = (state.favBookPage || 1) - 1;
+      renderFavoriteBooks();
+      $('view-favbooks').scrollTop = 0;
+    }
+  };
+  $('favbooks-next').onclick = () => {
+    state.favBookPage = (state.favBookPage || 1) + 1;
+    renderFavoriteBooks();
+    $('view-favbooks').scrollTop = 0;
+  };
   $('favbooks-sort').onchange = () => {
     state.favBookSort = $('favbooks-sort').value || 'newest';
+    state.favBookPage = 1;
     renderFavoriteBooks();
   };
   $('btn-favbooks-pinned-only').onclick = () => {
     state.favBookPinnedOnly = !state.favBookPinnedOnly;
+    state.favBookPage = 1;
     renderFavoriteBooks();
   };
   $('btn-favbooks-view-grid').onclick = () => { state.favBookView = 'grid'; renderFavoriteBooks(); };
@@ -871,7 +885,19 @@
   };
 
   // Vault UI actions
-  $('vault-search').oninput = renderVault;
+  $('vault-search').oninput = () => { state.vaultPage = 1; renderVault(); };
+  $('vault-prev').onclick = () => {
+    if ((state.vaultPage || 1) > 1) {
+      state.vaultPage = (state.vaultPage || 1) - 1;
+      renderVault();
+      $('view-vault').scrollTop = 0;
+    }
+  };
+  $('vault-next').onclick = () => {
+    state.vaultPage = (state.vaultPage || 1) + 1;
+    renderVault();
+    $('view-vault').scrollTop = 0;
+  };
   $('btn-add-pw').onclick = () => {
     state.editingPasswordId = null;
     $('pw-form-domain').value = '';

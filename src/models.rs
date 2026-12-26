@@ -649,6 +649,9 @@ pub enum ShellCommand {
         tab_id: String,
         title: String,
     },
+    SetContentBlur {
+        blurred: bool,
+    },
     ShowFloatingPanel {
         kind: String,
         x: f64,

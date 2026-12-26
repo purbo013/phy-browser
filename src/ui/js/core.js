@@ -73,7 +73,14 @@
   };
 
   const APP_ICON_URI = '__PHY_ICON_URI__';
-  const EMOJIS = ['🏠', '💼', '💬', '🚀', '🎨', '🛒', '🎮', '📚', '💳', '🧪', '🌐', '⚡', '🔒', '🦊', '🧠', '🎵'];
+  const EMOJIS = [
+    '🏠', '💼', '💬', '🚀', '🎨', '🛒', '🎮', '📚',
+    '💳', '🧪', '🌐', '⚡', '🔒', '🦊', '🧠', '🎵',
+    '🎬', '📷', '🎧', '💻', '📱', '🖥️', '⚙️', '🛠️',
+    '🔥', '⭐', '💎', '👑', '🌸', '🍀', '🌙', '☀️',
+    '🐱', '🐶', '🐼', '🐯', '🦁', '🐉', '🦋', '🦉',
+    '🎯', '🏆', '🎭', '✈️', '☕', '🍕', '🛡️', '👾',
+  ];
   const COLORS = ['#6366f1', '#10b981', '#ec4899', '#f59e0b', '#06b6d4', '#8b5cf6', '#ef4444', '#14b8a6', '#f97316', '#3b82f6'];
 
   const $ = (id) => document.getElementById(id);
@@ -185,8 +192,17 @@
     return state.tabs.find((t) => t.id === state.active_tab_id) || null;
   }
 
+  const MODAL_OVERLAYS = new Set([
+    'profile-modal',
+    'cmd-palette',
+    'bookmark-modal',
+    'delete-profile-modal',
+    'switch-profile-modal',
+    'vault-unlock-modal',
+  ]);
+
   function isContentVisible() {
-    if (state.overlay && state.overlay !== 'blocker') return false;
+    if (state.overlay && state.overlay !== 'blocker' && !MODAL_OVERLAYS.has(state.overlay)) return false;
     const tab = getActiveTab();
     if (!tab) return false;
     if (!tab.url || tab.url.startsWith('phy://')) return false;
@@ -221,6 +237,12 @@
       pushRoundedCutout(sb);
     }
     pushRoundedCutout($('network-menu-popover'));
+    if (state.overlay && MODAL_OVERLAYS.has(state.overlay)) {
+      const mEl = $(`view-${state.overlay}`);
+      if (mEl && !mEl.classList.contains('hidden')) {
+        pushRoundedCutout(mEl.querySelector('.modal-card, .palette-card'));
+      }
+    }
     const payload = {
       cmd: 'update_layout',
       x: rect.left,
@@ -252,6 +274,7 @@
   function openOverlay(name) {
     if (name === 'vault' && state.settings.vault_passcode_hash && !state.vaultUnlocked) {
       state.overlay = 'vault-unlock-modal';
+      send({ cmd: 'set_content_blur', blurred: true });
       renderOverlays();
       syncViewportLayout();
       if ($('vum-pass-input')) {
@@ -265,11 +288,15 @@
       return;
     }
     state.overlay = name;
+    send({ cmd: 'set_content_blur', blurred: MODAL_OVERLAYS.has(name) });
     renderOverlays();
     syncViewportLayout();
   }
 
   function closeOverlay() {
+    if (state.overlay && MODAL_OVERLAYS.has(state.overlay)) {
+      send({ cmd: 'set_content_blur', blurred: false });
+    }
     state.overlay = null;
     state.vaultUnlocked = false;
     renderOverlays();

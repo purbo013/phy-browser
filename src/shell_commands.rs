@@ -64,6 +64,24 @@ impl BrowserApp {
             ShellCommand::RenameTab { tab_id, title } => {
                 self.apply_rename_tab(shell_wv, &tab_id, &title);
             }
+            ShellCommand::SetContentBlur { blurred } => {
+                let js = if blurred {
+                    "(function(){if(document.getElementById('__phy_blur_ov'))return;const d=document.createElement('div');d.id='__phy_blur_ov';d.style.cssText='position:fixed;inset:0;z-index:2147483645;background:rgba(5,7,12,0.32);backdrop-filter:blur(5px);-webkit-backdrop-filter:blur(5px);pointer-events:none;';(document.body||document.documentElement).appendChild(d);})();"
+                } else {
+                    "(function(){const d=document.getElementById('__phy_blur_ov');if(d)d.remove();})();"
+                };
+                if blurred {
+                    if let Some(ref tid) = self.state.active_tab_id {
+                        if let Some(wv) = self.tab_webviews.get(tid) {
+                            let _ = wv.evaluate_script(js);
+                        }
+                    }
+                } else {
+                    for wv in self.tab_webviews.values() {
+                        let _ = wv.evaluate_script(js);
+                    }
+                }
+            }
             ShellCommand::UpdateLayout {
                 x,
                 y,

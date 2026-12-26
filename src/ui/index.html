@@ -281,7 +281,7 @@
               <button class="btn-ghost-sm" id="btn-regen-pw">🔄 Acak Lagi</button>
             </div>
 
-            <div class="settings-shell">
+            <div class="history-shell">
               <nav class="settings-nav" id="vault-profile-menu"></nav>
               <div class="settings-content">
                 <div class="panel-toolbar">
@@ -303,7 +303,13 @@
                 </div>
 
                 <div class="cards-list" id="vault-list"></div>
+                <div class="hist-pager hidden" id="vault-pagination">
+                  <button class="btn-ghost-sm" id="vault-prev">‹ Sebelumnya</button>
+                  <span class="hist-page-info" id="vault-page-info">Halaman 1 / 1</span>
+                  <button class="btn-ghost-sm" id="vault-next">Berikutnya ›</button>
+                </div>
               </div>
+              <aside class="settings-nav hist-domain-panel" id="vault-domain-menu"></aside>
             </div>
           </div>
         </section>
@@ -357,7 +363,7 @@
                 <button class="btn-close-panel" data-close-overlay>✕</button>
               </div>
             </div>
-            <div class="settings-shell">
+            <div class="history-shell">
               <nav class="settings-nav" id="hist-profile-menu"></nav>
               <div class="settings-content">
                 <div class="panel-toolbar">
@@ -370,6 +376,7 @@
                   <button class="btn-ghost-sm" id="hist-next">Berikutnya ›</button>
                 </div>
               </div>
+              <aside class="settings-nav hist-domain-panel" id="hist-domain-menu"></aside>
             </div>
           </div>
         </section>
@@ -387,22 +394,32 @@
                 <button class="btn-close-panel" data-close-overlay>✕</button>
               </div>
             </div>
-            <div class="panel-toolbar notes-toolbar">
-              <input type="text" id="favbooks-search" class="panel-search" placeholder="Cari judul, artist, #tag, URL, atau keterangan..." />
-              <select id="favbooks-sort" class="panel-select" title="Urutkan Favorite Book">
-                <option value="newest">Terbaru</option>
-                <option value="oldest">Terlama</option>
-                <option value="title">Judul A–Z</option>
-                <option value="artist">Artist A–Z</option>
-              </select>
-              <button class="btn-ghost-sm" id="btn-favbooks-pinned-only" title="Tampilkan hanya yang disematkan">📌 Pin</button>
-              <div class="notes-view-toggle" title="Mode Tampilan">
-                <button class="notes-view-btn active" id="btn-favbooks-view-grid" title="Tampilan Grid">▦</button>
-                <button class="notes-view-btn" id="btn-favbooks-view-list" title="Tampilan List">☰</button>
+            <div class="favbooks-shell">
+              <div class="settings-content">
+                <div class="panel-toolbar notes-toolbar">
+                  <input type="text" id="favbooks-search" class="panel-search" placeholder="Cari judul, artist, #tag, URL, atau keterangan..." />
+                  <select id="favbooks-sort" class="panel-select" title="Urutkan Favorite Book">
+                    <option value="newest">Terbaru</option>
+                    <option value="oldest">Terlama</option>
+                    <option value="title">Judul A–Z</option>
+                    <option value="artist">Artist A–Z</option>
+                  </select>
+                  <button class="btn-ghost-sm" id="btn-favbooks-pinned-only" title="Tampilkan hanya yang disematkan">📌 Pin</button>
+                  <div class="notes-view-toggle" title="Mode Tampilan">
+                    <button class="notes-view-btn active" id="btn-favbooks-view-grid" title="Tampilan Grid">▦</button>
+                    <button class="notes-view-btn" id="btn-favbooks-view-list" title="Tampilan List">☰</button>
+                  </div>
+                </div>
+                <div class="notes-tag-bar" id="favbooks-filter-bar"></div>
+                <div class="notes-container notes-grid" id="favbooks-list"></div>
+                <div class="hist-pager hidden" id="favbooks-pagination">
+                  <button class="btn-ghost-sm" id="favbooks-prev">‹ Sebelumnya</button>
+                  <span class="hist-page-info" id="favbooks-page-info">Halaman 1 / 1</span>
+                  <button class="btn-ghost-sm" id="favbooks-next">Berikutnya ›</button>
+                </div>
               </div>
+              <aside class="settings-nav hist-domain-panel" id="favbooks-domain-menu"></aside>
             </div>
-            <div class="notes-tag-bar" id="favbooks-filter-bar"></div>
-            <div class="notes-container notes-grid" id="favbooks-list"></div>
           </div>
 
           <!-- Add / Edit Favorite Book Modal -->

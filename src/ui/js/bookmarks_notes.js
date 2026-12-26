@@ -412,8 +412,10 @@
   state.favBookView = 'grid';
   state.favBookTagFilter = 'all';
   state.favBookArtistFilter = 'all';
+  state.favBookDomainFilter = 'all';
   state.favBookPinnedOnly = false;
   state.favBookSort = 'newest';
+  state.favBookPage = 1;
   state.favBookPendingFavicon = '';
 
   function openFavoriteBookModal(item, prefill) {
@@ -435,9 +437,18 @@
 
   function renderFavoriteBooks() {
     const all = state.favorite_books || [];
+    const currentDomain = state.favBookDomainFilter || 'all';
     const pinnedCount = all.filter((f) => f.pinned).length;
     if ($('favbooks-stats')) {
       $('favbooks-stats').textContent = `${all.length} item${pinnedCount ? ` • ${pinnedCount} pin` : ''}`;
+    }
+
+    if (typeof renderDomainFilterMenu === 'function') {
+      renderDomainFilterMenu('favbooks-domain-menu', all, (f) => extractDomain(f.url), currentDomain, (dom) => {
+        state.favBookDomainFilter = dom;
+        state.favBookPage = 1;
+        renderFavoriteBooks();
+      });
     }
 
     const filterBar = $('favbooks-filter-bar');
@@ -462,20 +473,24 @@
           chip.onclick = onClick;
           filterBar.appendChild(chip);
         };
-        mkChip(`Semua (${all.length})`, state.favBookTagFilter === 'all' && state.favBookArtistFilter === 'all', () => {
+        mkChip(`Semua (${all.length})`, state.favBookTagFilter === 'all' && state.favBookArtistFilter === 'all' && currentDomain === 'all', () => {
           state.favBookTagFilter = 'all';
           state.favBookArtistFilter = 'all';
+          state.favBookDomainFilter = 'all';
+          state.favBookPage = 1;
           renderFavoriteBooks();
         });
         for (const [artist, cnt] of artistCounts.entries()) {
           mkChip(`🎨 ${artist} (${cnt})`, state.favBookArtistFilter === artist, () => {
             state.favBookArtistFilter = state.favBookArtistFilter === artist ? 'all' : artist;
+            state.favBookPage = 1;
             renderFavoriteBooks();
           });
         }
         for (const [tag, cnt] of tagCounts.entries()) {
           mkChip(`#${tag} (${cnt})`, state.favBookTagFilter === tag, () => {
             state.favBookTagFilter = state.favBookTagFilter === tag ? 'all' : tag;
+            state.favBookPage = 1;
             renderFavoriteBooks();
           });
         }
@@ -488,13 +503,18 @@
 
     const q = (($('favbooks-search') && $('favbooks-search').value) || '').trim().toLowerCase();
     const list = $('favbooks-list');
+    const pager = $('favbooks-pagination');
     if (!list) return;
     list.className = 'notes-container ' + (state.favBookView === 'list' ? 'notes-list' : 'notes-grid');
 
-    let items = all.filter((f) => {
+    let filtered = all.filter((f) => {
       if (state.favBookPinnedOnly && !f.pinned) return false;
       if (state.favBookArtistFilter !== 'all' && (f.artist || '').trim() !== state.favBookArtistFilter) return false;
       if (state.favBookTagFilter !== 'all' && !(f.tags || []).includes(state.favBookTagFilter)) return false;
+      if (currentDomain !== 'all') {
+        const d = (extractDomain(f.url) || '').replace(/^www\./i, '').toLowerCase();
+        if (d !== currentDomain) return false;
+      }
       if (!q) return true;
       return (f.title || '').toLowerCase().includes(q)
         || (f.url || '').toLowerCase().includes(q)
@@ -503,7 +523,7 @@
         || (f.tags || []).some((t) => t.toLowerCase().includes(q));
     });
 
-    items.sort((a, b) => {
+    filtered.sort((a, b) => {
       if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
       if (state.favBookSort === 'oldest') return (a.updated_at || '').localeCompare(b.updated_at || '');
       if (state.favBookSort === 'title') return (a.title || '').localeCompare(b.title || '');
@@ -511,9 +531,23 @@
       return (b.updated_at || '').localeCompare(a.updated_at || '');
     });
 
-    if (!items.length) {
+    if (!filtered.length) {
       list.innerHTML = `<div class="empty-state">${all.length ? 'Tidak ada item Favorite Book yang cocok dengan filter/pencarian.' : 'Belum ada konten di Favorite Book.<br/>Klik <strong>"+ Simpan Konten"</strong> atau klik kanan di halaman web lalu pilih <strong>"Simpan ke Favorite Book"</strong>.'}</div>`;
+      if (pager) pager.classList.add('hidden');
       return;
+    }
+
+    const perPage = 24;
+    const totalPages = Math.max(1, Math.ceil(filtered.length / perPage));
+    state.favBookPage = Math.max(1, Math.min(state.favBookPage || 1, totalPages));
+    const start = (state.favBookPage - 1) * perPage;
+    const items = filtered.slice(start, start + perPage);
+
+    if (pager) {
+      pager.classList.remove('hidden');
+      $('favbooks-page-info').textContent = `Halaman ${state.favBookPage} / ${totalPages} • ${filtered.length} item`;
+      $('favbooks-prev').disabled = state.favBookPage <= 1;
+      $('favbooks-next').disabled = state.favBookPage >= totalPages;
     }
 
     list.innerHTML = '';
@@ -521,6 +555,8 @@
       const card = document.createElement('div');
       card.className = 'note-card favbook-card' + (f.pinned ? ' pinned' : '');
       const favSrc = f.favicon || getBookmarkFavicon({ url: f.url });
+      const dom = (extractDomain(f.url) || '').replace(/^www\./i, '').toLowerCase();
+      const domHtml = dom ? `<span class="item-tag hist-dom-badge${currentDomain === dom ? ' active' : ''}" data-fb-dom="${escapeHtml(dom)}" title="Filter domain ${escapeHtml(dom)}">🌐 ${escapeHtml(dom)}</span>` : '';
       const tagsHtml = (f.tags || []).map((t) => `<span class="note-tag-pill" data-fb-tag="${escapeHtml(t)}">#${escapeHtml(t)}</span>`).join('');
       const artistHtml = f.artist ? `<span class="favbook-artist-pill" data-fb-artist="${escapeHtml(f.artist)}">🎨 ${escapeHtml(f.artist)}</span>` : '';
       let timeStr = '';
@@ -541,19 +577,28 @@
             <button class="btn-danger-sm act-del" title="Hapus">✕</button>
           </div>
         </div>
-        ${(artistHtml || tagsHtml) ? `<div class="note-card-tags">${artistHtml}${tagsHtml}</div>` : ''}
+        ${(domHtml || artistHtml || tagsHtml) ? `<div class="note-card-tags">${domHtml}${artistHtml}${tagsHtml}</div>` : ''}
         ${f.notes ? `<div class="note-card-body clamped">${escapeHtml(f.notes)}</div>` : ''}
         <div class="favbook-url" title="${escapeHtml(f.url)}">${escapeHtml(f.url)}</div>
         <div class="note-card-foot">
-          <span class="note-card-meta">${escapeHtml(extractDomain(f.url) || 'link')}${timeStr ? ` • ${timeStr}` : ''}</span>
+          <span class="note-card-meta">${escapeHtml(dom || 'link')}${timeStr ? ` • ${timeStr}` : ''}</span>
           <button class="btn-ghost-sm act-copy-url" style="padding:2px 7px;font-size:10.5px;">📋 Salin URL</button>
         </div>
       `;
 
+      card.querySelectorAll('[data-fb-dom]').forEach((el) => {
+        el.onclick = () => {
+          const d = el.getAttribute('data-fb-dom');
+          state.favBookDomainFilter = state.favBookDomainFilter === d ? 'all' : d;
+          state.favBookPage = 1;
+          renderFavoriteBooks();
+        };
+      });
       card.querySelectorAll('[data-fb-tag]').forEach((el) => {
         el.onclick = () => {
           const t = el.getAttribute('data-fb-tag');
           state.favBookTagFilter = state.favBookTagFilter === t ? 'all' : t;
+          state.favBookPage = 1;
           renderFavoriteBooks();
         };
       });
@@ -561,6 +606,7 @@
         el.onclick = () => {
           const a = el.getAttribute('data-fb-artist');
           state.favBookArtistFilter = state.favBookArtistFilter === a ? 'all' : a;
+          state.favBookPage = 1;
           renderFavoriteBooks();
         };
       });
@@ -587,14 +633,50 @@
   function renderHistory() {
     const q = ($('hist-search').value || '').toLowerCase();
     const currentFilter = state.histFilter || 'all';
+    const currentDomain = state.histDomainFilter || 'all';
     renderProfileFilterMenu('hist-profile-menu', state.history, currentFilter, (id) => {
       state.histFilter = id;
+      state.histDomainFilter = 'all';
       state.histPage = 1;
       renderHistory();
     });
 
-    const filtered = state.history.filter((h) => {
-      if (currentFilter !== 'all' && h.profile_id !== currentFilter) return false;
+    const profileScoped = state.history.filter((h) => currentFilter === 'all' || h.profile_id === currentFilter);
+
+    // Build right-side clickable domain filter badges
+    const domMenu = $('hist-domain-menu');
+    if (domMenu) {
+      const domCounts = new Map();
+      for (const h of profileScoped) {
+        const d = (extractDomain(h.url) || '').replace(/^www\./i, '').toLowerCase();
+        if (!d) continue;
+        domCounts.set(d, (domCounts.get(d) || 0) + 1);
+      }
+      const sortedDomains = [...domCounts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+      domMenu.innerHTML = '<div class="hist-domain-head">🌐 Filter Domain</div>';
+      const mkDomBtn = (domKey, label, count) => {
+        const btn = document.createElement('button');
+        btn.className = 'settings-nav-btn' + (currentDomain === domKey ? ' active' : '');
+        btn.title = label;
+        btn.innerHTML = `<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(label)}</span><span class="prof-menu-count">${count}</span>`;
+        btn.onclick = () => {
+          state.histDomainFilter = (domKey !== 'all' && state.histDomainFilter === domKey) ? 'all' : domKey;
+          state.histPage = 1;
+          renderHistory();
+        };
+        domMenu.appendChild(btn);
+      };
+      mkDomBtn('all', 'Semua Domain', profileScoped.length);
+      for (const [dom, cnt] of sortedDomains) {
+        mkDomBtn(dom, dom, cnt);
+      }
+    }
+
+    const filtered = profileScoped.filter((h) => {
+      if (currentDomain !== 'all') {
+        const d = (extractDomain(h.url) || '').replace(/^www\./i, '').toLowerCase();
+        if (d !== currentDomain) return false;
+      }
       if (!q) return true;
       return h.title.toLowerCase().includes(q) || h.url.toLowerCase().includes(q);
     });
@@ -613,7 +695,7 @@
     const items = filtered.slice(start, start + perPage);
 
     if (pager) {
-      pager.classList.toggle('hidden', totalPages <= 1);
+      pager.classList.remove('hidden');
       $('hist-page-info').textContent = `Halaman ${state.histPage} / ${totalPages} • ${filtered.length} riwayat`;
       $('hist-prev').disabled = state.histPage <= 1;
       $('hist-next').disabled = state.histPage >= totalPages;
@@ -622,6 +704,7 @@
     list.innerHTML = '';
     for (const h of items) {
       const prof = state.profiles.find((p) => p.id === h.profile_id);
+      const dom = (extractDomain(h.url) || '').replace(/^www\./i, '').toLowerCase();
       let timeStr = '';
       try {
         timeStr = new Date(h.visited_at).toLocaleString('id-ID', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
@@ -633,6 +716,7 @@
           <div class="item-title">
             <span>🌐 ${escapeHtml(h.title || h.url)}</span>
             ${prof ? `<span class="item-tag">${getProfileIconHtml(prof)} ${escapeHtml(prof.name)}</span>` : ''}
+            ${dom ? `<span class="item-tag hist-dom-badge${currentDomain === dom ? ' active' : ''}" title="Filter domain ${escapeHtml(dom)}">${escapeHtml(dom)}</span>` : ''}
           </div>
           <div class="item-sub">${escapeHtml(h.url)}${timeStr ? ` • ${timeStr}` : ''}${h.visit_count > 1 ? ` (${h.visit_count}x)` : ''}</div>
         </div>
@@ -641,6 +725,14 @@
           <button class="btn-danger-sm act-del">✕</button>
         </div>
       `;
+      const domBadge = card.querySelector('.hist-dom-badge');
+      if (domBadge) {
+        domBadge.onclick = () => {
+          state.histDomainFilter = state.histDomainFilter === dom ? 'all' : dom;
+          state.histPage = 1;
+          renderHistory();
+        };
+      }
       card.querySelector('.act-open').onclick = () => {
         closeOverlay();
         send({ cmd: 'new_tab', profile_id: h.profile_id, url: h.url, isolated: false });

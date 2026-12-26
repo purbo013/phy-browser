@@ -1204,9 +1204,11 @@ fn build_shell_html() -> String {
     ];
     let js_len: usize = js_parts.iter().map(|s| s.len()).sum();
     let icon_png = include_bytes!("../assets/icon_64.png");
-    let icon_b64_len = (icon_png.len() + 2) / 3 * 4 + 22;
+    let mut icon_uri = String::with_capacity((icon_png.len() + 2) / 3 * 4 + 24);
+    icon_uri.push_str("data:image/png;base64,");
+    B64.encode_string(icon_png, &mut icon_uri);
 
-    let mut out = String::with_capacity(html.len() + css.len() + js_len + icon_b64_len);
+    let mut out = String::with_capacity(html.len() + css.len() + js_len + icon_uri.len() * 4);
     let rest = if let Some((head, tail)) = html.split_once("/*__PHY_CSS__*/") {
         out.push_str(head);
         out.push_str(css);
@@ -1223,15 +1225,8 @@ fn build_shell_html() -> String {
     } else {
         rest
     };
-    if let Some((head, tail)) = rest.split_once("__PHY_ICON_URI__") {
-        out.push_str(head);
-        out.push_str("data:image/png;base64,");
-        B64.encode_string(icon_png, &mut out);
-        out.push_str(tail);
-    } else {
-        out.push_str(rest);
-    }
-    out
+    out.push_str(rest);
+    out.replace("__PHY_ICON_URI__", &icon_uri)
 }
 
 
