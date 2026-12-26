@@ -974,6 +974,82 @@
   if ($('btn-bm-view-list')) $('btn-bm-view-list').onclick = () => { state.bmView = 'list'; renderBookmarks(); };
   if ($('bm-prev')) $('bm-prev').onclick = () => { if ((state.bmPage || 1) > 1) { state.bmPage -= 1; renderBookmarks(); $('view-bookmarks').scrollTop = 0; } };
   if ($('bm-next')) $('bm-next').onclick = () => { state.bmPage = (state.bmPage || 1) + 1; renderBookmarks(); $('view-bookmarks').scrollTop = 0; };
+  if ($('btn-import-bm-html')) {
+    $('btn-import-bm-html').onclick = () => {
+      const targetProf = (state.bmFilter && state.bmFilter !== 'all') ? state.bmFilter : state.active_profile_id;
+      send({ cmd: 'import_bookmarks_html', profile_id: targetProf || '' });
+    };
+  }
+  if ($('btn-phydm-status')) {
+    $('btn-phydm-status').onclick = () => send({ cmd: 'trigger_phy_dm_grab' });
+  }
+
+  // Find in Page (Ctrl+F)
+  window.openFindBar = () => {
+    const bar = $('find-bar');
+    if (!bar) return;
+    bar.classList.remove('hidden');
+    scheduleViewportLayoutSync(true);
+    setTimeout(() => { $('find-input').focus(); $('find-input').select(); }, 10);
+  };
+  const closeFindBar = () => {
+    const bar = $('find-bar');
+    if (!bar || bar.classList.contains('hidden')) return;
+    bar.classList.add('hidden');
+    if ($('find-count')) $('find-count').textContent = '0 hasil';
+    send({ cmd: 'find_in_page', query: '', forward: true, clear: true });
+    scheduleViewportLayoutSync(true);
+  };
+  if ($('find-input')) {
+    $('find-input').oninput = () => send({ cmd: 'find_in_page', query: $('find-input').value, forward: true, clear: false });
+    $('find-input').onkeydown = (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        send({ cmd: 'find_in_page', query: $('find-input').value, forward: !e.shiftKey, clear: false });
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        closeFindBar();
+      }
+    };
+  }
+  if ($('find-next')) $('find-next').onclick = () => send({ cmd: 'find_in_page', query: $('find-input').value, forward: true, clear: false });
+  if ($('find-prev')) $('find-prev').onclick = () => send({ cmd: 'find_in_page', query: $('find-input').value, forward: false, clear: false });
+  if ($('find-close')) $('find-close').onclick = closeFindBar;
+
+  // Tab Group Modal
+  window.renderTabGroupColors = () => {
+    const wrap = $('tgm-colors');
+    if (!wrap) return;
+    wrap.innerHTML = '';
+    for (const col of COLORS) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'color-opt' + (state.selectedTabGroupColor === col ? ' selected' : '');
+      b.style.background = col;
+      b.onclick = () => { state.selectedTabGroupColor = col; renderTabGroupColors(); };
+      wrap.appendChild(b);
+    }
+  };
+  if ($('tgm-save')) {
+    $('tgm-save').onclick = () => {
+      if (!state.editingTabGroupId) return;
+      send({
+        cmd: 'set_tab_group',
+        tab_id: state.editingTabGroupId,
+        group_name: ($('tgm-name').value || '').trim(),
+        group_color: state.selectedTabGroupColor || '#6366f1',
+      });
+      closeOverlay();
+    };
+  }
+  if ($('tgm-clear')) {
+    $('tgm-clear').onclick = () => {
+      if (!state.editingTabGroupId) return;
+      send({ cmd: 'set_tab_group', tab_id: state.editingTabGroupId, group_name: '', group_color: '' });
+      closeOverlay();
+    };
+  }
+
   $('btn-add-bm').onclick = () => {
     const tab = getActiveTab();
     if (tab && tab.url && !tab.url.startsWith('phy://')) {
@@ -1266,6 +1342,7 @@
       else if (k === 'w') { e.preventDefault(); if (state.active_tab_id) send({ cmd: 'close_tab', tab_id: state.active_tab_id }); }
       else if (k === 'l') { e.preventDefault(); $('url-input').focus(); $('url-input').select(); }
       else if (k === 'k') { e.preventDefault(); state.overlay === 'cmd-palette' ? closeOverlay() : openOverlay('cmd-palette'); }
+      else if (k === 'f' && !e.shiftKey) { e.preventDefault(); if (typeof openFindBar === 'function') openFindBar(); }
       else if (k === 'b' && !e.shiftKey) { e.preventDefault(); $('btn-toggle-sidebar').click(); }
       else if (k === 'b' && e.shiftKey) { e.preventDefault(); toggleBookmarksBar(); }
       else if (k === 'r') { e.preventDefault(); send({ cmd: 'reload' }); }

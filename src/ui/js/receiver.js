@@ -94,7 +94,19 @@
       else if (event.action === 'command_palette') { openOverlay('cmd-palette'); }
       else if (event.action === 'toggle_sidebar') { $('btn-toggle-sidebar').click(); }
       else if (event.action === 'toggle_bmbar') { toggleBookmarksBar(); }
+      else if (event.action === 'find_in_page') { if (typeof openFindBar === 'function') openFindBar(); }
+    } else if (event.type === 'find_result') {
+      if ($('find-count')) $('find-count').textContent = `${event.total || 0} hasil`;
+    } else if (event.type === 'open_tab_group_modal') {
+      state.editingTabGroupId = event.tab_id;
+      state.selectedTabGroupColor = event.group_color || '#6366f1';
+      if ($('tgm-name')) $('tgm-name').value = event.group_name || '';
+      if ($('tgm-clear')) $('tgm-clear').classList.toggle('hidden', !event.group_name);
+      if (typeof renderTabGroupColors === 'function') renderTabGroupColors();
+      openOverlay('tab-group-modal');
+      setTimeout(() => $('tgm-name') && $('tgm-name').focus(), 20);
     } else if (event.type === 'ram_stats') {
+      if ($('phydm-dot')) $('phydm-dot').classList.toggle('online', !!event.phy_dm_active);
       if (event.adblock_blocked !== undefined) {
         state.adblock_blocked = event.adblock_blocked || 0;
         renderQuickMenu();

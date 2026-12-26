@@ -190,6 +190,10 @@
             <span class="vpn-tag hidden" id="ip-vpn-tag">VPN</span>
             <span class="split-tag hidden" id="ip-split-tag">M500</span>
           </button>
+          <button class="ram-pill phydm-pill" id="btn-phydm-status" title="Phy Download Manager — Klik untuk Grab Media halaman aktif">
+            <span class="phydm-dot" id="phydm-dot"></span>
+            <span>Phy DM</span>
+          </button>
           <button class="ram-pill" id="btn-ram-monitor" title="Memori PhyBrowser — Klik untuk tidurkan tab latar belakang">
             <span class="ram-dot" id="ram-dot"></span>
             <span id="ram-value">-- MB</span>
@@ -199,6 +203,16 @@
           </button>
         </div>
       </header>
+
+      <!-- Find in Page Bar (Ctrl+F) -->
+      <div class="find-bar hidden" id="find-bar">
+        <span style="font-size:13px;opacity:0.8;">🔍</span>
+        <input type="text" id="find-input" class="find-input" placeholder="Cari kata di halaman... (Enter / Esc)" />
+        <span class="find-count" id="find-count">0 hasil</span>
+        <button class="btn-ghost-sm" id="find-prev" title="Sebelumnya (Shift+Enter)">‹</button>
+        <button class="btn-ghost-sm" id="find-next" title="Berikutnya (Enter)">›</button>
+        <button class="btn-ghost-sm" id="find-close" title="Tutup (Esc)">✕</button>
+      </div>
 
       <!-- Toggleable Bookmarks Bar -->
       <div class="bookmarks-bar" id="bookmarks-bar">
@@ -348,6 +362,7 @@
                 <p class="panel-sub">Situs favorit tersimpan per profil akun</p>
               </div>
               <div class="panel-header-actions">
+                <button class="btn-ghost-sm" id="btn-import-bm-html" title="Import Bookmark dari Chrome / Edge / Opera (.html)">📥 Import HTML</button>
                 <button class="btn-primary" id="btn-add-bm">+ Tambah Bookmark</button>
                 <button class="btn-close-panel" data-close-overlay>✕</button>
               </div>
@@ -1153,6 +1168,28 @@
               <div style="flex:1"></div>
               <button class="btn-ghost" data-close-overlay>Batal</button>
               <button class="btn-primary" id="wpm-save">Simpan Panel</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 13. Tab Group Modal -->
+        <section class="internal-view modal-backdrop hidden" id="view-tab-group-modal">
+          <div class="modal-card">
+            <div class="panel-header">
+              <h3>🏷️ Atur Grup Tab</h3>
+              <button class="btn-close-panel" data-close-overlay>✕</button>
+            </div>
+            <div class="modal-body">
+              <label class="field-label">Nama Grup</label>
+              <input type="text" id="tgm-name" class="panel-search" placeholder="Misal: Kerja, Riset, Video..." />
+              <label class="field-label">Warna Grup</label>
+              <div class="color-picker" id="tgm-colors"></div>
+            </div>
+            <div class="modal-footer">
+              <button class="btn-danger hidden" id="tgm-clear">Keluarkan dari Grup</button>
+              <div style="flex:1"></div>
+              <button class="btn-ghost" data-close-overlay>Batal</button>
+              <button class="btn-primary" id="tgm-save">Simpan Grup</button>
             </div>
           </div>
         </section>

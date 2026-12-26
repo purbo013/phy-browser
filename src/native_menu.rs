@@ -299,6 +299,7 @@ pub fn show_native_tab_menu(
         };
         let _ = AppendMenuW(hmenu, MF_STRING, 1, pin_label);
         let _ = AppendMenuW(hmenu, MF_STRING, 6, w!("Rename Tab..."));
+        let _ = AppendMenuW(hmenu, MF_STRING, 8, w!("🏷️ Atur Grup Tab..."));
         let sleep_flags = if can_sleep {
             MF_STRING
         } else {

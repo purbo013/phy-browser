@@ -55,6 +55,10 @@ pub struct TabInfo {
     #[serde(default)]
     pub is_muted: bool,
     #[serde(default)]
+    pub group_name: String,
+    #[serde(default)]
+    pub group_color: String,
+    #[serde(default)]
     pub custom_title: Option<String>,
     #[serde(default = "default_zoom")]
     pub zoom_level: f64,
@@ -554,6 +558,20 @@ pub enum ShellCommand {
     },
     ExportBackup,
     ImportBackup,
+    FindInPage {
+        query: String,
+        forward: bool,
+        clear: bool,
+    },
+    ImportBookmarksHtml {
+        profile_id: String,
+    },
+    SetTabGroup {
+        tab_id: String,
+        group_name: String,
+        group_color: String,
+    },
+    TriggerPhyDmGrab,
     // Passwords
     SavePassword {
         id: Option<String>,

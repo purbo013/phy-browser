@@ -251,6 +251,7 @@ pub fn tab_init_script(
       else if (k === 'w') {{ e.preventDefault(); post({{ type: 'shortcut', action: 'close_tab' }}); }}
       else if (k === 'l') {{ e.preventDefault(); post({{ type: 'shortcut', action: 'focus_url' }}); }}
       else if (k === 'k') {{ e.preventDefault(); post({{ type: 'shortcut', action: 'command_palette' }}); }}
+      else if (k === 'f' && !e.shiftKey) {{ e.preventDefault(); post({{ type: 'shortcut', action: 'find_in_page' }}); }}
       else if (k === 'b' && !e.shiftKey) {{ e.preventDefault(); post({{ type: 'shortcut', action: 'toggle_sidebar' }}); }}
       else if (k === 'b' && e.shiftKey) {{ e.preventDefault(); post({{ type: 'shortcut', action: 'toggle_bmbar' }}); }}
     }}

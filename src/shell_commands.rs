@@ -670,6 +670,17 @@ impl BrowserApp {
                             });
                         }
                     }
+                    8 => {
+                        self.push_event(
+                            shell_wv,
+                            json!({
+                                "type": "open_tab_group_modal",
+                                "tab_id": tab.id,
+                                "group_name": tab.group_name,
+                                "group_color": tab.group_color,
+                            }),
+                        );
+                    }
                     _ => {}
                 }
             }
@@ -1279,6 +1290,120 @@ impl BrowserApp {
                         }
                     }
                 }
+            }
+            ShellCommand::FindInPage {
+                query,
+                forward,
+                clear,
+            } => {
+                if let Some(ref tid) = self.state.active_tab_id {
+                    if let Some(wv) = self.tab_webviews.get(tid) {
+                        let q_json = serde_json::to_string(&query).unwrap_or_else(|_| "\"\"".into());
+                        let tid_json = serde_json::to_string(tid).unwrap_or_else(|_| "\"\"".into());
+                        let fwd = if forward { "true" } else { "false" };
+                        let clr = if clear { "true" } else { "false" };
+                        let js = format!(
+                            r#"(function(){{
+  const q = {q_json};
+  const tid = {tid_json};
+  const fwd = {fwd};
+  const clr = {clr};
+  const post = (total, active) => {{ try {{ window.ipc && window.ipc.postMessage(JSON.stringify({{ type: 'find_result', tab_id: tid, total, active }})); }} catch(_){{}} }};
+  if (clr || !q) {{
+    try {{ window.getSelection().removeAllRanges(); }} catch(_){{}}
+    post(0, 0);
+    return;
+  }}
+  let total = 0;
+  try {{
+    const txt = (document.body && document.body.innerText) || '';
+    const esc = q.replace(/[.*+?^${{}}()|[\]\\]/g, '\\$&');
+    const m = txt.match(new RegExp(esc, 'gi'));
+    total = m ? m.length : 0;
+  }} catch(_) {{}}
+  const ok = window.find(q, false, !fwd, true, false, false, false);
+  post(total, ok && total > 0 ? 1 : 0);
+}})();"#
+                        );
+                        let _ = wv.evaluate_script(&js);
+                    }
+                }
+            }
+            ShellCommand::ImportBookmarksHtml { profile_id } => {
+                if let Some(path) = crate::storage::Storage::pick_open_html_dialog(window.hwnd()) {
+                    if let Ok(html) = std::fs::read_to_string(&path) {
+                        let pairs = crate::storage::Storage::parse_bookmarks_html(&html);
+                        let target_prof = if profile_id.trim().is_empty() {
+                            self.state.active_profile_id.clone()
+                        } else {
+                            profile_id
+                        };
+                        let mut added = 0usize;
+                        for (title, url) in pairs {
+                            let exists = self
+                                .state
+                                .bookmarks
+                                .iter()
+                                .any(|b| b.profile_id == target_prof && b.url == url);
+                            if !exists {
+                                self.state.bookmarks.push(Bookmark {
+                                    id: Uuid::new_v4().to_string(),
+                                    profile_id: target_prof.clone(),
+                                    title,
+                                    url,
+                                    favicon: String::new(),
+                                    thumbnail: String::new(),
+                                    folder: "Imported".to_string(),
+                                    created_at: Utc::now().to_rfc3339(),
+                                });
+                                added += 1;
+                            }
+                        }
+                        self.save_all();
+                        self.push_state(shell_wv);
+                        self.push_bookmarks_state(shell_wv);
+                        self.push_event(
+                            shell_wv,
+                            json!({ "type": "toast", "message": format!("✅ {added} bookmark berhasil diimpor!") }),
+                        );
+                    }
+                }
+            }
+            ShellCommand::SetTabGroup {
+                tab_id,
+                group_name,
+                group_color,
+            } => {
+                if let Some(t) = self.state.tabs.iter_mut().find(|x| x.id == tab_id) {
+                    t.group_name = group_name.trim().to_string();
+                    t.group_color = if t.group_name.is_empty() {
+                        String::new()
+                    } else if group_color.trim().is_empty() {
+                        "#6366f1".to_string()
+                    } else {
+                        group_color.trim().to_string()
+                    };
+                }
+                self.save_all();
+                self.push_tabs_state(shell_wv);
+            }
+            ShellCommand::TriggerPhyDmGrab => {
+                if let Some(ref tid) = self.state.active_tab_id {
+                    if let Some(t) = self.state.tabs.iter().find(|x| &x.id == tid) {
+                        if t.url.starts_with("http") {
+                            let _ = proxy.send_event(UserEvent::WebContextAction {
+                                tab_id: tid.clone(),
+                                action: "phydm_grab_page".to_string(),
+                                value: t.url.clone(),
+                            });
+                            return;
+                        }
+                    }
+                }
+                self.push_event(
+                    shell_wv,
+                    json!({ "type": "toast", "message": "Buka halaman web terlebih dahulu untuk Grab Media" }),
+                );
             }
             ShellCommand::SavePassword {
                 id,

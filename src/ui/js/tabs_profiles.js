@@ -307,10 +307,13 @@
       list.appendChild(pRow);
     }
 
-    for (const t of normalTabs) {
+    state.collapsedTabGroups = state.collapsedTabGroups || {};
+    const renderedGroups = new Set();
+    const renderNormalTab = (t, inGroup) => {
       const isAct = activeTab && activeTab.id === t.id;
       const item = document.createElement('div');
-      item.className = 'tab-item' + (isAct ? ' active' : '') + (t.is_sleeping ? ' sleeping' : '');
+      item.className = 'tab-item' + (isAct ? ' active' : '') + (t.is_sleeping ? ' sleeping' : '') + (inGroup ? ' in-group' : '');
+      if (inGroup && t.group_color) item.style.setProperty('--group-color', t.group_color);
       item.setAttribute('data-tab-id', t.id);
       item.title = `${t.title || 'New Tab'} — Seret untuk geser • Klik kanan untuk Pin/Tutup`;
       const domain = extractDomain(t.url) || (t.url === 'phy://newtab' ? 'New Tab' : t.url);
@@ -371,6 +374,29 @@
       };
       wireTabDrag(item, t, false);
       list.appendChild(item);
+    };
+
+    for (const t of normalTabs) {
+      const gname = (t.group_name || '').trim();
+      if (!gname) {
+        renderNormalTab(t, false);
+        continue;
+      }
+      if (renderedGroups.has(gname)) continue;
+      renderedGroups.add(gname);
+      const groupTabs = normalTabs.filter((x) => (x.group_name || '').trim() === gname);
+      const collapsed = !!state.collapsedTabGroups[gname];
+      const hdr = document.createElement('div');
+      hdr.className = 'tab-group-header';
+      hdr.innerHTML = `<span class="tab-group-dot" style="background:${escapeHtml(t.group_color || '#6366f1')}"></span><span>${collapsed ? '▸' : '▾'} ${escapeHtml(gname)}</span><span class="tab-group-count">${groupTabs.length}</span>`;
+      hdr.onclick = () => {
+        state.collapsedTabGroups[gname] = !collapsed;
+        renderSidebar(prof, activeTab);
+      };
+      list.appendChild(hdr);
+      if (!collapsed) {
+        for (const gt of groupTabs) renderNormalTab(gt, true);
+      }
     }
   }
 
@@ -707,7 +733,7 @@
   }
 
   function renderOverlays() {
-    const views = ['view-newtab', 'view-vault', 'view-bookmarks', 'view-history', 'view-notes', 'view-favbooks', 'view-lan', 'view-ext', 'view-settings', 'view-profile-modal', 'view-cmd-palette', 'view-bookmark-modal', 'view-delete-profile-modal', 'view-switch-profile-modal', 'view-vault-unlock-modal', 'view-web-panel-modal'];
+    const views = ['view-newtab', 'view-vault', 'view-bookmarks', 'view-history', 'view-notes', 'view-favbooks', 'view-lan', 'view-ext', 'view-settings', 'view-profile-modal', 'view-cmd-palette', 'view-bookmark-modal', 'view-delete-profile-modal', 'view-switch-profile-modal', 'view-vault-unlock-modal', 'view-web-panel-modal', 'view-tab-group-modal'];
     for (const v of views) $(v).classList.add('hidden');
 
     // Rail active states

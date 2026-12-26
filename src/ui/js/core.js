@@ -203,6 +203,7 @@
     'switch-profile-modal',
     'vault-unlock-modal',
     'web-panel-modal',
+    'tab-group-modal',
   ]);
 
   function isContentVisible() {

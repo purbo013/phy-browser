@@ -162,6 +162,76 @@ impl Storage {
         None
     }
 
+    pub fn pick_open_html_dialog(hwnd_raw: isize) -> Option<PathBuf> {
+        use windows::core::PWSTR;
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::Controls::Dialogs::{
+            GetOpenFileNameW, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST, OPENFILENAMEW,
+        };
+        let mut buffer = vec![0u16; 4096];
+        let filter: Vec<u16> = "Bookmarks HTML (*.html;*.htm)\0*.html;*.htm\0\0"
+            .encode_utf16()
+            .collect();
+        let mut ofn = OPENFILENAMEW::default();
+        ofn.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
+        ofn.hwndOwner = HWND(hwnd_raw as *mut core::ffi::c_void);
+        ofn.lpstrFilter = windows::core::PCWSTR(filter.as_ptr());
+        ofn.lpstrFile = PWSTR(buffer.as_mut_ptr());
+        ofn.nMaxFile = buffer.len() as u32;
+        ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+        unsafe {
+            if GetOpenFileNameW(&mut ofn).as_bool() {
+                let len = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
+                return Some(PathBuf::from(String::from_utf16_lossy(&buffer[..len])));
+            }
+        }
+        None
+    }
+
+    pub fn parse_bookmarks_html(html: &str) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        let lower = html.to_ascii_lowercase();
+        let mut pos = 0usize;
+        while let Some(rel_a) = lower[pos..].find("<a ") {
+            let a_start = pos + rel_a;
+            let Some(rel_gt) = lower[a_start..].find('>') else {
+                break;
+            };
+            let tag_end = a_start + rel_gt;
+            let attrs = &html[a_start..tag_end];
+            let attrs_lower = &lower[a_start..tag_end];
+            let Some(rel_close) = lower[tag_end + 1..].find("</a>") else {
+                pos = tag_end + 1;
+                continue;
+            };
+            let title_raw = html[tag_end + 1..tag_end + 1 + rel_close].trim();
+            pos = tag_end + 1 + rel_close + 4;
+
+            if let Some(href_idx) = attrs_lower.find("href=\"") {
+                let rest = &attrs[href_idx + 6..];
+                if let Some(end_q) = rest.find('"') {
+                    let url = rest[..end_q].trim();
+                    if url.starts_with("http://") || url.starts_with("https://") {
+                        let title = title_raw
+                            .replace("&amp;", "&")
+                            .replace("&lt;", "<")
+                            .replace("&gt;", ">")
+                            .replace("&quot;", "\"");
+                        out.push((
+                            if title.is_empty() {
+                                url.to_string()
+                            } else {
+                                title
+                            },
+                            url.to_string(),
+                        ));
+                    }
+                }
+            }
+        }
+        out
+    }
+
     pub fn pick_open_backup_dialog(hwnd_raw: isize) -> Option<PathBuf> {
         use windows::core::PWSTR;
         use windows::Win32::Foundation::HWND;
@@ -469,6 +539,8 @@ impl Storage {
             is_pinned: false,
             is_playing_audio: false,
             is_muted: false,
+            group_name: String::new(),
+            group_color: String::new(),
             custom_title: None,
             zoom_level: 1.0,
             last_active_at: Utc::now().timestamp(),

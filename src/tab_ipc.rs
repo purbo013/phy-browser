@@ -151,6 +151,14 @@ impl BrowserApp {
                     self.push_tabs_state(shell_wv);
                 }
             }
+            "find_result" => {
+                let total = val.get("total").and_then(|v| v.as_u64()).unwrap_or(0);
+                let active = val.get("active").and_then(|v| v.as_u64()).unwrap_or(0);
+                self.push_event(
+                    shell_wv,
+                    json!({ "type": "find_result", "total": total, "active": active }),
+                );
+            }
             "phy_dm_rpc" => {
                 let req_id = val.get("req_id").and_then(|v| v.as_str()).unwrap_or("").to_string();
                 let payload = val.get("payload").cloned().unwrap_or_else(|| json!({}));

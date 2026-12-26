@@ -630,6 +630,7 @@ impl BrowserApp {
                 "process_count": stats.process_count,
                 "adblock_blocked": adblock::blocked_count(),
                 "vpn_split_status": vpn_proxy::get_split_tunnel_status(&self.state.settings.vpn_adapter),
+                "phy_dm_active": download_bridge::is_phydm_online(),
             }),
         );
     }
@@ -1139,6 +1140,8 @@ impl BrowserApp {
             is_pinned: false,
             is_playing_audio: false,
             is_muted: false,
+            group_name: String::new(),
+            group_color: String::new(),
             custom_title: None,
             zoom_level: self.state.settings.default_zoom.clamp(0.5, 2.0),
             last_active_at: Utc::now().timestamp(),

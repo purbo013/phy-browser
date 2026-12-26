@@ -10,6 +10,10 @@ use crate::{LanEvent, UserEvent};
 
 const PHY_DM_ADDR: ([u8; 4], u16) = ([127, 0, 0, 1], 9614);
 
+pub fn is_phydm_online() -> bool {
+    TcpStream::connect_timeout(&SocketAddr::from(PHY_DM_ADDR), Duration::from_millis(8)).is_ok()
+}
+
 fn http_request(method: &str, path: &str, body: Option<&str>) -> Result<(u16, String), String> {
     let addr = SocketAddr::from(PHY_DM_ADDR);
     let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(600))
