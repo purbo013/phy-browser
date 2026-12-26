@@ -1298,6 +1298,27 @@ impl BrowserApp {
                     }
                 }
             }
+            ShellCommand::ShowFloatingPanel {
+                kind,
+                x,
+                y,
+                align_right,
+                payload,
+            } => {
+                let _ = proxy.send_event(UserEvent::ShowFloatingPanel {
+                    kind,
+                    x,
+                    y,
+                    align_right,
+                    payload,
+                });
+            }
+            ShellCommand::HideFloatingPanel { kind } => {
+                let _ = proxy.send_event(UserEvent::HideFloatingPanel { kind });
+            }
+            ShellCommand::UpdateFloatingPanel { kind, payload } => {
+                let _ = proxy.send_event(UserEvent::UpdateFloatingPanel { kind, payload });
+            }
         }
     }
 }

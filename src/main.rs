@@ -5,6 +5,7 @@ mod blocker;
 mod crypto;
 mod download_bridge;
 mod extensions;
+mod floating_panel;
 mod lan_share;
 mod logger;
 mod models;
@@ -41,6 +42,7 @@ use wry::{
 
 use crate::blocker::{is_system_url, BlockDecision, BlockerEngine};
 use crate::extensions::{build_extensions_init_script, load_extensions};
+use crate::floating_panel::FloatingPanelHost;
 use crate::lan_share::{LanEvent, LanShareService};
 use crate::models::{
     HistoryItem, InstalledExtension, PasswordEntry, PendingPasswordPrompt, PersistedState,
@@ -69,6 +71,21 @@ pub(crate) enum UserEvent {
     },
     OpenContextMenu(WebContextPayload),
     CtxIpc(String),
+    FloatIpc(String),
+    ShowFloatingPanel {
+        kind: String,
+        x: f64,
+        y: f64,
+        align_right: bool,
+        payload: Value,
+    },
+    HideFloatingPanel {
+        kind: Option<String>,
+    },
+    UpdateFloatingPanel {
+        kind: String,
+        payload: Value,
+    },
     PhyDmRpcReply {
         tab_id: String,
         req_id: String,
@@ -412,6 +429,31 @@ impl BrowserApp {
         if let Err(e) = shell_wv.evaluate_script(&js) {
             logger::log_error("SHELL_EVAL", &format!("{e:?}"));
         }
+    }
+
+    fn quick_menu_payload(&self) -> Value {
+        let active_prof = self
+            .state
+            .profiles
+            .iter()
+            .find(|pr| pr.id == self.state.active_profile_id);
+        let accent = active_prof
+            .map(|pr| pr.color.clone())
+            .unwrap_or_else(|| "#6366f1".to_string());
+        let zoom_pct = self
+            .state
+            .active_tab_id
+            .as_ref()
+            .and_then(|aid| self.state.tabs.iter().find(|t| &t.id == aid))
+            .map(|t| (t.zoom_level * 100.0).round() as i32)
+            .unwrap_or(100);
+        json!({
+            "theme": self.state.settings.theme,
+            "accent": accent,
+            "settings": self.state.settings,
+            "adblock_blocked": adblock::blocked_count(),
+            "zoom_pct": zoom_pct,
+        })
     }
 
     fn push_event(&self, shell_wv: &WebView, payload: Value) {
@@ -1213,6 +1255,13 @@ fn main() -> wry::Result<()> {
             None
         }
     };
+    let mut float_host = FloatingPanelHost::new(
+        &event_loop,
+        &window,
+        &mut shell_context,
+        &shell_args,
+        proxy.clone(),
+    );
     let mut pending_ctx_payload: Option<Value> = None;
     let mut last_ctx_shown = Instant::now() - Duration::from_secs(10);
     let mut last_state_save = Instant::now();
@@ -1265,6 +1314,10 @@ fn main() -> wry::Result<()> {
                 Event::UserEvent(UserEvent::LanEvent(_)) => "LanEvent".to_string(),
                 Event::UserEvent(UserEvent::WebContextAction { action, .. }) => format!("WebCtxAction:{action}"),
                 Event::UserEvent(UserEvent::OpenContextMenu(_)) => "OpenContextMenu".to_string(),
+                Event::UserEvent(UserEvent::FloatIpc(_)) => "FloatIpc".to_string(),
+                Event::UserEvent(UserEvent::ShowFloatingPanel { .. }) => "ShowFloatingPanel".to_string(),
+                Event::UserEvent(UserEvent::HideFloatingPanel { .. }) => "HideFloatingPanel".to_string(),
+                Event::UserEvent(UserEvent::UpdateFloatingPanel { .. }) => "UpdateFloatingPanel".to_string(),
                 Event::UserEvent(UserEvent::CtxIpc(_)) => "CtxIpc".to_string(),
                 Event::NewEvents(StartCause::ResumeTimeReached { .. }) => "TimerTick".to_string(),
                 Event::WindowEvent { event: we, .. } => format!("WindowEvent:{we:?}"),
@@ -1724,7 +1777,109 @@ fn main() -> wry::Result<()> {
                         }
                     }
                 }
+                UserEvent::ShowFloatingPanel {
+                    kind,
+                    x,
+                    y,
+                    align_right,
+                    payload,
+                } => {
+                    float_host.show_panel(&window, &kind, x, y, align_right, payload);
+                }
+                UserEvent::HideFloatingPanel { kind } => {
+                    if let Some(closed_kind) = float_host.hide(kind.as_deref()) {
+                        if closed_kind == "quick_menu" {
+                            app.push_event(
+                                &shell_wv,
+                                json!({ "type": "floating_panel_closed", "kind": closed_kind }),
+                            );
+                        }
+                    }
+                }
+                UserEvent::UpdateFloatingPanel { kind, payload } => {
+                    float_host.update_live_payload(&kind, payload);
+                }
+                UserEvent::FloatIpc(raw) => {
+                    if let Ok(val) = serde_json::from_str::<Value>(&raw) {
+                        let cmd = val.get("cmd").and_then(|v| v.as_str()).unwrap_or("");
+                        match cmd {
+                            "ready" => {
+                                float_host.mark_ready();
+                            }
+                            "measured" => {
+                                let kind = val.get("kind").and_then(|v| v.as_str()).unwrap_or("");
+                                let w = val.get("width").and_then(|v| v.as_f64()).unwrap_or(280.0);
+                                let h = val.get("height").and_then(|v| v.as_f64()).unwrap_or(200.0);
+                                let ax = val.get("anchor_x").and_then(|v| v.as_i64()).unwrap_or(100) as i32;
+                                let ay = val.get("anchor_y").and_then(|v| v.as_i64()).unwrap_or(100) as i32;
+                                let align_right = val.get("align_right").and_then(|v| v.as_bool()).unwrap_or(false);
+                                let interactive = val.get("interactive").and_then(|v| v.as_bool()).unwrap_or(false);
+                                float_host.apply_measured_bounds(
+                                    &window,
+                                    kind,
+                                    w,
+                                    h,
+                                    ax,
+                                    ay,
+                                    align_right,
+                                    interactive,
+                                );
+                            }
+                            "close" => {
+                                let kind = val.get("kind").and_then(|v| v.as_str());
+                                if let Some(closed_kind) = float_host.hide(kind) {
+                                    app.push_event(
+                                        &shell_wv,
+                                        json!({ "type": "floating_panel_closed", "kind": closed_kind }),
+                                    );
+                                }
+                            }
+                            "toast" => {
+                                let msg = val.get("message").and_then(|v| v.as_str()).unwrap_or("");
+                                if !msg.is_empty() {
+                                    app.push_event(
+                                        &shell_wv,
+                                        json!({ "type": "toast", "message": msg }),
+                                    );
+                                }
+                            }
+                            "shell_cmd" => {
+                                if let Some(payload) = val.get("payload") {
+                                    if let Ok(shell_cmd) = serde_json::from_value::<ShellCommand>(payload.clone()) {
+                                        app.handle_shell_command(shell_cmd, &window, &shell_wv, &proxy);
+                                    }
+                                }
+                                if let Some(toast_msg) = val.get("toast").and_then(|v| v.as_str()) {
+                                    if !toast_msg.is_empty() {
+                                        app.push_event(
+                                            &shell_wv,
+                                            json!({ "type": "toast", "message": toast_msg }),
+                                        );
+                                    }
+                                }
+                                if float_host.is_visible() && float_host.active_kind() == Some("quick_menu") {
+                                    float_host.update_live_payload("quick_menu", app.quick_menu_payload());
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
             },
+            Event::WindowEvent {
+                window_id,
+                event: WindowEvent::Focused(false),
+                ..
+            } if window_id == float_host.window_id() => {
+                if float_host.should_hide_on_blur() {
+                    if let Some(closed_kind) = float_host.hide(Some("quick_menu")) {
+                        app.push_event(
+                            &shell_wv,
+                            json!({ "type": "floating_panel_closed", "kind": closed_kind }),
+                        );
+                    }
+                }
+            }
             Event::WindowEvent {
                 window_id,
                 event: WindowEvent::Focused(false),
@@ -1740,6 +1895,12 @@ fn main() -> wry::Result<()> {
                 ..
             } if window_id == window.id() => {
                 if is_foreground_other_process() {
+                    if let Some(closed_kind) = float_host.hide(None) {
+                        app.push_event(
+                            &shell_wv,
+                            json!({ "type": "floating_panel_closed", "kind": closed_kind }),
+                        );
+                    }
                     if let Some(aid) = app.state.active_tab_id.clone() {
                         app.trigger_auto_pip_for_tab(&aid);
                     }
@@ -1772,6 +1933,13 @@ fn main() -> wry::Result<()> {
                 window_id,
                 event: WindowEvent::Resized(size),
                 ..
+            } if window_id == float_host.window_id() => {
+                float_host.on_resized(size.width, size.height);
+            }
+            Event::WindowEvent {
+                window_id,
+                event: WindowEvent::Resized(size),
+                ..
             } if window_id == ctx_window.id() => {
                 if size.width > 0 && size.height > 0 {
                     if let Some(wv) = &ctx_wv {
@@ -1791,6 +1959,14 @@ fn main() -> wry::Result<()> {
                 event: WindowEvent::Resized(size),
                 ..
             } if window_id == window.id() => {
+                if float_host.is_visible() {
+                    if let Some(closed_kind) = float_host.hide(None) {
+                        app.push_event(
+                            &shell_wv,
+                            json!({ "type": "floating_panel_closed", "kind": closed_kind }),
+                        );
+                    }
+                }
                 if size.width > 0 && size.height > 0 {
                     on_main_window_geometry_changed(&window, &shell_wv, &mut app, &proxy);
                 }
@@ -1800,6 +1976,14 @@ fn main() -> wry::Result<()> {
                 event: WindowEvent::ScaleFactorChanged { .. },
                 ..
             } if window_id == window.id() => {
+                if float_host.is_visible() {
+                    if let Some(closed_kind) = float_host.hide(None) {
+                        app.push_event(
+                            &shell_wv,
+                            json!({ "type": "floating_panel_closed", "kind": closed_kind }),
+                        );
+                    }
+                }
                 on_main_window_geometry_changed(&window, &shell_wv, &mut app, &proxy);
             }
             Event::WindowEvent {
@@ -1807,6 +1991,14 @@ fn main() -> wry::Result<()> {
                 event: WindowEvent::Moved(_),
                 ..
             } if window_id == window.id() => {
+                if float_host.is_visible() {
+                    if let Some(closed_kind) = float_host.hide(None) {
+                        app.push_event(
+                            &shell_wv,
+                            json!({ "type": "floating_panel_closed", "kind": closed_kind }),
+                        );
+                    }
+                }
                 app.notify_active_webview_moved(&shell_wv);
             }
             _ => {}

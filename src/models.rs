@@ -598,6 +598,24 @@ pub enum ShellCommand {
         tab_id: String,
         title: String,
     },
+    ShowFloatingPanel {
+        kind: String,
+        x: f64,
+        y: f64,
+        #[serde(default)]
+        align_right: bool,
+        #[serde(default)]
+        payload: serde_json::Value,
+    },
+    HideFloatingPanel {
+        #[serde(default)]
+        kind: Option<String>,
+    },
+    UpdateFloatingPanel {
+        kind: String,
+        #[serde(default)]
+        payload: serde_json::Value,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -133,6 +133,11 @@
         $('lan-unread-dot').classList.remove('hidden');
       }
       if (state.overlay === 'lan') renderLanPanel();
+    } else if (event.type === 'floating_panel_closed') {
+      if (event.kind === 'quick_menu') {
+        state.quickMenuOpen = false;
+        if ($('btn-quick-menu')) $('btn-quick-menu').classList.remove('active');
+      }
     } else if (event.type === 'toast') {
       showToast(event.message || '');
     }

@@ -65,6 +65,7 @@
     selectedEmoji: '🚀',
     selectedColor: '#6366f1',
     revealedPwIds: new Set(),
+    quickMenuOpen: false,
   };
 
   const APP_ICON_URI = '__PHY_ICON_URI__';
@@ -203,13 +204,6 @@
         cutouts.push({ x: 0, y: 0, width: rw, height: vh, sharp: true });
       }
     }
-    const phc = $('profile-hover-card');
-    if (phc && !phc.classList.contains('hidden')) {
-      const pr = phc.getBoundingClientRect();
-      if (pr.width > 0 && pr.height > 0) {
-        cutouts.push({ x: pr.left, y: pr.top, width: pr.width, height: pr.height });
-      }
-    }
     const sb = $('tab-sidebar');
     if (sb && sb.classList.contains('floating') && !sb.classList.contains('collapsed') && state.settings.tab_layout !== 'horizontal') {
       const sbRect = sb.getBoundingClientRect();
@@ -222,13 +216,6 @@
       const blkRect = blk.getBoundingClientRect();
       if (blkRect.width > 0 && blkRect.height > 0) {
         cutouts.push({ x: blkRect.left, y: blkRect.top, width: blkRect.width, height: blkRect.height });
-      }
-    }
-    const qm = $('quick-menu-popover');
-    if (qm && !qm.classList.contains('hidden')) {
-      const qmRect = qm.getBoundingClientRect();
-      if (qmRect.width > 0 && qmRect.height > 0) {
-        cutouts.push({ x: qmRect.left, y: qmRect.top, width: qmRect.width, height: qmRect.height });
       }
     }
     send({
@@ -378,47 +365,30 @@
     }
   }
 
-  function renderQuickMenu() {
-    const abEnabled = !!state.settings.adblock_enabled;
-    const abLvl = Math.max(1, Math.min(3, Number(state.settings.adblock_level) || 1));
-    const abDescs = {
-      1: 'Standard: blokir iklan & tracker umum dengan aman.',
-      2: 'Aggressive: tambah blokir iklan video (VAST/pre-roll), sidebar & pop-up.',
-      3: 'Strict: blokir maksimal termasuk banner/promo samping & tracker ketat.',
+  function buildQuickMenuPayload() {
+    const prof = getActiveProfile();
+    const tab = getActiveTab();
+    return {
+      theme: state.settings.theme || 'dark',
+      accent: (prof && prof.color) || '#6366f1',
+      settings: state.settings,
+      adblock_blocked: Number(state.adblock_blocked || 0),
+      zoom_pct: tab ? Math.round((tab.zoom_level || 1.0) * 100) : 100,
     };
-    if ($('qm-bookmarks-bar')) $('qm-bookmarks-bar').checked = state.settings.show_bookmarks_bar !== false;
-    if ($('qm-adblock-toggle')) $('qm-adblock-toggle').checked = abEnabled;
-    if ($('qm-adblock-levels')) $('qm-adblock-levels').classList.toggle('disabled', !abEnabled);
-    if ($('qm-adblock-desc')) $('qm-adblock-desc').textContent = abEnabled ? abDescs[abLvl] : 'Ad-Blocker sedang nonaktif.';
-    const abBadge = $('qm-adblock-badge');
-    if (abBadge) {
-      const abNames = { 1: 'STANDARD', 2: 'AGGRESSIVE', 3: 'STRICT' };
-      const cnt = Number(state.adblock_blocked || 0);
-      abBadge.textContent = abEnabled
-        ? `AKTIF • ${abNames[abLvl]}${cnt > 0 ? ` • ${cnt} diblokir` : ''}`
-        : 'NONAKTIF';
-      abBadge.classList.toggle('off', !abEnabled);
-    }
-    document.querySelectorAll('[data-qm-adblock-level]').forEach((b) => {
-      b.classList.toggle('active', Number(b.getAttribute('data-qm-adblock-level')) === abLvl);
+  }
+
+  function renderQuickMenu() {
+    if (!state.quickMenuOpen) return;
+    send({
+      cmd: 'update_floating_panel',
+      kind: 'quick_menu',
+      payload: buildQuickMenuPayload(),
     });
-    const wp = (state.settings.ntp_wallpaper || '').trim();
-    document.querySelectorAll('[data-qm-wp]').forEach((b) => {
-      b.classList.toggle('active', (b.getAttribute('data-qm-wp') || '') === wp);
-    });
-    if ($('qm-wp-url') && document.activeElement !== $('qm-wp-url')) {
-      $('qm-wp-url').value = wp.startsWith('http') ? wp : '';
-    }
-    if ($('qm-auto-pip')) $('qm-auto-pip').checked = state.settings.auto_pip !== false;
-    if ($('qm-sidebar-floating')) $('qm-sidebar-floating').checked = !!state.settings.sidebar_floating;
-    if ($('qm-rail-autohide')) $('qm-rail-autohide').checked = !!state.settings.profile_rail_autohide;
   }
 
   function closeQuickMenu() {
-    const qm = $('quick-menu-popover');
-    if (qm && !qm.classList.contains('hidden')) {
-      qm.classList.add('hidden');
-      if ($('btn-quick-menu')) $('btn-quick-menu').classList.remove('active');
-      scheduleViewportLayoutSync();
-    }
+    if (!state.quickMenuOpen) return;
+    state.quickMenuOpen = false;
+    if ($('btn-quick-menu')) $('btn-quick-menu').classList.remove('active');
+    send({ cmd: 'hide_floating_panel', kind: 'quick_menu' });
   }

@@ -472,115 +472,27 @@
   $('btn-cmd-palette').onclick = () => state.overlay === 'cmd-palette' ? closeOverlay() : openOverlay('cmd-palette');
   $('btn-ram-monitor').onclick = () => { send({ cmd: 'sleep_inactive_tabs' }); };
 
-  // ---- Top-Right Quick Menu Popover ----
+  // ---- Top-Right Quick Menu Popover (Rendered in anti-aliased Floating Owned WebView) ----
   $('btn-quick-menu').onclick = (e) => {
     e.stopPropagation();
-    const qm = $('quick-menu-popover');
-    const willOpen = qm.classList.contains('hidden');
-    qm.classList.toggle('hidden', !willOpen);
-    $('btn-quick-menu').classList.toggle('active', willOpen);
-    if (willOpen) renderQuickMenu();
-    scheduleViewportLayoutSync();
-  };
-  $('qm-close').onclick = closeQuickMenu;
-  $('quick-menu-popover').addEventListener('click', (e) => e.stopPropagation());
-  window.addEventListener('click', () => closeQuickMenu());
-
-  $('qm-zoom-out').onclick = () => send({ cmd: 'zoom', delta: -0.1 });
-  $('qm-zoom-reset').onclick = () => send({ cmd: 'zoom', delta: 0.0, reset: true });
-  $('qm-zoom-in').onclick = () => send({ cmd: 'zoom', delta: 0.1 });
-
-  $('qm-bookmarks-bar').onchange = () => {
-    const next = $('qm-bookmarks-bar').checked;
-    send({ cmd: 'update_settings', settings: { ...state.settings, show_bookmarks_bar: next } });
-    showToast(next ? 'Bookmark Bar ditampilkan' : 'Bookmark Bar disembunyikan');
-  };
-
-  $('qm-adblock-toggle').onchange = () => {
-    const next = $('qm-adblock-toggle').checked;
-    send({ cmd: 'update_settings', settings: { ...state.settings, adblock_enabled: next } });
-    showToast(next ? 'Ad-Blocker diaktifkan' : 'Ad-Blocker dinonaktifkan');
-  };
-  document.querySelectorAll('[data-qm-adblock-level]').forEach((btn) => {
-    btn.onclick = () => {
-      const level = Number(btn.getAttribute('data-qm-adblock-level')) || 1;
-      const names = { 1: 'Standard', 2: 'Aggressive', 3: 'Strict' };
-      send({ cmd: 'update_settings', settings: { ...state.settings, adblock_enabled: true, adblock_level: level } });
-      showToast(`Ad-Blocker diatur ke level ${names[level]}`);
-    };
-  });
-
-  document.querySelectorAll('[data-qm-wp]').forEach((btn) => {
-    btn.onclick = () => {
-      const wp = btn.getAttribute('data-qm-wp') || '';
-      send({ cmd: 'update_settings', settings: { ...state.settings, ntp_wallpaper: wp } });
-      showToast(wp ? 'Wallpaper New Tab diperbarui' : 'Wallpaper dikembalikan ke default');
-    };
-  });
-  $('qm-wp-reset').onclick = () => {
-    send({ cmd: 'update_settings', settings: { ...state.settings, ntp_wallpaper: '' } });
-    showToast('Wallpaper dikembalikan ke default');
-  };
-  $('qm-wp-apply').onclick = () => {
-    const url = ($('qm-wp-url').value || '').trim();
-    if (!url || !/^https?:\/\//i.test(url)) {
-      showToast('Masukkan URL gambar diawali http:// atau https://');
+    if (state.quickMenuOpen) {
+      closeQuickMenu();
       return;
     }
-    send({ cmd: 'update_settings', settings: { ...state.settings, ntp_wallpaper: url } });
-    showToast('Wallpaper URL diterapkan');
+    hideProfileHoverCard();
+    state.quickMenuOpen = true;
+    $('btn-quick-menu').classList.add('active');
+    const r = $('btn-quick-menu').getBoundingClientRect();
+    send({
+      cmd: 'show_floating_panel',
+      kind: 'quick_menu',
+      x: Math.round(r.right),
+      y: Math.round(r.bottom + 6),
+      align_right: true,
+      payload: buildQuickMenuPayload(),
+    });
   };
-  $('qm-wp-url').onkeydown = (e) => { if (e.key === 'Enter') $('qm-wp-apply').click(); };
-  $('qm-wp-upload').onclick = () => $('qm-wp-file').click();
-  $('qm-wp-file').onchange = (e) => {
-    const file = e.target.files && e.target.files[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = () => {
-        const maxDim = 1600;
-        let w = img.width;
-        let h = img.height;
-        if (w > maxDim || h > maxDim) {
-          const ratio = Math.min(maxDim / w, maxDim / h);
-          w = Math.round(w * ratio);
-          h = Math.round(h * ratio);
-        }
-        const canvas = document.createElement('canvas');
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext('2d');
-        ctx.drawImage(img, 0, 0, w, h);
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
-        send({ cmd: 'update_settings', settings: { ...state.settings, ntp_wallpaper: dataUrl } });
-        showToast('Wallpaper lokal diterapkan!');
-      };
-      img.src = String(reader.result || '');
-    };
-    reader.readAsDataURL(file);
-    e.target.value = '';
-  };
-
-  $('qm-pip-now').onclick = () => {
-    closeQuickMenu();
-    send({ cmd: 'toggle_pip' });
-  };
-  $('qm-auto-pip').onchange = () => {
-    const next = $('qm-auto-pip').checked;
-    send({ cmd: 'update_settings', settings: { ...state.settings, auto_pip: next } });
-    showToast(next ? 'Auto Floating Video (PiP) aktif' : 'Auto Floating Video (PiP) nonaktif');
-  };
-  $('qm-sidebar-floating').onchange = () => {
-    const next = $('qm-sidebar-floating').checked;
-    send({ cmd: 'update_settings', settings: { ...state.settings, sidebar_floating: next } });
-    showToast(next ? 'Sidebar Floating diaktifkan' : 'Sidebar Floating dinonaktifkan');
-  };
-  $('qm-rail-autohide').onchange = () => {
-    const next = $('qm-rail-autohide').checked;
-    send({ cmd: 'update_settings', settings: { ...state.settings, profile_rail_autohide: next } });
-    showToast(next ? 'Auto-Hide Profile Rail diaktifkan' : 'Profile Rail selalu tampil');
-  };
+  window.addEventListener('click', () => closeQuickMenu());
 
   document.querySelectorAll('[data-close-overlay]').forEach((b) => (b.onclick = closeOverlay));
   document.querySelectorAll('.modal-backdrop').forEach((bd) => {
@@ -1068,8 +980,7 @@
   // Global keyboard shortcuts inside Shell UI
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
-      const qm = $('quick-menu-popover');
-      if (qm && !qm.classList.contains('hidden')) {
+      if (state.quickMenuOpen) {
         closeQuickMenu();
         return;
       }

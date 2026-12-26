@@ -1,88 +1,65 @@
   let phcTimer = 0;
+  let phcVisible = false;
   function hideProfileHoverCard() {
     if (phcTimer) { clearTimeout(phcTimer); phcTimer = 0; }
-    const card = $('profile-hover-card');
-    if (card && !card.classList.contains('hidden')) {
-      card.classList.add('hidden');
-      scheduleViewportLayoutSync();
+    if (phcVisible) {
+      phcVisible = false;
+      send({ cmd: 'hide_floating_panel', kind: 'profile_hover' });
     }
   }
 
   function showProfileHoverCard(p, anchorEl) {
-    if (!p || !anchorEl || state.draggingProfileId) return;
+    if (!p || !anchorEl || state.draggingProfileId || state.quickMenuOpen) return;
     if (phcTimer) clearTimeout(phcTimer);
     phcTimer = setTimeout(() => {
       phcTimer = 0;
-      if (state.draggingProfileId) return;
-      const card = $('profile-hover-card');
-      if (!card) return;
+      if (state.draggingProfileId || state.quickMenuOpen) return;
       const isLocked = !!p.pin_hash;
       const tabs = state.tabs.filter((t) => t.profile_id === p.id);
       const pins = p.pinned_apps || [];
       const emails = (p.emails || []).filter((e) => e && e.trim() !== '');
-      card.style.setProperty('--phc-color', p.color || '#6366f1');
-
-      const emailsHtml = emails.length
-        ? `<div class="phc-emails">${emails.map((em) => `<div class="phc-email-pill" title="${escapeHtml(em)}">📧 ${escapeHtml(em)}</div>`).join('')}</div>`
-        : '';
-
-      let bodyHtml = '';
-      if (isLocked) {
-        bodyHtml = `${emailsHtml}<div class="phc-empty">🔒 Terkunci PIN • ${pins.length} Pin • ${tabs.length} Tab Aktif</div>`;
-      } else {
-        const pinsHtml = pins.length
-          ? `<div>
-              <div class="phc-sec-lbl">Pinned Apps (${pins.length})</div>
-              <div class="phc-pins">${pins.slice(0, 6).map((a) => `
-                <div class="phc-pin-chip">
-                  <img src="${escapeHtml(getPinnedFavicon(a))}" onerror="this.src='${APP_ICON_URI}'" />
-                  <span>${escapeHtml(getPinnedDomainLabel(a))}</span>
-                </div>`).join('')}
-              </div>
-            </div>`
-          : '';
-
-        const latestTabs = [...tabs]
-          .sort((a, b) => (b.last_active_at || 0) - (a.last_active_at || 0))
-          .slice(0, 4);
-        const tabsHtml = latestTabs.length
-          ? `<div>
-              <div class="phc-sec-lbl">Tab Terakhir</div>
-              <div class="phc-tabs">${latestTabs.map((t) => {
-                const fav = (t.favicon && t.favicon.trim()) ? t.favicon.trim() : APP_ICON_URI;
-                const title = t.custom_title || t.title || extractDomain(t.url) || 'Tab Baru';
-                const isActive = t.id === state.active_tab_id;
-                return `<div class="phc-tab-row${isActive ? ' active' : ''}">
-                  <img src="${escapeHtml(fav)}" onerror="this.src='${APP_ICON_URI}'" />
-                  <span class="phc-tab-title">${escapeHtml(title)}</span>
-                  ${t.is_sleeping ? '<span title="Sleeping">💤</span>' : ''}
-                </div>`;
-              }).join('')}</div>
-            </div>`
-          : `<div class="phc-empty">Belum ada tab terbuka</div>`;
-        bodyHtml = `${emailsHtml}${pinsHtml}${tabsHtml}`;
-      }
-
-      card.innerHTML = `
-        <div class="phc-head">
-          <div class="phc-prof">
-            <span class="phc-dot"></span>
-            <span class="phc-name">${escapeHtml(p.name)}${isLocked ? ' 🔒' : ''}</span>
-          </div>
-          <span class="phc-count">${tabs.length} tab</span>
-        </div>
-        ${bodyHtml}
-      `;
+      const latestTabs = isLocked
+        ? []
+        : [...tabs]
+            .sort((a, b) => (b.last_active_at || 0) - (a.last_active_at || 0))
+            .slice(0, 4)
+            .map((t) => ({
+              favicon: (t.favicon && t.favicon.trim()) ? t.favicon.trim() : APP_ICON_URI,
+              title: t.custom_title || t.title || extractDomain(t.url) || 'Tab Baru',
+              active: t.id === state.active_tab_id,
+              sleeping: !!t.is_sleeping,
+            }));
 
       const ar = anchorEl.getBoundingClientRect();
       const railRect = $('profile-rail').getBoundingClientRect();
-      card.style.left = `${Math.max(62, Math.round(railRect.right + 8))}px`;
-      card.style.top = '8px';
-      card.classList.remove('hidden');
-      const ch = card.offsetHeight || 160;
-      const top = Math.max(8, Math.min(window.innerHeight - ch - 10, Math.round(ar.top)));
-      card.style.top = `${top}px`;
-      scheduleViewportLayoutSync();
+      const anchorX = Math.max(62, Math.round(railRect.right + 8));
+      const anchorY = Math.max(8, Math.round(ar.top));
+
+      phcVisible = true;
+      send({
+        cmd: 'show_floating_panel',
+        kind: 'profile_hover',
+        x: anchorX,
+        y: anchorY,
+        align_right: false,
+        payload: {
+          theme: state.settings.theme || 'dark',
+          accent: p.color || '#6366f1',
+          name: p.name,
+          color: p.color || '#6366f1',
+          is_locked: isLocked,
+          tab_count: tabs.length,
+          pin_count: pins.length,
+          emails,
+          pins: isLocked
+            ? []
+            : pins.slice(0, 6).map((a) => ({
+                favicon: getPinnedFavicon(a),
+                label: getPinnedDomainLabel(a),
+              })),
+          tabs: latestTabs,
+        },
+      });
     }, 90);
   }
 

@@ -10,7 +10,7 @@
 <body>
   <div id="app" class="app-shell">
     <div class="rail-hotzone hidden" id="profile-rail-hotzone" title="Arahkan kursor ke tepi kiri untuk menampilkan daftar profil"></div>
-    <div class="profile-hover-card hidden" id="profile-hover-card"></div>
+    <!-- Profile Hover Card rendered in Floating Owned WebView -->
     <!-- Far-Left Profile/Workspace Rail (Shift-style) -->
     <aside class="profile-rail" id="profile-rail">
       <div class="brand-logo" title="PhyBrowser — Multi-Account Rust Browser" id="btn-home-logo">
@@ -1025,119 +1025,7 @@
     </main>
   </div>
 
-  <!-- Quick Menu Popover (Top-Right next to RAM) -->
-  <div class="qm-popover hidden" id="quick-menu-popover">
-    <div class="qm-header">
-      <div class="qm-header-left">
-        <span class="qm-header-icon">⚡</span>
-        <div>
-          <div class="qm-title">Menu Cepat</div>
-          <div class="qm-subtitle">Tampilan, Privasi &amp; Ruang Kerja</div>
-        </div>
-      </div>
-      <button class="btn-close-panel qm-close" id="qm-close" title="Tutup">✕</button>
-    </div>
-
-    <div class="qm-body">
-      <!-- Card 1: Zoom & Bookmark Bar -->
-      <div class="qm-card">
-        <div class="qm-row">
-          <div class="qm-label-wrap">
-            <span class="qm-icon-badge">🔍</span>
-            <span class="qm-label">Zoom Halaman</span>
-          </div>
-          <div class="qm-zoom-controls">
-            <button class="qm-step-btn" id="qm-zoom-out" title="Perkecil">−</button>
-            <button class="qm-zoom-val" id="qm-zoom-reset" title="Reset 100%">100%</button>
-            <button class="qm-step-btn" id="qm-zoom-in" title="Perbesar">+</button>
-          </div>
-        </div>
-        <div class="qm-divider"></div>
-        <div class="qm-row">
-          <div class="qm-label-wrap">
-            <span class="qm-icon-badge">⭐</span>
-            <span class="qm-label">Bookmark Bar</span>
-          </div>
-          <label class="switch"><input type="checkbox" id="qm-bookmarks-bar" /><span class="slider"></span></label>
-        </div>
-      </div>
-
-      <!-- Card 2: Multi-Level Ad-Blocker -->
-      <div class="qm-card">
-        <div class="qm-row">
-          <div class="qm-label-wrap">
-            <span class="qm-icon-badge qm-icon-shield">🛡️</span>
-            <div>
-              <div class="qm-label">Ad-Blocker</div>
-              <span class="qm-status-pill" id="qm-adblock-badge">AKTIF • STANDARD</span>
-            </div>
-          </div>
-          <label class="switch"><input type="checkbox" id="qm-adblock-toggle" /><span class="slider"></span></label>
-        </div>
-        <div class="qm-seg-group" id="qm-adblock-levels">
-          <button class="qm-seg-btn" data-qm-adblock-level="1">Standard</button>
-          <button class="qm-seg-btn" data-qm-adblock-level="2">Aggressive</button>
-          <button class="qm-seg-btn" data-qm-adblock-level="3">Strict</button>
-        </div>
-        <div class="qm-hint" id="qm-adblock-desc">Blokir iklan &amp; tracker umum dengan aman.</div>
-      </div>
-
-      <!-- Card 3: New Tab Wallpaper -->
-      <div class="qm-card">
-        <div class="qm-row">
-          <div class="qm-label-wrap">
-            <span class="qm-icon-badge">🖼️</span>
-            <span class="qm-label">Wallpaper New Tab</span>
-          </div>
-          <button class="qm-link-btn" id="qm-wp-reset" title="Kembalikan default">Reset</button>
-        </div>
-        <div class="qm-wp-presets" id="qm-wp-presets">
-          <button class="qm-wp-swatch qm-wp-default" data-qm-wp="" title="Default Tema"></button>
-          <button class="qm-wp-swatch qm-wp-aurora" data-qm-wp="preset:aurora" title="Aurora"></button>
-          <button class="qm-wp-swatch qm-wp-ocean" data-qm-wp="preset:ocean" title="Midnight Ocean"></button>
-          <button class="qm-wp-swatch qm-wp-sunset" data-qm-wp="preset:sunset" title="Sunset Glow"></button>
-          <button class="qm-wp-swatch qm-wp-emerald" data-qm-wp="preset:emerald" title="Emerald Night"></button>
-          <button class="qm-wp-swatch qm-wp-midnight" data-qm-wp="preset:midnight" title="Cosmic Violet"></button>
-        </div>
-        <div class="qm-wp-custom">
-          <input type="text" id="qm-wp-url" class="qm-input" placeholder="Tempel URL gambar (https://...)" />
-          <button class="qm-pill-btn" id="qm-wp-apply" title="Terapkan URL">Pakai</button>
-          <button class="qm-pill-btn qm-icon-only" id="qm-wp-upload" title="Pilih gambar dari PC">📁</button>
-          <input type="file" id="qm-wp-file" accept="image/*" class="hidden" />
-        </div>
-      </div>
-
-      <!-- Card 4: Floating Menu Tab & Floating Video (PiP) -->
-      <div class="qm-card">
-        <div class="qm-row" style="margin-bottom:2px;">
-          <div class="qm-label-wrap">
-            <span class="qm-icon-badge">🎬</span>
-            <span class="qm-label">Floating Video (PiP)</span>
-          </div>
-          <button class="qm-pill-btn" id="qm-pip-now" title="Buka Mini Player sekarang (Alt+P)">⧉ Pop-out</button>
-        </div>
-        <div class="qm-row">
-          <span class="qm-label-sm">Otomatis saat ganti tab / aplikasi</span>
-          <label class="switch"><input type="checkbox" id="qm-auto-pip" /><span class="slider"></span></label>
-        </div>
-        <div class="qm-divider"></div>
-        <div class="qm-row" style="margin-bottom:2px;">
-          <div class="qm-label-wrap">
-            <span class="qm-icon-badge">🪟</span>
-            <span class="qm-label">Floating Menu Tab</span>
-          </div>
-        </div>
-        <div class="qm-row">
-          <span class="qm-label-sm">Sidebar Melayang (Floating)</span>
-          <label class="switch"><input type="checkbox" id="qm-sidebar-floating" /><span class="slider"></span></label>
-        </div>
-        <div class="qm-row">
-          <span class="qm-label-sm">Auto-Hide Profile Rail</span>
-          <label class="switch"><input type="checkbox" id="qm-rail-autohide" /><span class="slider"></span></label>
-        </div>
-      </div>
-    </div>
-  </div>
+  <!-- Quick Menu Popover rendered in Floating Owned WebView -->
 
   <!-- Bookmark Context Menu -->
   <div class="ctx-menu hidden" id="bm-ctx-menu">

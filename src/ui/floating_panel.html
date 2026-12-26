@@ -1,0 +1,672 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <style>
+    :root {
+      --accent: #6366f1;
+      --accent-soft: rgba(99, 102, 241, 0.16);
+      --bg-root: #0b0d12;
+      --bg-sidebar: #11141c;
+      --bg-surface: #171b26;
+      --bg-surface-hover: #1f2534;
+      --bg-hover: rgba(255, 255, 255, 0.08);
+      --bg-input: #141822;
+      --border: rgba(255, 255, 255, 0.09);
+      --border-strong: rgba(255, 255, 255, 0.16);
+      --text-primary: #f1f5f9;
+      --text-secondary: #94a3b8;
+      --text-muted: #64748b;
+      --danger: #ef4444;
+      --success: #10b981;
+    }
+    [data-theme="light"] {
+      --bg-root: #f1f5f9;
+      --bg-sidebar: #f8fafc;
+      --bg-surface: #ffffff;
+      --bg-surface-hover: #e2e8f0;
+      --bg-hover: rgba(15, 23, 42, 0.07);
+      --bg-input: #f1f5f9;
+      --border: rgba(15, 23, 42, 0.1);
+      --border-strong: rgba(15, 23, 42, 0.18);
+      --text-primary: #0f172a;
+      --text-secondary: #475569;
+      --text-muted: #94a3b8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    *::-webkit-scrollbar { width: 6px; height: 6px; }
+    *::-webkit-scrollbar-track { background: transparent; }
+    *::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.28); border-radius: 99px; }
+    *::-webkit-scrollbar-thumb:hover { background: rgba(148, 163, 184, 0.55); }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: transparent !important;
+      font-family: 'Segoe UI Variable', 'Segoe UI', -apple-system, BlinkMacSystemFont, Inter, sans-serif;
+      color: var(--text-primary);
+      font-size: 13px;
+      user-select: none;
+      -webkit-font-smoothing: antialiased;
+    }
+    .hidden { display: none !important; }
+    .float-stage {
+      padding: 16px;
+      display: inline-block;
+    }
+    @keyframes floatIn {
+      from { opacity: 0; transform: translateY(-4px) scale(0.97); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+
+    /* ---- Profile Hover Card ---- */
+    .profile-hover-card {
+      width: 256px;
+      padding: 11px;
+      border-radius: 14px;
+      background: var(--bg-sidebar);
+      border: 1px solid var(--border-strong);
+      box-shadow: 0 14px 32px rgba(0, 0, 0, 0.44), 0 0 0 1px rgba(255, 255, 255, 0.04) inset;
+      display: flex; flex-direction: column; gap: 8px;
+      animation: floatIn .12s cubic-bezier(.16, 1, .3, 1);
+    }
+    .phc-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding-bottom: 7px; border-bottom: 1px solid var(--border);
+    }
+    .phc-prof { display: flex; align-items: center; gap: 7px; min-width: 0; }
+    .phc-dot {
+      width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0;
+      background: var(--phc-color, var(--accent));
+      box-shadow: 0 0 8px var(--phc-color, var(--accent));
+    }
+    .phc-name {
+      font-size: 12.5px; font-weight: 700; color: var(--text-primary);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .phc-count {
+      font-size: 10px; font-weight: 700; padding: 2px 6px; border-radius: 99px;
+      background: color-mix(in srgb, var(--phc-color, var(--accent)) 18%, transparent);
+      color: var(--text-primary); flex-shrink: 0;
+    }
+    .phc-sec-lbl {
+      font-size: 9.5px; font-weight: 700; letter-spacing: .05em;
+      text-transform: uppercase; color: var(--text-muted); margin-bottom: 3px;
+    }
+    .phc-pins { display: flex; flex-wrap: wrap; gap: 5px; }
+    .phc-pin-chip {
+      display: inline-flex; align-items: center; gap: 5px; max-width: 112px;
+      padding: 4px 7px; border-radius: 8px;
+      background: var(--bg-surface); border: 1px solid var(--border);
+      font-size: 10.5px; color: var(--text-primary);
+    }
+    .phc-pin-chip img { width: 13px; height: 13px; border-radius: 3px; flex-shrink: 0; }
+    .phc-pin-chip span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .phc-tabs { display: flex; flex-direction: column; gap: 3px; }
+    .phc-tab-row {
+      display: flex; align-items: center; gap: 6px; padding: 4px 6px;
+      border-radius: 7px; background: var(--bg-surface); font-size: 11px; color: var(--text-primary);
+    }
+    .phc-tab-row.active {
+      border: 1px solid color-mix(in srgb, var(--phc-color, var(--accent)) 55%, transparent);
+    }
+    .phc-tab-row img { width: 13px; height: 13px; border-radius: 3px; flex-shrink: 0; }
+    .phc-tab-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .phc-empty { font-size: 10.5px; color: var(--text-muted); padding: 2px 0; }
+    .phc-emails { display: flex; flex-direction: column; gap: 3px; }
+    .phc-email-pill {
+      font-size: 10.5px; color: var(--text-secondary);
+      background: var(--bg-surface); border: 1px solid var(--border);
+      border-radius: 7px; padding: 3px 7px;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+
+    /* ---- Quick Menu Popover ---- */
+    .qm-popover {
+      width: 356px;
+      overflow: hidden;
+      background: color-mix(in srgb, var(--bg-surface) 96%, var(--bg-root));
+      border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--border-strong));
+      border-radius: 16px;
+      box-shadow: 0 16px 38px rgba(0, 0, 0, 0.48), 0 0 0 1px rgba(255, 255, 255, 0.04) inset;
+      display: flex; flex-direction: column;
+      animation: floatIn .14s cubic-bezier(.16, 1, .3, 1);
+    }
+    .qm-header {
+      display: flex; align-items: center; justify-content: space-between; flex-shrink: 0;
+      padding: 14px 16px;
+      background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 18%, var(--bg-surface)) 0%, var(--bg-surface) 75%);
+      border-bottom: 1px solid var(--border);
+      border-radius: 16px 16px 0 0;
+    }
+    .qm-header-left { display: flex; align-items: center; gap: 10px; }
+    .qm-header-icon {
+      width: 30px; height: 30px; border-radius: 9px;
+      display: inline-flex; align-items: center; justify-content: center; font-size: 15px;
+      background: color-mix(in srgb, var(--accent) 22%, var(--bg-input));
+      border: 1px solid color-mix(in srgb, var(--accent) 42%, transparent);
+    }
+    .qm-title { font-size: 13.5px; font-weight: 800; color: var(--text-primary); letter-spacing: -0.01em; }
+    .qm-subtitle { font-size: 10.5px; color: var(--text-muted); margin-top: 1px; }
+    .qm-close {
+      width: 26px; height: 26px; border: 1px solid var(--border);
+      background: var(--bg-surface); color: var(--text-secondary);
+      border-radius: 8px; font-size: 12px; cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center;
+      transition: all .12s ease;
+    }
+    .qm-close:hover { background: var(--bg-surface-hover); color: var(--text-primary); }
+
+    .qm-body {
+      padding: 13px 15px 16px;
+      overflow-y: auto;
+      flex: 1; min-height: 0;
+      display: flex; flex-direction: column; gap: 11px;
+    }
+    .qm-card {
+      background: color-mix(in srgb, var(--bg-input) 68%, var(--bg-surface));
+      border: 1px solid var(--border);
+      border-radius: 13px;
+      padding: 12px 14px;
+      display: flex; flex-direction: column; gap: 9px;
+      transition: border-color .15s ease;
+    }
+    .qm-card:hover { border-color: color-mix(in srgb, var(--accent) 32%, var(--border-strong)); }
+    .qm-divider { height: 1px; background: var(--border); margin: 1px 0; }
+    .qm-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .qm-label-wrap { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .qm-icon-badge {
+      width: 24px; height: 24px; border-radius: 7px; flex-shrink: 0;
+      display: inline-flex; align-items: center; justify-content: center; font-size: 12.5px;
+      background: color-mix(in srgb, var(--accent) 14%, var(--bg-surface));
+      border: 1px solid var(--border);
+    }
+    .qm-label { font-size: 12.5px; font-weight: 700; color: var(--text-primary); }
+    .qm-label-sm { font-size: 12px; color: var(--text-secondary); }
+    .qm-hint { font-size: 11px; color: var(--text-muted); line-height: 1.4; }
+    .qm-status-pill {
+      display: inline-block; margin-top: 2px;
+      font-size: 9.5px; font-weight: 800; letter-spacing: 0.04em;
+      padding: 1px 6px; border-radius: 99px;
+      background: color-mix(in srgb, #10b981 20%, transparent);
+      color: #34d399; border: 1px solid color-mix(in srgb, #10b981 40%, transparent);
+    }
+    .qm-status-pill.off {
+      background: var(--bg-surface); color: var(--text-muted); border-color: var(--border);
+    }
+    .qm-zoom-controls {
+      display: inline-flex; align-items: center; gap: 2px;
+      background: var(--bg-surface); border: 1px solid var(--border); border-radius: 9px; padding: 2px;
+    }
+    .qm-step-btn {
+      width: 24px; height: 24px; border: none; border-radius: 7px;
+      background: transparent; color: var(--text-primary); font-size: 14px; font-weight: 700;
+      cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+      transition: background .12s;
+    }
+    .qm-step-btn:hover { background: var(--bg-hover); }
+    .qm-zoom-val {
+      min-width: 46px; height: 24px; border: none; border-radius: 7px;
+      background: transparent; color: var(--accent); font-size: 11.5px; font-weight: 700;
+      font-variant-numeric: tabular-nums; cursor: pointer; transition: background .12s;
+    }
+    .qm-zoom-val:hover { background: var(--accent-soft); }
+    .qm-seg-group {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px;
+      background: var(--bg-surface); padding: 3px; border-radius: 10px; border: 1px solid var(--border);
+    }
+    .qm-seg-group.disabled { opacity: 0.42; pointer-events: none; }
+    .qm-seg-btn {
+      border: none; background: transparent; color: var(--text-secondary);
+      font-size: 11.5px; font-weight: 700; padding: 6px 4px; border-radius: 7px;
+      cursor: pointer; transition: all .15s ease;
+    }
+    .qm-seg-btn:hover { color: var(--text-primary); background: var(--bg-hover); }
+    .qm-seg-btn.active {
+      background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 78%, #000));
+      color: #fff; box-shadow: 0 3px 10px color-mix(in srgb, var(--accent) 42%, transparent);
+    }
+    .qm-link-btn {
+      border: none; background: transparent; color: var(--text-muted);
+      font-size: 11px; font-weight: 600; cursor: pointer; padding: 2px 6px; border-radius: 6px;
+    }
+    .qm-link-btn:hover { color: var(--accent); background: var(--accent-soft); }
+    .qm-wp-presets { display: grid; grid-template-columns: repeat(6, 1fr); gap: 7px; }
+    .qm-wp-swatch {
+      height: 30px; border-radius: 8px; border: 2px solid var(--border);
+      cursor: pointer; transition: transform .14s ease, border-color .14s ease, box-shadow .14s ease;
+      position: relative; overflow: hidden;
+    }
+    .qm-wp-swatch::after {
+      content: ""; position: absolute; inset: 0;
+      background: linear-gradient(180deg, rgba(255,255,255,0.16), transparent 55%);
+      pointer-events: none;
+    }
+    .qm-wp-swatch:hover { transform: translateY(-1px) scale(1.05); }
+    .qm-wp-swatch.active {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 2px var(--accent-soft), 0 4px 10px rgba(0, 0, 0, 0.35);
+    }
+    .qm-wp-default { background: var(--bg-root); }
+    .qm-wp-aurora { background: radial-gradient(circle at 20% 20%, #3b82f6, transparent 55%), radial-gradient(circle at 80% 80%, #a855f7, #0f172a 70%); }
+    .qm-wp-ocean { background: linear-gradient(135deg, #0b132b 0%, #1c2541 48%, #0e7490 100%); }
+    .qm-wp-sunset { background: linear-gradient(135deg, #1e1b4b 0%, #9d174d 52%, #ea580c 100%); }
+    .qm-wp-emerald { background: linear-gradient(135deg, #052e16 0%, #065f46 50%, #0f172a 100%); }
+    .qm-wp-midnight { background: radial-gradient(circle at 75% 25%, #6366f1, transparent 50%), linear-gradient(160deg, #090d16 0%, #1e1b4b 100%); }
+    .qm-wp-custom { display: flex; align-items: center; gap: 5px; }
+    .qm-input {
+      flex: 1; min-width: 0; background: var(--bg-surface); border: 1px solid var(--border);
+      color: var(--text-primary); border-radius: 8px; padding: 6px 9px; font-size: 11.5px; outline: none;
+      user-select: text;
+    }
+    .qm-input:focus { border-color: var(--accent); }
+    .qm-pill-btn {
+      border: 1px solid var(--border); background: var(--bg-surface); color: var(--text-primary);
+      border-radius: 8px; padding: 5px 9px; font-size: 11.5px; font-weight: 600; cursor: pointer;
+      transition: all .12s; white-space: nowrap;
+    }
+    .qm-pill-btn:hover { border-color: var(--accent); background: var(--accent-soft); }
+    .qm-pill-btn.qm-icon-only { padding: 5px 8px; }
+
+    /* Toggle Switch */
+    .switch { position: relative; display: inline-block; width: 36px; height: 20px; flex-shrink: 0; }
+    .switch input { opacity: 0; width: 0; height: 0; }
+    .slider {
+      position: absolute; cursor: pointer; inset: 0;
+      background: var(--bg-surface-hover); border-radius: 99px; transition: .18s;
+      border: 1px solid var(--border-strong);
+    }
+    .slider::before {
+      position: absolute; content: ""; height: 14px; width: 14px; left: 2px; bottom: 2px;
+      background: #fff; border-radius: 50%; transition: .18s;
+    }
+    .switch input:checked + .slider { background: var(--accent); border-color: var(--accent); }
+    .switch input:checked + .slider::before { transform: translateX(16px); }
+  </style>
+</head>
+<body>
+  <div class="float-stage" id="float-stage">
+    <!-- Panel 1: Profile Hover Card -->
+    <div class="profile-hover-card hidden" id="panel-profile-hover"></div>
+
+    <!-- Panel 2: Quick Menu Popover -->
+    <div class="qm-popover hidden" id="panel-quick-menu">
+      <div class="qm-header">
+        <div class="qm-header-left">
+          <span class="qm-header-icon">⚡</span>
+          <div>
+            <div class="qm-title">Menu Cepat</div>
+            <div class="qm-subtitle">Tampilan, Privasi &amp; Ruang Kerja</div>
+          </div>
+        </div>
+        <button class="qm-close" id="qm-close" title="Tutup">✕</button>
+      </div>
+      <div class="qm-body">
+        <div class="qm-card">
+          <div class="qm-row">
+            <div class="qm-label-wrap">
+              <span class="qm-icon-badge">🔍</span>
+              <span class="qm-label">Zoom Halaman</span>
+            </div>
+            <div class="qm-zoom-controls">
+              <button class="qm-step-btn" id="qm-zoom-out" title="Perkecil">−</button>
+              <button class="qm-zoom-val" id="qm-zoom-reset" title="Reset 100%">100%</button>
+              <button class="qm-step-btn" id="qm-zoom-in" title="Perbesar">+</button>
+            </div>
+          </div>
+          <div class="qm-divider"></div>
+          <div class="qm-row">
+            <div class="qm-label-wrap">
+              <span class="qm-icon-badge">⭐</span>
+              <span class="qm-label">Bookmark Bar</span>
+            </div>
+            <label class="switch"><input type="checkbox" id="qm-bookmarks-bar" /><span class="slider"></span></label>
+          </div>
+        </div>
+
+        <div class="qm-card">
+          <div class="qm-row">
+            <div class="qm-label-wrap">
+              <span class="qm-icon-badge">🛡️</span>
+              <div>
+                <div class="qm-label">Ad-Blocker</div>
+                <span class="qm-status-pill" id="qm-adblock-badge">AKTIF • STANDARD</span>
+              </div>
+            </div>
+            <label class="switch"><input type="checkbox" id="qm-adblock-toggle" /><span class="slider"></span></label>
+          </div>
+          <div class="qm-seg-group" id="qm-adblock-levels">
+            <button class="qm-seg-btn" data-qm-adblock-level="1">Standard</button>
+            <button class="qm-seg-btn" data-qm-adblock-level="2">Aggressive</button>
+            <button class="qm-seg-btn" data-qm-adblock-level="3">Strict</button>
+          </div>
+          <div class="qm-hint" id="qm-adblock-desc">Blokir iklan &amp; tracker umum dengan aman.</div>
+        </div>
+
+        <div class="qm-card">
+          <div class="qm-row">
+            <div class="qm-label-wrap">
+              <span class="qm-icon-badge">🖼️</span>
+              <span class="qm-label">Wallpaper New Tab</span>
+            </div>
+            <button class="qm-link-btn" id="qm-wp-reset" title="Kembalikan default">Reset</button>
+          </div>
+          <div class="qm-wp-presets">
+            <button class="qm-wp-swatch qm-wp-default" data-qm-wp="" title="Default Tema"></button>
+            <button class="qm-wp-swatch qm-wp-aurora" data-qm-wp="preset:aurora" title="Aurora"></button>
+            <button class="qm-wp-swatch qm-wp-ocean" data-qm-wp="preset:ocean" title="Midnight Ocean"></button>
+            <button class="qm-wp-swatch qm-wp-sunset" data-qm-wp="preset:sunset" title="Sunset Glow"></button>
+            <button class="qm-wp-swatch qm-wp-emerald" data-qm-wp="preset:emerald" title="Emerald Night"></button>
+            <button class="qm-wp-swatch qm-wp-midnight" data-qm-wp="preset:midnight" title="Cosmic Violet"></button>
+          </div>
+          <div class="qm-wp-custom">
+            <input type="text" id="qm-wp-url" class="qm-input" placeholder="Tempel URL gambar (https://...)" />
+            <button class="qm-pill-btn" id="qm-wp-apply" title="Terapkan URL">Pakai</button>
+            <button class="qm-pill-btn qm-icon-only" id="qm-wp-upload" title="Pilih gambar dari PC">📁</button>
+            <input type="file" id="qm-wp-file" accept="image/*" class="hidden" />
+          </div>
+        </div>
+
+        <div class="qm-card">
+          <div class="qm-row" style="margin-bottom:2px;">
+            <div class="qm-label-wrap">
+              <span class="qm-icon-badge">🎬</span>
+              <span class="qm-label">Floating Video (PiP)</span>
+            </div>
+            <button class="qm-pill-btn" id="qm-pip-now" title="Buka Mini Player sekarang (Alt+P)">⧉ Pop-out</button>
+          </div>
+          <div class="qm-row">
+            <span class="qm-label-sm">Otomatis saat ganti tab / aplikasi</span>
+            <label class="switch"><input type="checkbox" id="qm-auto-pip" /><span class="slider"></span></label>
+          </div>
+          <div class="qm-divider"></div>
+          <div class="qm-row" style="margin-bottom:2px;">
+            <div class="qm-label-wrap">
+              <span class="qm-icon-badge">🪟</span>
+              <span class="qm-label">Floating Menu Tab</span>
+            </div>
+          </div>
+          <div class="qm-row">
+            <span class="qm-label-sm">Sidebar Melayang (Floating)</span>
+            <label class="switch"><input type="checkbox" id="qm-sidebar-floating" /><span class="slider"></span></label>
+          </div>
+          <div class="qm-row">
+            <span class="qm-label-sm">Auto-Hide Profile Rail</span>
+            <label class="switch"><input type="checkbox" id="qm-rail-autohide" /><span class="slider"></span></label>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      const $ = (id) => document.getElementById(id);
+      let currentKind = '';
+      let currentSettings = {};
+
+      function post(obj) {
+        try { window.ipc.postMessage(JSON.stringify(obj)); } catch (_) {}
+      }
+
+      function esc(s) {
+        return String(s || '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      function applyTheme(theme, accent) {
+        document.documentElement.setAttribute('data-theme', theme === 'light' ? 'light' : 'dark');
+        if (accent) {
+          document.documentElement.style.setProperty('--accent', accent);
+        }
+      }
+
+      function renderProfileHover(p) {
+        const card = $('panel-profile-hover');
+        card.style.setProperty('--phc-color', p.color || '#6366f1');
+        const emails = p.emails || [];
+        const emailsHtml = emails.length
+          ? `<div class="phc-emails">${emails.map((em) => `<div class="phc-email-pill" title="${esc(em)}">📧 ${esc(em)}</div>`).join('')}</div>`
+          : '';
+        let bodyHtml = '';
+        if (p.is_locked) {
+          bodyHtml = `${emailsHtml}<div class="phc-empty">🔒 Terkunci PIN • ${p.pin_count || 0} Pin • ${p.tab_count || 0} Tab Aktif</div>`;
+        } else {
+          const pins = p.pins || [];
+          const pinsHtml = pins.length
+            ? `<div>
+                <div class="phc-sec-lbl">Pinned Apps (${p.pin_count || pins.length})</div>
+                <div class="phc-pins">${pins.map((a) => `
+                  <div class="phc-pin-chip">
+                    <img src="${esc(a.favicon)}" onerror="this.style.visibility='hidden'" />
+                    <span>${esc(a.label)}</span>
+                  </div>`).join('')}
+                </div>
+              </div>`
+            : '';
+          const tabs = p.tabs || [];
+          const tabsHtml = tabs.length
+            ? `<div>
+                <div class="phc-sec-lbl">Tab Terakhir</div>
+                <div class="phc-tabs">${tabs.map((t) => `
+                  <div class="phc-tab-row${t.active ? ' active' : ''}">
+                    <img src="${esc(t.favicon)}" onerror="this.style.visibility='hidden'" />
+                    <span class="phc-tab-title">${esc(t.title)}</span>
+                    ${t.sleeping ? '<span title="Sleeping">💤</span>' : ''}
+                  </div>`).join('')}
+                </div>
+              </div>`
+            : `<div class="phc-empty">Belum ada tab terbuka</div>`;
+          bodyHtml = `${emailsHtml}${pinsHtml}${tabsHtml}`;
+        }
+        card.innerHTML = `
+          <div class="phc-head">
+            <div class="phc-prof">
+              <span class="phc-dot"></span>
+              <span class="phc-name">${esc(p.name)}${p.is_locked ? ' 🔒' : ''}</span>
+            </div>
+            <span class="phc-count">${p.tab_count || 0} tab</span>
+          </div>
+          ${bodyHtml}
+        `;
+      }
+
+      function renderQuickMenu(p) {
+        currentSettings = Object.assign({}, p.settings || {});
+        const abEnabled = !!currentSettings.adblock_enabled;
+        const abLvl = Math.max(1, Math.min(3, Number(currentSettings.adblock_level) || 1));
+        const abDescs = {
+          1: 'Standard: blokir iklan & tracker umum dengan aman.',
+          2: 'Aggressive: tambah blokir iklan video (VAST/pre-roll), sidebar & pop-up.',
+          3: 'Strict: blokir maksimal termasuk banner/promo samping & tracker ketat.',
+        };
+        const abNames = { 1: 'STANDARD', 2: 'AGGRESSIVE', 3: 'STRICT' };
+        const cnt = Number(p.adblock_blocked || 0);
+        const z = Number(p.zoom_pct || 100);
+
+        $('qm-zoom-reset').textContent = `${z}%`;
+        $('qm-bookmarks-bar').checked = currentSettings.show_bookmarks_bar !== false;
+        $('qm-adblock-toggle').checked = abEnabled;
+        $('qm-adblock-levels').classList.toggle('disabled', !abEnabled);
+        $('qm-adblock-desc').textContent = abEnabled ? abDescs[abLvl] : 'Ad-Blocker sedang nonaktif.';
+        const abBadge = $('qm-adblock-badge');
+        abBadge.textContent = abEnabled
+          ? `AKTIF • ${abNames[abLvl]}${cnt > 0 ? ` • ${cnt} diblokir` : ''}`
+          : 'NONAKTIF';
+        abBadge.classList.toggle('off', !abEnabled);
+
+        document.querySelectorAll('[data-qm-adblock-level]').forEach((b) => {
+          b.classList.toggle('active', Number(b.getAttribute('data-qm-adblock-level')) === abLvl);
+        });
+        const wp = (currentSettings.ntp_wallpaper || '').trim();
+        document.querySelectorAll('[data-qm-wp]').forEach((b) => {
+          b.classList.toggle('active', (b.getAttribute('data-qm-wp') || '') === wp);
+        });
+        if (document.activeElement !== $('qm-wp-url')) {
+          $('qm-wp-url').value = wp.startsWith('http') ? wp : '';
+        }
+        $('qm-auto-pip').checked = currentSettings.auto_pip !== false;
+        $('qm-sidebar-floating').checked = !!currentSettings.sidebar_floating;
+        $('qm-rail-autohide').checked = !!currentSettings.profile_rail_autohide;
+      }
+
+      function sendSettingPatch(patch, toast) {
+        currentSettings = Object.assign({}, currentSettings, patch);
+        post({
+          cmd: 'shell_cmd',
+          payload: { cmd: 'update_settings', settings: currentSettings },
+          toast: toast || '',
+        });
+      }
+
+      // Wire Quick Menu controls
+      $('qm-close').onclick = () => post({ cmd: 'close', kind: 'quick_menu' });
+      $('qm-zoom-out').onclick = () => post({ cmd: 'shell_cmd', payload: { cmd: 'zoom', delta: -0.1 } });
+      $('qm-zoom-reset').onclick = () => post({ cmd: 'shell_cmd', payload: { cmd: 'zoom', delta: 0.0, reset: true } });
+      $('qm-zoom-in').onclick = () => post({ cmd: 'shell_cmd', payload: { cmd: 'zoom', delta: 0.1 } });
+
+      $('qm-bookmarks-bar').onchange = () => {
+        const next = $('qm-bookmarks-bar').checked;
+        sendSettingPatch({ show_bookmarks_bar: next }, next ? 'Bookmark Bar ditampilkan' : 'Bookmark Bar disembunyikan');
+      };
+      $('qm-adblock-toggle').onchange = () => {
+        const next = $('qm-adblock-toggle').checked;
+        sendSettingPatch({ adblock_enabled: next }, next ? 'Ad-Blocker diaktifkan' : 'Ad-Blocker dinonaktifkan');
+      };
+      document.querySelectorAll('[data-qm-adblock-level]').forEach((btn) => {
+        btn.onclick = () => {
+          const level = Number(btn.getAttribute('data-qm-adblock-level')) || 1;
+          const names = { 1: 'Standard', 2: 'Aggressive', 3: 'Strict' };
+          sendSettingPatch({ adblock_enabled: true, adblock_level: level }, `Ad-Blocker diatur ke level ${names[level]}`);
+        };
+      });
+      document.querySelectorAll('[data-qm-wp]').forEach((btn) => {
+        btn.onclick = () => {
+          const wp = btn.getAttribute('data-qm-wp') || '';
+          sendSettingPatch({ ntp_wallpaper: wp }, wp ? 'Wallpaper New Tab diperbarui' : 'Wallpaper dikembalikan ke default');
+        };
+      });
+      $('qm-wp-reset').onclick = () => {
+        sendSettingPatch({ ntp_wallpaper: '' }, 'Wallpaper dikembalikan ke default');
+      };
+      $('qm-wp-apply').onclick = () => {
+        const url = ($('qm-wp-url').value || '').trim();
+        if (!url || !/^https?:\/\//i.test(url)) {
+          post({ cmd: 'toast', message: 'Masukkan URL gambar diawali http:// atau https://' });
+          return;
+        }
+        sendSettingPatch({ ntp_wallpaper: url }, 'Wallpaper URL diterapkan');
+      };
+      $('qm-wp-url').onkeydown = (e) => { if (e.key === 'Enter') $('qm-wp-apply').click(); };
+      $('qm-wp-upload').onclick = () => $('qm-wp-file').click();
+      $('qm-wp-file').onchange = (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          const img = new Image();
+          img.onload = () => {
+            const maxDim = 1600;
+            let w = img.width;
+            let h = img.height;
+            if (w > maxDim || h > maxDim) {
+              const ratio = Math.min(maxDim / w, maxDim / h);
+              w = Math.round(w * ratio);
+              h = Math.round(h * ratio);
+            }
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, w, h);
+            const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+            sendSettingPatch({ ntp_wallpaper: dataUrl }, 'Wallpaper lokal diterapkan!');
+          };
+          img.src = String(reader.result || '');
+        };
+        reader.readAsDataURL(file);
+        e.target.value = '';
+      };
+      $('qm-pip-now').onclick = () => {
+        post({ cmd: 'close', kind: 'quick_menu' });
+        post({ cmd: 'shell_cmd', payload: { cmd: 'toggle_pip' } });
+      };
+      $('qm-auto-pip').onchange = () => {
+        const next = $('qm-auto-pip').checked;
+        sendSettingPatch({ auto_pip: next }, next ? 'Auto Floating Video (PiP) aktif' : 'Auto Floating Video (PiP) nonaktif');
+      };
+      $('qm-sidebar-floating').onchange = () => {
+        const next = $('qm-sidebar-floating').checked;
+        sendSettingPatch({ sidebar_floating: next }, next ? 'Sidebar Floating diaktifkan' : 'Sidebar Floating dinonaktifkan');
+      };
+      $('qm-rail-autohide').onchange = () => {
+        const next = $('qm-rail-autohide').checked;
+        sendSettingPatch({ profile_rail_autohide: next }, next ? 'Auto-Hide Profile Rail diaktifkan' : 'Profile Rail selalu tampil');
+      };
+
+      window.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && currentKind) {
+          e.preventDefault();
+          post({ cmd: 'close', kind: currentKind });
+        }
+      });
+
+      window.__PHY_FLOAT_SHOW__ = function(msg) {
+        if (!msg) return;
+        currentKind = msg.kind || '';
+        const p = msg.payload || {};
+        applyTheme(p.theme, p.accent);
+
+        const phc = $('panel-profile-hover');
+        const qm = $('panel-quick-menu');
+        phc.classList.add('hidden');
+        qm.classList.add('hidden');
+
+        let interactive = false;
+        if (currentKind === 'profile_hover') {
+          renderProfileHover(p);
+          phc.classList.remove('hidden');
+          // Restart entrance animation
+          phc.style.animation = 'none';
+          void phc.offsetWidth;
+          phc.style.animation = '';
+        } else if (currentKind === 'quick_menu') {
+          qm.style.maxHeight = `${Math.max(260, Math.round(msg.max_h || 620))}px`;
+          renderQuickMenu(p);
+          qm.classList.remove('hidden');
+          qm.style.animation = 'none';
+          void qm.offsetWidth;
+          qm.style.animation = '';
+          interactive = true;
+        } else {
+          return;
+        }
+
+        requestAnimationFrame(() => {
+          const stage = $('float-stage');
+          const r = stage.getBoundingClientRect();
+          post({
+            cmd: 'measured',
+            kind: currentKind,
+            width: Math.ceil(r.width),
+            height: Math.ceil(r.height),
+            anchor_x: msg.anchor_x || 0,
+            anchor_y: msg.anchor_y || 0,
+            align_right: !!msg.align_right,
+            interactive,
+          });
+        });
+      };
+
+      window.__PHY_FLOAT_UPDATE__ = function(p) {
+        if (!p || currentKind !== 'quick_menu') return;
+        applyTheme(p.theme, p.accent);
+        renderQuickMenu(p);
+      };
+
+      post({ cmd: 'ready' });
+    })();
+  </script>
+</body>
+</html>
