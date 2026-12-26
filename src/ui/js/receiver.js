@@ -10,6 +10,7 @@
       if (event.bookmarks !== undefined) state.bookmarks = event.bookmarks || [];
       if (event.history !== undefined) state.history = event.history || [];
       if (event.notes !== undefined) state.notes = event.notes || [];
+      if (event.favorite_books !== undefined) state.favorite_books = event.favorite_books || [];
       if (event.passwords !== undefined) state.passwords = event.passwords || [];
       if (event.extensions !== undefined) state.extensions = event.extensions || [];
       if (event.blocker !== undefined) state.blocker = event.blocker || state.blocker;
@@ -139,6 +140,13 @@
         $('lan-unread-dot').classList.remove('hidden');
       }
       if (state.overlay === 'lan') renderLanPanel();
+    } else if (event.type === 'open_save_fav_book') {
+      openOverlay('favbooks');
+      openFavoriteBookModal(null, {
+        title: event.title || '',
+        url: event.url || '',
+        favicon: event.favicon || '',
+      });
     } else if (event.type === 'recheck_ip') {
       if (typeof checkPublicIp === 'function') checkPublicIp(true);
     } else if (event.type === 'toast') {

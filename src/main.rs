@@ -418,6 +418,7 @@ impl BrowserApp {
             "bookmarks": self.state.bookmarks,
             "history": self.state.history,
             "notes": self.state.notes,
+            "favorite_books": self.state.favorite_books,
             "passwords": self.passwords,
             "settings": self.state.settings,
             "pending_password": self.pending_password,
@@ -1368,6 +1369,20 @@ fn main() -> wry::Result<()> {
                     value,
                 } => {
                     match action.as_str() {
+                        "save_favorite_book" => {
+                            let tab_meta = app.state.tabs.iter().find(|t| t.id == tab_id);
+                            let title = tab_meta.map(|t| t.title.clone()).unwrap_or_default();
+                            let favicon = tab_meta.map(|t| t.favicon.clone()).unwrap_or_default();
+                            app.push_event(
+                                &shell_wv,
+                                json!({
+                                    "type": "open_save_fav_book",
+                                    "title": title,
+                                    "url": value,
+                                    "favicon": favicon
+                                }),
+                            );
+                        }
                         "copy_image" => {
                             if let Some(wv) = app.tab_webviews.get(&tab_id) {
                                 let url_json = serde_json::to_string(&value)

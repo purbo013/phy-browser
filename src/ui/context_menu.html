@@ -326,6 +326,7 @@
       }
       if (p.page_uri && p.page_uri.startsWith('http')) {
         addItem(list, { icon: 'download', label: 'Grab Video/Media (Phy DM)', cls: 'accent', onClick: () => send({ cmd: 'action', tab_id: p.tab_id, action: 'phydm_grab_page', value: p.page_uri }) });
+        addItem(list, { icon: 'star', label: 'Simpan ke Favorite Book', onClick: () => send({ cmd: 'action', tab_id: p.tab_id, action: 'save_favorite_book', value: p.page_uri }) });
       }
       if (p.page_uri) {
         addItem(list, { icon: 'copy', label: 'Salin URL Halaman', onClick: () => send({ cmd: 'action', tab_id: p.tab_id, action: 'copy_text', value: p.page_uri }) });

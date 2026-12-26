@@ -6,6 +6,7 @@
     bookmarks: [],
     history: [],
     notes: [],
+    favorite_books: [],
     passwords: [],
     extensions: [],
     blocker: {
@@ -52,6 +53,7 @@
     editingPasswordId: null,
     editingBookmarkId: null,
     editingNoteId: null,
+    editingFavBookId: null,
     ctxBookmark: null,
     lan: {
       device_name: '',

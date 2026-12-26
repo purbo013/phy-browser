@@ -561,13 +561,14 @@
   }
 
   function renderOverlays() {
-    const views = ['view-newtab', 'view-vault', 'view-bookmarks', 'view-history', 'view-notes', 'view-lan', 'view-ext', 'view-blocker', 'view-settings', 'view-profile-modal', 'view-cmd-palette', 'view-bookmark-modal', 'view-delete-profile-modal', 'view-switch-profile-modal', 'view-vault-unlock-modal'];
+    const views = ['view-newtab', 'view-vault', 'view-bookmarks', 'view-history', 'view-notes', 'view-favbooks', 'view-lan', 'view-ext', 'view-blocker', 'view-settings', 'view-profile-modal', 'view-cmd-palette', 'view-bookmark-modal', 'view-delete-profile-modal', 'view-switch-profile-modal', 'view-vault-unlock-modal'];
     for (const v of views) $(v).classList.add('hidden');
 
     // Rail active states
     $('btn-open-blocker').classList.toggle('active', state.overlay === 'blocker');
     $('btn-open-ext').classList.toggle('active', state.overlay === 'ext');
     $('btn-open-notes').classList.toggle('active', state.overlay === 'notes');
+    if ($('btn-open-favbooks')) $('btn-open-favbooks').classList.toggle('active', state.overlay === 'favbooks');
     $('btn-open-lan').classList.toggle('active', state.overlay === 'lan');
     $('btn-open-vault').classList.toggle('active', state.overlay === 'vault');
     $('btn-open-bookmarks').classList.toggle('active', state.overlay === 'bookmarks');
@@ -588,6 +589,9 @@
     } else if (state.overlay === 'notes') {
       $('view-notes').classList.remove('hidden');
       renderNotes();
+    } else if (state.overlay === 'favbooks') {
+      $('view-favbooks').classList.remove('hidden');
+      renderFavoriteBooks();
     } else if (state.overlay === 'lan') {
       state.lan.unread = false;
       $('lan-unread-dot').classList.add('hidden');

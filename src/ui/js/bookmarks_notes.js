@@ -409,6 +409,181 @@
     }
   }
 
+  state.favBookView = 'grid';
+  state.favBookTagFilter = 'all';
+  state.favBookArtistFilter = 'all';
+  state.favBookPinnedOnly = false;
+  state.favBookSort = 'newest';
+  state.favBookPendingFavicon = '';
+
+  function openFavoriteBookModal(item, prefill) {
+    state.editingFavBookId = item ? item.id : null;
+    state.favBookPendingFavicon = item ? (item.favicon || '') : ((prefill && prefill.favicon) || '');
+    $('favbook-modal-title').textContent = item ? '✏️ Edit Favorite Book' : '📚 Simpan ke Favorite Book';
+    $('favbook-form-title').value = item ? (item.title || '') : ((prefill && prefill.title) || '');
+    $('favbook-form-url').value = item ? (item.url || '') : ((prefill && prefill.url) || '');
+    $('favbook-form-artist').value = item ? (item.artist || '') : '';
+    $('favbook-form-tags').value = item ? (item.tags || []).join(', ') : '';
+    $('favbook-form-notes').value = item ? (item.notes || '') : '';
+    $('favbook-form').classList.remove('hidden');
+    if (item || (prefill && prefill.url)) {
+      $('favbook-form-artist').focus();
+    } else {
+      $('favbook-form-title').focus();
+    }
+  }
+
+  function renderFavoriteBooks() {
+    const all = state.favorite_books || [];
+    const pinnedCount = all.filter((f) => f.pinned).length;
+    if ($('favbooks-stats')) {
+      $('favbooks-stats').textContent = `${all.length} item${pinnedCount ? ` • ${pinnedCount} pin` : ''}`;
+    }
+
+    const filterBar = $('favbooks-filter-bar');
+    if (filterBar) {
+      const tagCounts = new Map();
+      const artistCounts = new Map();
+      for (const f of all) {
+        for (const t of (f.tags || [])) {
+          tagCounts.set(t, (tagCounts.get(t) || 0) + 1);
+        }
+        if (f.artist && f.artist.trim()) {
+          const a = f.artist.trim();
+          artistCounts.set(a, (artistCounts.get(a) || 0) + 1);
+        }
+      }
+      filterBar.innerHTML = '';
+      if (tagCounts.size > 0 || artistCounts.size > 0) {
+        const mkChip = (label, active, onClick) => {
+          const chip = document.createElement('button');
+          chip.className = 'notes-tag-chip' + (active ? ' active' : '');
+          chip.textContent = label;
+          chip.onclick = onClick;
+          filterBar.appendChild(chip);
+        };
+        mkChip(`Semua (${all.length})`, state.favBookTagFilter === 'all' && state.favBookArtistFilter === 'all', () => {
+          state.favBookTagFilter = 'all';
+          state.favBookArtistFilter = 'all';
+          renderFavoriteBooks();
+        });
+        for (const [artist, cnt] of artistCounts.entries()) {
+          mkChip(`🎨 ${artist} (${cnt})`, state.favBookArtistFilter === artist, () => {
+            state.favBookArtistFilter = state.favBookArtistFilter === artist ? 'all' : artist;
+            renderFavoriteBooks();
+          });
+        }
+        for (const [tag, cnt] of tagCounts.entries()) {
+          mkChip(`#${tag} (${cnt})`, state.favBookTagFilter === tag, () => {
+            state.favBookTagFilter = state.favBookTagFilter === tag ? 'all' : tag;
+            renderFavoriteBooks();
+          });
+        }
+      }
+    }
+
+    if ($('btn-favbooks-pinned-only')) $('btn-favbooks-pinned-only').classList.toggle('active', !!state.favBookPinnedOnly);
+    if ($('btn-favbooks-view-grid')) $('btn-favbooks-view-grid').classList.toggle('active', state.favBookView === 'grid');
+    if ($('btn-favbooks-view-list')) $('btn-favbooks-view-list').classList.toggle('active', state.favBookView === 'list');
+
+    const q = (($('favbooks-search') && $('favbooks-search').value) || '').trim().toLowerCase();
+    const list = $('favbooks-list');
+    if (!list) return;
+    list.className = 'notes-container ' + (state.favBookView === 'list' ? 'notes-list' : 'notes-grid');
+
+    let items = all.filter((f) => {
+      if (state.favBookPinnedOnly && !f.pinned) return false;
+      if (state.favBookArtistFilter !== 'all' && (f.artist || '').trim() !== state.favBookArtistFilter) return false;
+      if (state.favBookTagFilter !== 'all' && !(f.tags || []).includes(state.favBookTagFilter)) return false;
+      if (!q) return true;
+      return (f.title || '').toLowerCase().includes(q)
+        || (f.url || '').toLowerCase().includes(q)
+        || (f.artist || '').toLowerCase().includes(q)
+        || (f.notes || '').toLowerCase().includes(q)
+        || (f.tags || []).some((t) => t.toLowerCase().includes(q));
+    });
+
+    items.sort((a, b) => {
+      if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+      if (state.favBookSort === 'oldest') return (a.updated_at || '').localeCompare(b.updated_at || '');
+      if (state.favBookSort === 'title') return (a.title || '').localeCompare(b.title || '');
+      if (state.favBookSort === 'artist') return (a.artist || '').localeCompare(b.artist || '');
+      return (b.updated_at || '').localeCompare(a.updated_at || '');
+    });
+
+    if (!items.length) {
+      list.innerHTML = `<div class="empty-state">${all.length ? 'Tidak ada item Favorite Book yang cocok dengan filter/pencarian.' : 'Belum ada konten di Favorite Book.<br/>Klik <strong>"+ Simpan Konten"</strong> atau klik kanan di halaman web lalu pilih <strong>"Simpan ke Favorite Book"</strong>.'}</div>`;
+      return;
+    }
+
+    list.innerHTML = '';
+    for (const f of items) {
+      const card = document.createElement('div');
+      card.className = 'note-card favbook-card' + (f.pinned ? ' pinned' : '');
+      const favSrc = f.favicon || getBookmarkFavicon({ url: f.url });
+      const tagsHtml = (f.tags || []).map((t) => `<span class="note-tag-pill" data-fb-tag="${escapeHtml(t)}">#${escapeHtml(t)}</span>`).join('');
+      const artistHtml = f.artist ? `<span class="favbook-artist-pill" data-fb-artist="${escapeHtml(f.artist)}">🎨 ${escapeHtml(f.artist)}</span>` : '';
+      let timeStr = '';
+      try {
+        timeStr = new Date(f.updated_at).toLocaleString('id-ID', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+      } catch (_) {}
+
+      card.innerHTML = `
+        <div class="note-card-head">
+          <div class="note-card-title" style="display:flex;align-items:center;gap:7px;">
+            <img class="bm-favicon" src="${escapeHtml(favSrc)}" draggable="false" onerror="this.onerror=null;this.src='${APP_ICON_URI}'" />
+            <span>${escapeHtml(f.title || f.url)}</span>
+          </div>
+          <div class="note-card-actions">
+            <button class="btn-primary-sm act-open" title="Buka di Tab Baru">Buka</button>
+            <button class="btn-ghost-sm act-pin" title="${f.pinned ? 'Lepas Pin' : 'Sematkan'}">${f.pinned ? '📌' : '📍'}</button>
+            <button class="btn-ghost-sm act-edit" title="Edit">✏️</button>
+            <button class="btn-danger-sm act-del" title="Hapus">✕</button>
+          </div>
+        </div>
+        ${(artistHtml || tagsHtml) ? `<div class="note-card-tags">${artistHtml}${tagsHtml}</div>` : ''}
+        ${f.notes ? `<div class="note-card-body clamped">${escapeHtml(f.notes)}</div>` : ''}
+        <div class="favbook-url" title="${escapeHtml(f.url)}">${escapeHtml(f.url)}</div>
+        <div class="note-card-foot">
+          <span class="note-card-meta">${escapeHtml(extractDomain(f.url) || 'link')}${timeStr ? ` • ${timeStr}` : ''}</span>
+          <button class="btn-ghost-sm act-copy-url" style="padding:2px 7px;font-size:10.5px;">📋 Salin URL</button>
+        </div>
+      `;
+
+      card.querySelectorAll('[data-fb-tag]').forEach((el) => {
+        el.onclick = () => {
+          const t = el.getAttribute('data-fb-tag');
+          state.favBookTagFilter = state.favBookTagFilter === t ? 'all' : t;
+          renderFavoriteBooks();
+        };
+      });
+      card.querySelectorAll('[data-fb-artist]').forEach((el) => {
+        el.onclick = () => {
+          const a = el.getAttribute('data-fb-artist');
+          state.favBookArtistFilter = state.favBookArtistFilter === a ? 'all' : a;
+          renderFavoriteBooks();
+        };
+      });
+      card.querySelector('.act-open').onclick = () => {
+        closeOverlay();
+        send({ cmd: 'new_tab', url: f.url, isolated: false });
+      };
+      card.querySelector('.act-copy-url').onclick = () => {
+        copyText(f.url);
+        showToast('URL disalin!');
+      };
+      card.querySelector('.act-pin').onclick = () => {
+        send({ cmd: 'toggle_pin_favorite_book', fav_id: f.id });
+      };
+      card.querySelector('.act-edit').onclick = () => openFavoriteBookModal(f);
+      card.querySelector('.act-del').onclick = () => {
+        send({ cmd: 'delete_favorite_book', fav_id: f.id });
+        showToast('Dihapus dari Favorite Book');
+      };
+      list.appendChild(card);
+    }
+  }
+
   function renderHistory() {
     const q = ($('hist-search').value || '').toLowerCase();
     const currentFilter = state.histFilter || 'all';

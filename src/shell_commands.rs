@@ -785,6 +785,114 @@ impl BrowserApp {
                 self.save_all();
                 self.push_state(shell_wv);
             }
+            ShellCommand::SaveFavoriteBook {
+                id,
+                title,
+                url,
+                artist,
+                tags,
+                notes,
+                favicon,
+                pinned,
+            } => {
+                let now = Utc::now().to_rfc3339();
+                let mut clean_tags: Vec<String> = Vec::new();
+                for raw in tags {
+                    let t = raw.trim().trim_start_matches('#').to_string();
+                    if !t.is_empty() && !clean_tags.iter().any(|x| x.eq_ignore_ascii_case(&t)) {
+                        clean_tags.push(t);
+                    }
+                }
+                let clean_url = url.trim().to_string();
+                let norm = |u: &str| u.trim().trim_end_matches('/').to_ascii_lowercase();
+                let target_norm = norm(&clean_url);
+                if let Some(dup) = self
+                    .state
+                    .favorite_books
+                    .iter()
+                    .find(|f| id.as_deref() != Some(f.id.as_str()) && norm(&f.url) == target_norm)
+                {
+                    let dup_title = dup.title.clone();
+                    self.push_event(
+                        shell_wv,
+                        json!({
+                            "type": "toast",
+                            "message": format!("⚠️ Link sudah ada di Favorite Book: \"{dup_title}\"")
+                        }),
+                    );
+                    return;
+                }
+                let clean_artist = artist.trim().to_string();
+                let clean_notes = notes.trim().to_string();
+                let clean_title = if title.trim().is_empty() {
+                    url.trim().to_string()
+                } else {
+                    title.trim().to_string()
+                };
+                if let Some(fid) = id {
+                    if let Some(existing) =
+                        self.state.favorite_books.iter_mut().find(|f| f.id == fid)
+                    {
+                        existing.title = clean_title;
+                        existing.url = url.trim().to_string();
+                        existing.artist = clean_artist;
+                        existing.tags = clean_tags;
+                        existing.notes = clean_notes;
+                        if !favicon.trim().is_empty() {
+                            existing.favicon = favicon;
+                        }
+                        if let Some(p) = pinned {
+                            existing.pinned = p;
+                        }
+                        if existing.created_at.is_empty() {
+                            existing.created_at = now.clone();
+                        }
+                        existing.updated_at = now;
+                    }
+                } else {
+                    use crate::models::FavoriteBook;
+                    self.state.favorite_books.insert(
+                        0,
+                        FavoriteBook {
+                            id: Uuid::new_v4().to_string(),
+                            title: clean_title,
+                            url: url.trim().to_string(),
+                            artist: clean_artist,
+                            tags: clean_tags,
+                            notes: clean_notes,
+                            favicon,
+                            pinned: pinned.unwrap_or(false),
+                            created_at: now.clone(),
+                            updated_at: now,
+                        },
+                    );
+                    self.state
+                        .favorite_books
+                        .sort_by(|a, b| b.pinned.cmp(&a.pinned));
+                }
+                self.save_all();
+                self.push_state(shell_wv);
+            }
+            ShellCommand::DeleteFavoriteBook { fav_id } => {
+                self.state.favorite_books.retain(|f| f.id != fav_id);
+                self.save_all();
+                self.push_state(shell_wv);
+            }
+            ShellCommand::TogglePinFavoriteBook { fav_id } => {
+                if let Some(fav) = self
+                    .state
+                    .favorite_books
+                    .iter_mut()
+                    .find(|f| f.id == fav_id)
+                {
+                    fav.pinned = !fav.pinned;
+                }
+                self.state
+                    .favorite_books
+                    .sort_by(|a, b| b.pinned.cmp(&a.pinned));
+                self.save_all();
+                self.push_state(shell_wv);
+            }
             ShellCommand::ReorderBookmark {
                 bookmark_id,
                 target_bookmark_id,

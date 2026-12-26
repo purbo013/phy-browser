@@ -458,6 +458,7 @@
     state.overlay === 'ext' ? closeOverlay() : openOverlay('ext');
   };
   $('btn-open-notes').onclick = () => state.overlay === 'notes' ? closeOverlay() : openOverlay('notes');
+  $('btn-open-favbooks').onclick = () => state.overlay === 'favbooks' ? closeOverlay() : openOverlay('favbooks');
   $('btn-open-lan').onclick = () => {
     if (state.overlay === 'lan') closeOverlay();
     else {
@@ -889,6 +890,82 @@
     state.editingNoteId = null;
     $('note-form').classList.add('hidden');
     showToast('Catatan global disimpan');
+  };
+
+  // Favorite Book listeners
+  $('favbooks-search').oninput = renderFavoriteBooks;
+  $('favbooks-sort').onchange = () => {
+    state.favBookSort = $('favbooks-sort').value || 'newest';
+    renderFavoriteBooks();
+  };
+  $('btn-favbooks-pinned-only').onclick = () => {
+    state.favBookPinnedOnly = !state.favBookPinnedOnly;
+    renderFavoriteBooks();
+  };
+  $('btn-favbooks-view-grid').onclick = () => { state.favBookView = 'grid'; renderFavoriteBooks(); };
+  $('btn-favbooks-view-list').onclick = () => { state.favBookView = 'list'; renderFavoriteBooks(); };
+  $('btn-add-favbook').onclick = () => {
+    const tab = getActiveTab();
+    const prefill = (tab && tab.url && !tab.url.startsWith('phy://'))
+      ? { title: tab.title || '', url: tab.url, favicon: tab.favicon || '' }
+      : null;
+    openFavoriteBookModal(null, prefill);
+  };
+  const closeFavBookModal = () => {
+    state.editingFavBookId = null;
+    $('favbook-form').classList.add('hidden');
+  };
+  $('favbook-form-close').onclick = closeFavBookModal;
+  $('favbook-form-cancel').onclick = closeFavBookModal;
+  $('favbook-form').addEventListener('click', (e) => {
+    if (e.target === $('favbook-form')) closeFavBookModal();
+  });
+  $('btn-favbook-use-active').onclick = () => {
+    const tab = getActiveTab();
+    if (!tab || !tab.url || tab.url.startsWith('phy://')) {
+      showToast('Tidak ada URL tab aktif');
+      return;
+    }
+    if (!$('favbook-form-title').value.trim()) $('favbook-form-title').value = tab.title || '';
+    $('favbook-form-url').value = tab.url;
+    state.favBookPendingFavicon = tab.favicon || '';
+  };
+  $('favbook-form-save').onclick = () => {
+    const title = ($('favbook-form-title').value || '').trim();
+    let url = ($('favbook-form-url').value || '').trim();
+    const artist = ($('favbook-form-artist').value || '').trim();
+    const notes = ($('favbook-form-notes').value || '').trim();
+    const tags = ($('favbook-form-tags').value || '')
+      .split(',')
+      .map((s) => s.trim().replace(/^#+/, ''))
+      .filter(Boolean);
+    if (!url) {
+      showToast('URL konten wajib diisi');
+      $('favbook-form-url').focus();
+      return;
+    }
+    if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
+    const normUrl = (u) => String(u || '').trim().replace(/\/+$/, '').toLowerCase();
+    const dup = (state.favorite_books || []).find((f) => f.id !== state.editingFavBookId && normUrl(f.url) === normUrl(url));
+    if (dup) {
+      showToast(`⚠️ Link sudah ada di Favorite Book: "${dup.title || dup.url}"`);
+      $('favbook-form-url').focus();
+      $('favbook-form-url').select();
+      return;
+    }
+    send({
+      cmd: 'save_favorite_book',
+      id: state.editingFavBookId || null,
+      title: title || url,
+      url,
+      artist,
+      tags,
+      notes,
+      favicon: state.favBookPendingFavicon || '',
+    });
+    state.editingFavBookId = null;
+    $('favbook-form').classList.add('hidden');
+    showToast('Disimpan ke Favorite Book!');
   };
 
   // Vault UI actions
