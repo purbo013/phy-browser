@@ -1,8 +1,14 @@
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+
 use tao::platform::windows::WindowExtWindows;
 use tao::window::{Icon, Window};
 use wry::{WebView, WebViewExtWindows};
 
 use crate::models::ViewportLayout;
+
+type RegionKey = (i32, i32, Vec<(i32, i32, i32, i32, bool)>, i32);
+static LAST_WEBVIEW_RGN: OnceLock<Mutex<HashMap<isize, RegionKey>>> = OnceLock::new();
 
 pub(crate) fn compute_content_physical_bounds(
     layout: &ViewportLayout,
@@ -167,10 +173,27 @@ pub(crate) fn apply_webview_region(
         {
             return;
         }
+        let hwnd_key = container_hwnd.0 as isize;
+        let cache = LAST_WEBVIEW_RGN.get_or_init(|| Mutex::new(HashMap::new()));
+
         if cutouts.is_empty() {
-            let _ = SetWindowRgn(container_hwnd, HRGN::default(), true);
+            let had_rgn = cache
+                .lock()
+                .map(|mut map| map.remove(&hwnd_key).is_some())
+                .unwrap_or(true);
+            if had_rgn {
+                let _ = SetWindowRgn(container_hwnd, HRGN::default(), true);
+            }
             return;
         }
+
+        let new_key: RegionKey = (w, h, cutouts.to_vec(), corner_radius);
+        if let Ok(map) = cache.lock() {
+            if map.get(&hwnd_key) == Some(&new_key) {
+                return;
+            }
+        }
+
         let rgn = CreateRectRgn(0, 0, w, h);
         if rgn.is_invalid() {
             return;
@@ -195,6 +218,11 @@ pub(crate) fn apply_webview_region(
         }
         if SetWindowRgn(container_hwnd, rgn, true) == 0 {
             let _ = DeleteObject(rgn);
+        } else if let Ok(mut map) = cache.lock() {
+            if map.len() > 64 {
+                map.clear();
+            }
+            map.insert(hwnd_key, new_key);
         }
     }
 }

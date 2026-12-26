@@ -9,11 +9,11 @@
   }
 
   function showProfileHoverCard(p, anchorEl) {
-    if (!p || !anchorEl || state.draggingProfileId || state.quickMenuOpen) return;
+    if (!p || !anchorEl || state.draggingProfileId || state.quickMenuOpen || state.blockerOpen) return;
     if (phcTimer) clearTimeout(phcTimer);
     phcTimer = setTimeout(() => {
       phcTimer = 0;
-      if (state.draggingProfileId || state.quickMenuOpen) return;
+      if (state.draggingProfileId || state.quickMenuOpen || state.blockerOpen) return;
       const isLocked = !!p.pin_hash;
       const tabs = state.tabs.filter((t) => t.profile_id === p.id);
       const pins = p.pinned_apps || [];
@@ -557,11 +557,11 @@
   }
 
   function renderOverlays() {
-    const views = ['view-newtab', 'view-vault', 'view-bookmarks', 'view-history', 'view-notes', 'view-lan', 'view-ext', 'view-blocker', 'view-settings', 'view-profile-modal', 'view-cmd-palette', 'view-bookmark-modal', 'view-delete-profile-modal', 'view-switch-profile-modal', 'view-vault-unlock-modal'];
+    const views = ['view-newtab', 'view-vault', 'view-bookmarks', 'view-history', 'view-notes', 'view-lan', 'view-ext', 'view-settings', 'view-profile-modal', 'view-cmd-palette', 'view-bookmark-modal', 'view-delete-profile-modal', 'view-switch-profile-modal', 'view-vault-unlock-modal'];
     for (const v of views) $(v).classList.add('hidden');
 
     // Rail active states
-    $('btn-open-blocker').classList.toggle('active', state.overlay === 'blocker');
+    $('btn-open-blocker').classList.toggle('active', !!state.blockerOpen);
     $('btn-open-ext').classList.toggle('active', state.overlay === 'ext');
     $('btn-open-notes').classList.toggle('active', state.overlay === 'notes');
     $('btn-open-lan').classList.toggle('active', state.overlay === 'lan');
@@ -570,15 +570,7 @@
     $('btn-open-history').classList.toggle('active', state.overlay === 'history');
     $('btn-open-settings').classList.toggle('active', state.overlay === 'settings');
 
-    if (state.overlay === 'blocker') {
-      const tab = getActiveTab();
-      if (!tab || !tab.url || tab.url.startsWith('phy://')) {
-        $('view-newtab').classList.remove('hidden');
-        renderNewTab();
-      }
-      $('view-blocker').classList.remove('hidden');
-      renderBlockerPanel();
-    } else if (state.overlay === 'ext') {
+    if (state.overlay === 'ext') {
       $('view-ext').classList.remove('hidden');
       renderExtensionsPanel();
     } else if (state.overlay === 'notes') {

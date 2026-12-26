@@ -450,9 +450,26 @@
   $('ntp-btn-vault').onclick = () => openOverlay('vault');
   $('ntp-btn-profile').onclick = () => $('btn-add-profile').click();
 
-  // Rail overlays
-  $('btn-open-blocker').onclick = () => {
-    state.overlay === 'blocker' ? closeOverlay() : openOverlay('blocker');
+  // Tab Blocker Floating Drawer (Rendered in anti-aliased Floating Owned WebView)
+  $('btn-open-blocker').onclick = (e) => {
+    e.stopPropagation();
+    if (state.blockerOpen) {
+      closeBlockerPanel();
+      return;
+    }
+    hideProfileHoverCard();
+    closeQuickMenu();
+    state.blockerOpen = true;
+    $('btn-open-blocker').classList.add('active');
+    const r = $('btn-open-blocker').getBoundingClientRect();
+    send({
+      cmd: 'show_floating_panel',
+      kind: 'blocker',
+      x: Math.round(r.right),
+      y: Math.round(r.bottom + 6),
+      align_right: true,
+      payload: buildBlockerPayload(),
+    });
   };
   $('btn-open-ext').onclick = () => {
     state.overlay === 'ext' ? closeOverlay() : openOverlay('ext');
@@ -480,6 +497,7 @@
       return;
     }
     hideProfileHoverCard();
+    closeBlockerPanel();
     state.quickMenuOpen = true;
     $('btn-quick-menu').classList.add('active');
     const r = $('btn-quick-menu').getBoundingClientRect();
@@ -492,7 +510,10 @@
       payload: buildQuickMenuPayload(),
     });
   };
-  window.addEventListener('click', () => closeQuickMenu());
+  window.addEventListener('click', () => {
+    closeQuickMenu();
+    closeBlockerPanel();
+  });
 
   document.querySelectorAll('[data-close-overlay]').forEach((b) => (b.onclick = closeOverlay));
   document.querySelectorAll('.modal-backdrop').forEach((bd) => {
@@ -521,39 +542,7 @@
   };
   $('sp-dismiss').onclick = () => send({ cmd: 'dismiss_password_prompt' });
 
-  // Tab Blocker actions
-  $('blk-enabled-toggle').onchange = () => send({ cmd: 'blocker_toggle_enabled' });
-  if ($('blk-profile-toggle')) {
-    $('blk-profile-toggle').onchange = () => {
-      if (state.active_profile_id) {
-        send({ cmd: 'blocker_toggle_profile', profile_id: state.active_profile_id });
-      }
-    };
-  }
-  $('blk-default-mode').onchange = (e) => send({ cmd: 'blocker_set_default_mode', mode: e.target.value });
-  $('blk-pend-prev').onclick = () => { if (state.blkPendPage > 1) { state.blkPendPage--; renderBlockerPanel(); } };
-  $('blk-pend-next').onclick = () => { state.blkPendPage++; renderBlockerPanel(); };
-  $('blk-pend-clear').onclick = () => send({ cmd: 'blocker_clear_pending' });
-  $('blk-list-prev').onclick = () => { if (state.blkListPage > 1) { state.blkListPage--; renderBlockerPanel(); } };
-  $('blk-list-next').onclick = () => { state.blkListPage++; renderBlockerPanel(); };
-  document.querySelectorAll('[data-blk-tab]').forEach((b) => {
-    b.onclick = () => {
-      state.blkTab = b.getAttribute('data-blk-tab');
-      state.blkListPage = 1;
-      renderBlockerPanel();
-    };
-  });
-  function submitBlockerAdd() {
-    const val = ($('blk-add-input').value || '').trim();
-    if (!val) return;
-    if (state.blkTab === 'keyword') send({ cmd: 'blocker_add_keyword', keyword: val });
-    else if (state.blkTab === 'whitelist') send({ cmd: 'blocker_allow_url', url: val });
-    else if (state.blkTab === 'full') send({ cmd: 'blocker_block_url', url: val, mode: 'full' });
-    else send({ cmd: 'blocker_block_url', url: val, mode: 'domain' });
-    $('blk-add-input').value = '';
-  }
-  $('blk-add-btn').onclick = submitBlockerAdd;
-  $('blk-add-input').onkeydown = (e) => { if (e.key === 'Enter') submitBlockerAdd(); };
+  // Tab Blocker actions now live inside src/ui/floating_panel.html
 
   // Extensions & Userscripts actions
   $('btn-ext-load-unpacked').onclick = () => send({ cmd: 'ext_pick_unpacked' });
@@ -982,6 +971,10 @@
     if (e.key === 'Escape') {
       if (state.quickMenuOpen) {
         closeQuickMenu();
+        return;
+      }
+      if (state.blockerOpen) {
+        closeBlockerPanel();
         return;
       }
       if (state.overlay) {

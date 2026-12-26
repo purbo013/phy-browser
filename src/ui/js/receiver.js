@@ -137,6 +137,9 @@
       if (event.kind === 'quick_menu') {
         state.quickMenuOpen = false;
         if ($('btn-quick-menu')) $('btn-quick-menu').classList.remove('active');
+      } else if (event.kind === 'blocker') {
+        state.blockerOpen = false;
+        if ($('btn-open-blocker')) $('btn-open-blocker').classList.remove('active');
       }
     } else if (event.type === 'toast') {
       showToast(event.message || '');

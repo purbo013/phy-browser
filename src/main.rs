@@ -456,6 +456,25 @@ impl BrowserApp {
         })
     }
 
+    fn blocker_payload(&self) -> Value {
+        let active_prof = self
+            .state
+            .profiles
+            .iter()
+            .find(|pr| pr.id == self.state.active_profile_id);
+        let accent = active_prof
+            .map(|pr| pr.color.clone())
+            .unwrap_or_else(|| "#6366f1".to_string());
+        json!({
+            "theme": self.state.settings.theme,
+            "accent": accent,
+            "active_profile_id": self.state.active_profile_id,
+            "active_profile_name": active_prof.map(|pr| pr.name.as_str()).unwrap_or("Profil"),
+            "profile_blocker_enabled": active_prof.map(|pr| pr.blocker_enabled).unwrap_or(true),
+            "blocker": self.blocker.config,
+        })
+    }
+
     fn push_event(&self, shell_wv: &WebView, payload: Value) {
         let js = format!("window.__PHY_RECEIVE__ && window.__PHY_RECEIVE__({payload});");
         if let Err(e) = shell_wv.evaluate_script(&js) {
@@ -1788,7 +1807,7 @@ fn main() -> wry::Result<()> {
                 }
                 UserEvent::HideFloatingPanel { kind } => {
                     if let Some(closed_kind) = float_host.hide(kind.as_deref()) {
-                        if closed_kind == "quick_menu" {
+                        if matches!(closed_kind.as_str(), "quick_menu" | "blocker") {
                             app.push_event(
                                 &shell_wv,
                                 json!({ "type": "floating_panel_closed", "kind": closed_kind }),
@@ -1857,8 +1876,16 @@ fn main() -> wry::Result<()> {
                                         );
                                     }
                                 }
-                                if float_host.is_visible() && float_host.active_kind() == Some("quick_menu") {
-                                    float_host.update_live_payload("quick_menu", app.quick_menu_payload());
+                                if float_host.is_visible() {
+                                    match float_host.active_kind() {
+                                        Some("quick_menu") => {
+                                            float_host.update_live_payload("quick_menu", app.quick_menu_payload());
+                                        }
+                                        Some("blocker") => {
+                                            float_host.update_live_payload("blocker", app.blocker_payload());
+                                        }
+                                        _ => {}
+                                    }
                                 }
                             }
                             _ => {}
@@ -1872,7 +1899,7 @@ fn main() -> wry::Result<()> {
                 ..
             } if window_id == float_host.window_id() => {
                 if float_host.should_hide_on_blur() {
-                    if let Some(closed_kind) = float_host.hide(Some("quick_menu")) {
+                    if let Some(closed_kind) = float_host.hide(None) {
                         app.push_event(
                             &shell_wv,
                             json!({ "type": "floating_panel_closed", "kind": closed_kind }),

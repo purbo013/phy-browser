@@ -66,6 +66,7 @@
     selectedColor: '#6366f1',
     revealedPwIds: new Set(),
     quickMenuOpen: false,
+    blockerOpen: false,
   };
 
   const APP_ICON_URI = '__PHY_ICON_URI__';
@@ -189,7 +190,8 @@
     return true;
   }
 
-  function syncViewportLayout() {
+  let _lastLayoutKey = '';
+  function syncViewportLayout(force) {
     const host = $('viewport-host');
     if (!host) return;
     const vw = window.innerWidth;
@@ -208,17 +210,10 @@
     if (sb && sb.classList.contains('floating') && !sb.classList.contains('collapsed') && state.settings.tab_layout !== 'horizontal') {
       const sbRect = sb.getBoundingClientRect();
       if (sbRect.width > 0 && sbRect.height > 0) {
-        cutouts.push({ x: sbRect.left, y: sbRect.top, width: sbRect.width, height: sbRect.height });
+        cutouts.push({ x: sbRect.left, y: sbRect.top, width: sbRect.width, height: sbRect.height, sharp: true });
       }
     }
-    const blk = $('view-blocker');
-    if (state.overlay === 'blocker' && blk && !blk.classList.contains('hidden')) {
-      const blkRect = blk.getBoundingClientRect();
-      if (blkRect.width > 0 && blkRect.height > 0) {
-        cutouts.push({ x: blkRect.left, y: blkRect.top, width: blkRect.width, height: blkRect.height });
-      }
-    }
-    send({
+    const payload = {
       cmd: 'update_layout',
       x: rect.left,
       y: rect.top,
@@ -228,19 +223,23 @@
       vh,
       cutouts,
       content_visible: isContentVisible(),
-    });
+    };
+    const key = JSON.stringify(payload);
+    if (!force && key === _lastLayoutKey) return;
+    _lastLayoutKey = key;
+    send(payload);
   }
 
   let _layoutRaf = 0;
-  function scheduleViewportLayoutSync() {
-    syncViewportLayout();
+  function scheduleViewportLayoutSync(force) {
+    syncViewportLayout(force);
     if (_layoutRaf) cancelAnimationFrame(_layoutRaf);
     _layoutRaf = requestAnimationFrame(() => {
       _layoutRaf = 0;
-      syncViewportLayout();
+      syncViewportLayout(false);
     });
   }
-  window.__PHY_SYNC_LAYOUT__ = scheduleViewportLayoutSync;
+  window.__PHY_SYNC_LAYOUT__ = () => scheduleViewportLayoutSync(true);
 
   function openOverlay(name) {
     if (name === 'vault' && state.settings.vault_passcode_hash && !state.vaultUnlocked) {
@@ -300,6 +299,7 @@
 
     applyNtpWallpaper();
     renderQuickMenu();
+    renderBlockerFloating();
 
     // Region selector
     const activeRegion = state.settings.region || 'auto';
@@ -391,4 +391,32 @@
     state.quickMenuOpen = false;
     if ($('btn-quick-menu')) $('btn-quick-menu').classList.remove('active');
     send({ cmd: 'hide_floating_panel', kind: 'quick_menu' });
+  }
+
+  function buildBlockerPayload() {
+    const prof = getActiveProfile();
+    return {
+      theme: state.settings.theme || 'dark',
+      accent: (prof && prof.color) || '#6366f1',
+      active_profile_id: state.active_profile_id || '',
+      active_profile_name: prof ? prof.name : 'Profil',
+      profile_blocker_enabled: !prof || prof.blocker_enabled !== false,
+      blocker: state.blocker || { enabled: true, default_mode: 'domain', blocked: [], whitelist: [], keywords: [], pending: [] },
+    };
+  }
+
+  function renderBlockerFloating() {
+    if (!state.blockerOpen) return;
+    send({
+      cmd: 'update_floating_panel',
+      kind: 'blocker',
+      payload: buildBlockerPayload(),
+    });
+  }
+
+  function closeBlockerPanel() {
+    if (!state.blockerOpen) return;
+    state.blockerOpen = false;
+    if ($('btn-open-blocker')) $('btn-open-blocker').classList.remove('active');
+    send({ cmd: 'hide_floating_panel', kind: 'blocker' });
   }

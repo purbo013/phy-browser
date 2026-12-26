@@ -50,10 +50,11 @@
     const loc = [city, country].filter(Boolean).join(', ');
     const net = org || isp || '-';
     pillEl.title =
-      `IP Publik: ${ip} (Klik untuk salin)\n` +
+      `IP Publik: ${ip}\n` +
       `Lokasi: ${loc || cc || 'Unknown'}\n` +
       `ISP/Org: ${net}\n` +
-      `Status: ${isVpn ? 'VPN Terdeteksi (' + reasons.join(', ') + ')' : 'Koneksi Langsung (Non-VPN)'}`;
+      `Status: ${isVpn ? 'VPN Terdeteksi (' + reasons.join(', ') + ')' : 'Koneksi Langsung (Non-VPN)'}\n` +
+      `Klik untuk buka Pengaturan Jaringan & VPN • Klik kanan untuk salin IP`;
   }
 
   async function checkPublicIp(notify = false) {
@@ -116,10 +117,21 @@
     }
   }
   $('btn-ip-check').onclick = () => {
+    const netTab = document.querySelector('[data-set-tab="network"]');
+    const isNetOpen = state.overlay === 'settings' && netTab && netTab.classList.contains('active');
+    if (isNetOpen) {
+      closeOverlay();
+      return;
+    }
+    openOverlay('settings');
+    if (netTab) netTab.click();
+    checkPublicIp(false);
+  };
+  $('btn-ip-check').oncontextmenu = (e) => {
+    e.preventDefault();
     if (lastIpInfo.ip) {
       copyText(lastIpInfo.ip);
       showToast(`IP disalin: ${lastIpInfo.ip}`);
-      checkPublicIp(false);
     } else {
       checkPublicIp(true);
     }

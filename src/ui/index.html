@@ -175,7 +175,7 @@
             <option value="KR">🇰🇷 Korea</option>
             <option value="AU">🇦🇺 Australia</option>
           </select>
-          <button class="ip-pill" id="btn-ip-check" title="Status IP & Lokasi — Klik untuk salin IP">
+          <button class="ip-pill" id="btn-ip-check" title="Status IP & Lokasi — Klik untuk buka Pengaturan Jaringan & VPN">
             <span id="ip-flag" class="ip-icon"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg></span>
             <span id="ip-value">--</span>
             <span class="vpn-tag hidden" id="ip-vpn-tag">VPN</span>
@@ -518,76 +518,7 @@
           </div>
         </section>
 
-        <!-- 4d. Native Tab Blocker View (Floating Right Drawer) -->
-        <section class="blocker-drawer hidden" id="view-blocker">
-          <div class="panel-container">
-            <div class="panel-header blk-header-compact">
-              <div class="blk-title-wrap">
-                <h2>🚫 Tab Blocker</h2>
-              </div>
-              <div class="panel-header-actions">
-                <select id="blk-default-mode" class="panel-select blk-mode-sel" title="Mode default tombol blokir cepat">
-                  <option value="domain">Domain</option>
-                  <option value="full">Full URL</option>
-                </select>
-                <label class="switch" title="Aktifkan / Nonaktifkan Tab Blocker">
-                  <input type="checkbox" id="blk-enabled-toggle" checked />
-                  <span class="slider"></span>
-                </label>
-                <button class="btn-close-panel blk-close-sm" data-close-overlay>✕</button>
-              </div>
-            </div>
-
-            <!-- Per-Profile Blocker Toggle -->
-            <div class="blk-prof-row">
-              <div class="blk-prof-lbl">
-                <span>🛡️ Profil:</span>
-                <strong id="blk-profile-name" style="color:var(--accent)">Personal</strong>
-              </div>
-              <label class="switch" title="Aktifkan / Nonaktifkan Tab Blocker khusus untuk profil ini">
-                <input type="checkbox" id="blk-profile-toggle" checked />
-                <span class="slider"></span>
-              </label>
-            </div>
-
-            <!-- Pending Detected Tabs -->
-            <div class="blk-box">
-              <div class="blk-box-head">
-                <div class="blk-box-title">
-                  <span>Terdeteksi</span>
-                  <span class="item-tag" id="blk-pending-count">0</span>
-                </div>
-                <div class="blk-pager">
-                  <button class="btn-ghost-sm" id="blk-pend-prev">‹</button>
-                  <span id="blk-pend-page" class="blk-page-lbl">1/1</span>
-                  <button class="btn-ghost-sm" id="blk-pend-next">›</button>
-                  <button class="btn-ghost-sm" id="blk-pend-clear">Hapus</button>
-                </div>
-              </div>
-              <div class="blk-pending-list" id="blk-pending-list"></div>
-            </div>
-
-            <!-- Rule Tabs: Domain / URL / Kata / Allow -->
-            <div class="blk-tabs-bar">
-              <button class="blk-tab-btn active" data-blk-tab="domain">Domain (<span id="blk-cnt-domain">0</span>)</button>
-              <button class="blk-tab-btn" data-blk-tab="full">URL (<span id="blk-cnt-full">0</span>)</button>
-              <button class="blk-tab-btn" data-blk-tab="keyword">Kata (<span id="blk-cnt-keyword">0</span>)</button>
-              <button class="blk-tab-btn" data-blk-tab="whitelist">Allow (<span id="blk-cnt-whitelist">0</span>)</button>
-            </div>
-
-            <div class="panel-toolbar blk-toolbar">
-              <input type="text" id="blk-add-input" class="panel-search" placeholder="Tambah domain, URL, atau kata kunci..." />
-              <button class="btn-primary-sm" id="blk-add-btn">+</button>
-              <div class="blk-pager">
-                <button class="btn-ghost-sm" id="blk-list-prev">‹</button>
-                <span id="blk-list-page" class="blk-page-lbl">1/1</span>
-                <button class="btn-ghost-sm" id="blk-list-next">›</button>
-              </div>
-            </div>
-
-            <div class="cards-list" id="blk-rules-list"></div>
-          </div>
-        </section>
+        <!-- 4d. Native Tab Blocker Drawer rendered in Floating Owned WebView -->
 
         <!-- 5. Settings View -->
         <section class="internal-view hidden" id="view-settings">

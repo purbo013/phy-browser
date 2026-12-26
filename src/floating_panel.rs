@@ -32,22 +32,21 @@ impl FloatingPanelHost {
         let window = WindowBuilder::new()
             .with_title("PhyBrowser Floating Panel")
             .with_decorations(false)
-            .with_transparent(true)
             .with_visible(false)
             .with_skip_taskbar(true)
             .with_owner_window(main_window.hwnd())
-            .with_inner_size(LogicalSize::new(392.0, 560.0))
+            .with_inner_size(LogicalSize::new(376.0, 560.0))
             .build(event_loop)
             .expect("Failed to create floating panel window");
 
         configure_tool_window_style(&window, true);
+        apply_dwm_rounded_corners(&window);
 
         let html = include_str!("ui/floating_panel.html");
         let ipc_proxy = proxy;
         let webview = match WebViewBuilder::with_web_context(shell_context)
             .with_html(html)
-            .with_transparent(true)
-            .with_background_color((0, 0, 0, 0))
+            .with_background_color((17, 20, 28, 255))
             .with_additional_browser_args(shell_args)
             .with_ipc_handler(move |req| {
                 let _ = ipc_proxy.send_event(UserEvent::FloatIpc(req.body().to_string()));
@@ -165,16 +164,15 @@ impl FloatingPanelHost {
             return;
         }
         let scale = main_window.scale_factor().max(0.5);
-        let pad_px = (16.0 * scale).round() as i32;
         let pw = (css_w.clamp(160.0, 520.0) * scale).round() as i32;
         let ph = (css_h.clamp(60.0, 900.0) * scale).round() as i32;
 
         let mut fx = if align_right {
-            anchor_screen_x - pw + pad_px
+            anchor_screen_x - pw
         } else {
-            anchor_screen_x - pad_px
+            anchor_screen_x
         };
-        let mut fy = anchor_screen_y - pad_px;
+        let mut fy = anchor_screen_y;
 
         if let Some(mon) = main_window
             .current_monitor()
@@ -236,7 +234,7 @@ impl FloatingPanelHost {
 
     pub(crate) fn should_hide_on_blur(&self) -> bool {
         self.visible
-            && self.active_kind.as_deref() == Some("quick_menu")
+            && matches!(self.active_kind.as_deref(), Some("quick_menu" | "blocker"))
             && self.last_shown.elapsed() > Duration::from_millis(240)
     }
 
@@ -298,5 +296,29 @@ fn configure_tool_window_style(window: &Window, pass_through: bool) {
                 SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
             );
         }
+    }
+}
+
+fn apply_dwm_rounded_corners(window: &Window) {
+    #[link(name = "dwmapi")]
+    extern "system" {
+        fn DwmSetWindowAttribute(
+            hwnd: isize,
+            dwattribute: u32,
+            pvattribute: *const std::ffi::c_void,
+            cbattribute: u32,
+        ) -> i32;
+    }
+
+    const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+    const DWMWCP_ROUND: u32 = 2;
+    let pref = DWMWCP_ROUND;
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            window.hwnd(),
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            (&pref as *const u32).cast(),
+            std::mem::size_of::<u32>() as u32,
+        );
     }
 }
