@@ -10,11 +10,13 @@
       if (event.bookmarks !== undefined) state.bookmarks = event.bookmarks || [];
       if (event.history !== undefined) state.history = event.history || [];
       if (event.notes !== undefined) state.notes = event.notes || [];
+      if (event.favorite_books !== undefined) state.favorite_books = event.favorite_books || [];
       if (event.passwords !== undefined) state.passwords = event.passwords || [];
       if (event.extensions !== undefined) state.extensions = event.extensions || [];
       if (event.blocker !== undefined) state.blocker = event.blocker || state.blocker;
       if (event.settings !== undefined) state.settings = event.settings || state.settings;
       if (event.adblock_blocked !== undefined) state.adblock_blocked = event.adblock_blocked || 0;
+      if (event.vpn_split_status !== undefined) state.vpn_split_status = event.vpn_split_status || null;
       if (event.pending_password !== undefined) state.pending_password = event.pending_password || null;
       if (event.tabs_only) renderTabsOnly();
       else renderAll();
@@ -34,6 +36,10 @@
         state.adblock_blocked = event.adblock_blocked || 0;
         renderQuickMenu();
       }
+      if (event.vpn_split_status !== undefined) {
+        state.vpn_split_status = event.vpn_split_status || null;
+        renderIpPill();
+      }
       const mb = event.total_mb || 0;
       const pill = $('btn-ram-monitor');
       const val = $('ram-value');
@@ -51,10 +57,11 @@
     } else if (event.type === 'network_adapters') {
       activeAdapters = event.adapters || [];
       renderIpPill();
-      const sel = $('set-vpn-adapter');
-      if (sel) {
+      const list = event.adapters || [];
+      ['set-vpn-adapter', 'nm-vpn-adapter'].forEach((selId) => {
+        const sel = $(selId);
+        if (!sel) return;
         const current = state.settings.vpn_adapter || '';
-        const list = event.adapters || [];
         sel.innerHTML = '<option value="">Nonaktif (Koneksi Normal)</option>';
         let foundCurrent = !current;
         for (const a of list) {
@@ -72,7 +79,7 @@
           sel.appendChild(opt);
         }
         sel.value = current;
-      }
+      });
     } else if (event.type === 'vault_unlocked') {
       state.vaultUnlocked = true;
       if ($('vum-pass-input')) $('vum-pass-input').value = '';
@@ -141,6 +148,15 @@
         state.blockerOpen = false;
         if ($('btn-open-blocker')) $('btn-open-blocker').classList.remove('active');
       }
+    } else if (event.type === 'open_save_fav_book') {
+      openOverlay('favbooks');
+      openFavoriteBookModal(null, {
+        title: event.title || '',
+        url: event.url || '',
+        favicon: event.favicon || '',
+      });
+    } else if (event.type === 'recheck_ip') {
+      if (typeof checkPublicIp === 'function') checkPublicIp(true);
     } else if (event.type === 'toast') {
       showToast(event.message || '');
     }

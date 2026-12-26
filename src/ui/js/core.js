@@ -6,6 +6,7 @@
     bookmarks: [],
     history: [],
     notes: [],
+    favorite_books: [],
     passwords: [],
     extensions: [],
     blocker: {
@@ -52,6 +53,7 @@
     editingPasswordId: null,
     editingBookmarkId: null,
     editingNoteId: null,
+    editingFavBookId: null,
     ctxBookmark: null,
     lan: {
       device_name: '',
@@ -206,13 +208,18 @@
         cutouts.push({ x: 0, y: 0, width: rw, height: vh, sharp: true });
       }
     }
+    const pushRoundedCutout = (el) => {
+      if (!el || el.classList.contains('hidden')) return;
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) {
+        cutouts.push({ x: r.left - 1, y: r.top - 1, width: r.width + 2, height: r.height + 2 });
+      }
+    };
     const sb = $('tab-sidebar');
     if (sb && sb.classList.contains('floating') && !sb.classList.contains('collapsed') && state.settings.tab_layout !== 'horizontal') {
-      const sbRect = sb.getBoundingClientRect();
-      if (sbRect.width > 0 && sbRect.height > 0) {
-        cutouts.push({ x: sbRect.left, y: sbRect.top, width: sbRect.width, height: sbRect.height, sharp: true });
-      }
+      pushRoundedCutout(sb);
     }
+    pushRoundedCutout($('network-menu-popover'));
     const payload = {
       cmd: 'update_layout',
       x: rect.left,
@@ -300,6 +307,8 @@
     applyNtpWallpaper();
     renderQuickMenu();
     renderBlockerFloating();
+    if (typeof renderNetworkMenu === 'function') renderNetworkMenu();
+    if (typeof renderIpPill === 'function') renderIpPill();
 
     // Region selector
     const activeRegion = state.settings.region || 'auto';
@@ -419,4 +428,36 @@
     state.blockerOpen = false;
     if ($('btn-open-blocker')) $('btn-open-blocker').classList.remove('active');
     send({ cmd: 'hide_floating_panel', kind: 'blocker' });
+  }
+
+  function closeNetworkMenu() {
+    const nm = $('network-menu-popover');
+    if (nm && !nm.classList.contains('hidden')) {
+      nm.classList.add('hidden');
+      if ($('btn-ip-check')) $('btn-ip-check').classList.remove('active');
+      scheduleViewportLayoutSync();
+    }
+  }
+
+  function renderNetworkMenu() {
+    if ($('nm-region')) $('nm-region').value = state.settings.region || 'auto';
+    if ($('nm-proxy') && document.activeElement !== $('nm-proxy')) {
+      $('nm-proxy').value = state.settings.proxy_server || '';
+    }
+    if ($('nm-vpn-adapter')) {
+      $('nm-vpn-adapter').value = state.settings.vpn_adapter || '';
+    }
+    const prof = getActiveProfile();
+    if ($('nm-dns-label')) {
+      const dns = (prof && prof.dns_provider) ? prof.dns_provider : '';
+      const dnsLabels = {
+        '': 'Auto (System)',
+        cloudflare: 'Cloudflare (1.1.1.1)',
+        google: 'Google (8.8.8.8)',
+        quad9: 'Quad9 (9.9.9.9)',
+        adguard: 'AdGuard DNS',
+        opendns: 'OpenDNS',
+      };
+      $('nm-dns-label').textContent = `DNS Profil (${prof ? prof.name : '-'}): ${dnsLabels[dns] || dns}`;
+    }
   }

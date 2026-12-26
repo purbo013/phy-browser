@@ -247,6 +247,26 @@ pub struct GlobalNote {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FavoriteBook {
+    pub id: String,
+    pub title: String,
+    pub url: String,
+    #[serde(default)]
+    pub artist: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub notes: String,
+    #[serde(default)]
+    pub favicon: String,
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default)]
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PersistedState {
     #[serde(default)]
     pub profiles: Vec<Profile>,
@@ -262,6 +282,8 @@ pub struct PersistedState {
     pub history: Vec<HistoryItem>,
     #[serde(default)]
     pub notes: Vec<GlobalNote>,
+    #[serde(default)]
+    pub favorite_books: Vec<FavoriteBook>,
     #[serde(default)]
     pub settings: BrowserSettings,
 }
@@ -449,6 +471,26 @@ pub enum ShellCommand {
     TogglePinNote {
         note_id: String,
     },
+    SaveFavoriteBook {
+        id: Option<String>,
+        title: String,
+        url: String,
+        #[serde(default)]
+        artist: String,
+        #[serde(default)]
+        tags: Vec<String>,
+        #[serde(default)]
+        notes: String,
+        #[serde(default)]
+        favicon: String,
+        pinned: Option<bool>,
+    },
+    DeleteFavoriteBook {
+        fav_id: String,
+    },
+    TogglePinFavoriteBook {
+        fav_id: String,
+    },
     ReorderBookmark {
         bookmark_id: String,
         target_bookmark_id: String,
@@ -503,6 +545,9 @@ pub enum ShellCommand {
     },
     ListNetworkAdapters,
     SetVpnAdapterMetric {
+        adapter_name: String,
+    },
+    ResetVpnAdapterMetric {
         adapter_name: String,
     },
     // LAN Share (Notes, Images, Videos, Files)

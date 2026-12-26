@@ -340,6 +340,7 @@ impl Storage {
             bookmarks: Vec::new(),
             history: Vec::new(),
             notes: Vec::new(),
+            favorite_books: Vec::new(),
             settings: BrowserSettings::default(),
         }
     }

@@ -475,6 +475,7 @@
     state.overlay === 'ext' ? closeOverlay() : openOverlay('ext');
   };
   $('btn-open-notes').onclick = () => state.overlay === 'notes' ? closeOverlay() : openOverlay('notes');
+  $('btn-open-favbooks').onclick = () => state.overlay === 'favbooks' ? closeOverlay() : openOverlay('favbooks');
   $('btn-open-lan').onclick = () => {
     if (state.overlay === 'lan') closeOverlay();
     else {
@@ -492,6 +493,7 @@
   // ---- Top-Right Quick Menu Popover (Rendered in anti-aliased Floating Owned WebView) ----
   $('btn-quick-menu').onclick = (e) => {
     e.stopPropagation();
+    closeNetworkMenu();
     if (state.quickMenuOpen) {
       closeQuickMenu();
       return;
@@ -510,10 +512,64 @@
       payload: buildQuickMenuPayload(),
     });
   };
+  if ($('nm-close')) $('nm-close').onclick = closeNetworkMenu;
+  if ($('network-menu-popover')) $('network-menu-popover').addEventListener('click', (e) => e.stopPropagation());
   window.addEventListener('click', () => {
     closeQuickMenu();
     closeBlockerPanel();
+    closeNetworkMenu();
   });
+
+  $('nm-copy-ip').onclick = () => {
+    if (lastIpInfo && lastIpInfo.ip) {
+      copyText(lastIpInfo.ip);
+      showToast(`IP disalin: ${lastIpInfo.ip}`);
+    } else {
+      showToast('IP belum terdeteksi');
+    }
+  };
+  $('nm-refresh-ip').onclick = () => { checkPublicIp(true); };
+  $('nm-region').onchange = (e) => {
+    const region = e.target.value || 'auto';
+    const label = e.target.options[e.target.selectedIndex]?.text || region;
+    send({ cmd: 'update_settings', settings: { ...state.settings, region } });
+    showToast(region === 'auto' ? 'Lokasi dikembalikan ke Asli (Auto)' : `Lokasi diubah ke ${label}`);
+  };
+  $('nm-refresh-adapters').onclick = () => {
+    send({ cmd: 'list_network_adapters' });
+    showToast('Daftar adapter diperbarui');
+  };
+  $('nm-vpn-adapter').onchange = () => {
+    const vpn_adapter = $('nm-vpn-adapter').value || '';
+    send({ cmd: 'update_settings', settings: { ...state.settings, vpn_adapter } });
+    showToast(vpn_adapter ? `VPN Adapter diubah ke ${vpn_adapter}` : 'VPN Adapter dinonaktifkan');
+  };
+  $('nm-set-vpn-metric').onclick = () => {
+    const adapter = $('nm-vpn-adapter').value || state.settings.vpn_adapter || '';
+    if (!adapter) {
+      showToast('Pilih VPN Adapter terlebih dahulu');
+      return;
+    }
+    send({ cmd: 'set_vpn_adapter_metric', adapter_name: adapter });
+  };
+  $('nm-reset-vpn-metric').onclick = () => {
+    const adapter = $('nm-vpn-adapter').value || state.settings.vpn_adapter || '';
+    if (!adapter) {
+      showToast('Pilih VPN Adapter terlebih dahulu');
+      return;
+    }
+    send({ cmd: 'reset_vpn_adapter_metric', adapter_name: adapter });
+  };
+  $('nm-proxy-save').onclick = () => {
+    const proxy_server = ($('nm-proxy').value || '').trim();
+    send({ cmd: 'update_settings', settings: { ...state.settings, proxy_server } });
+    showToast(proxy_server ? 'Proxy Server disimpan (restart tab/browser jika perlu)' : 'Proxy Server dinonaktifkan');
+  };
+  $('nm-proxy').onkeydown = (e) => { if (e.key === 'Enter') $('nm-proxy-save').click(); };
+  $('nm-open-profile-dns').onclick = () => {
+    closeNetworkMenu();
+    $('btn-edit-profile').click();
+  };
 
   document.querySelectorAll('[data-close-overlay]').forEach((b) => (b.onclick = closeOverlay));
   document.querySelectorAll('.modal-backdrop').forEach((bd) => {
@@ -738,6 +794,82 @@
     showToast('Catatan global disimpan');
   };
 
+  // Favorite Book listeners
+  $('favbooks-search').oninput = renderFavoriteBooks;
+  $('favbooks-sort').onchange = () => {
+    state.favBookSort = $('favbooks-sort').value || 'newest';
+    renderFavoriteBooks();
+  };
+  $('btn-favbooks-pinned-only').onclick = () => {
+    state.favBookPinnedOnly = !state.favBookPinnedOnly;
+    renderFavoriteBooks();
+  };
+  $('btn-favbooks-view-grid').onclick = () => { state.favBookView = 'grid'; renderFavoriteBooks(); };
+  $('btn-favbooks-view-list').onclick = () => { state.favBookView = 'list'; renderFavoriteBooks(); };
+  $('btn-add-favbook').onclick = () => {
+    const tab = getActiveTab();
+    const prefill = (tab && tab.url && !tab.url.startsWith('phy://'))
+      ? { title: tab.title || '', url: tab.url, favicon: tab.favicon || '' }
+      : null;
+    openFavoriteBookModal(null, prefill);
+  };
+  const closeFavBookModal = () => {
+    state.editingFavBookId = null;
+    $('favbook-form').classList.add('hidden');
+  };
+  $('favbook-form-close').onclick = closeFavBookModal;
+  $('favbook-form-cancel').onclick = closeFavBookModal;
+  $('favbook-form').addEventListener('click', (e) => {
+    if (e.target === $('favbook-form')) closeFavBookModal();
+  });
+  $('btn-favbook-use-active').onclick = () => {
+    const tab = getActiveTab();
+    if (!tab || !tab.url || tab.url.startsWith('phy://')) {
+      showToast('Tidak ada URL tab aktif');
+      return;
+    }
+    if (!$('favbook-form-title').value.trim()) $('favbook-form-title').value = tab.title || '';
+    $('favbook-form-url').value = tab.url;
+    state.favBookPendingFavicon = tab.favicon || '';
+  };
+  $('favbook-form-save').onclick = () => {
+    const title = ($('favbook-form-title').value || '').trim();
+    let url = ($('favbook-form-url').value || '').trim();
+    const artist = ($('favbook-form-artist').value || '').trim();
+    const notes = ($('favbook-form-notes').value || '').trim();
+    const tags = ($('favbook-form-tags').value || '')
+      .split(',')
+      .map((s) => s.trim().replace(/^#+/, ''))
+      .filter(Boolean);
+    if (!url) {
+      showToast('URL konten wajib diisi');
+      $('favbook-form-url').focus();
+      return;
+    }
+    if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
+    const normUrl = (u) => String(u || '').trim().replace(/\/+$/, '').toLowerCase();
+    const dup = (state.favorite_books || []).find((f) => f.id !== state.editingFavBookId && normUrl(f.url) === normUrl(url));
+    if (dup) {
+      showToast(`⚠️ Link sudah ada di Favorite Book: "${dup.title || dup.url}"`);
+      $('favbook-form-url').focus();
+      $('favbook-form-url').select();
+      return;
+    }
+    send({
+      cmd: 'save_favorite_book',
+      id: state.editingFavBookId || null,
+      title: title || url,
+      url,
+      artist,
+      tags,
+      notes,
+      favicon: state.favBookPendingFavicon || '',
+    });
+    state.editingFavBookId = null;
+    $('favbook-form').classList.add('hidden');
+    showToast('Disimpan ke Favorite Book!');
+  };
+
   // Vault UI actions
   $('vault-search').oninput = renderVault;
   $('btn-add-pw').onclick = () => {
@@ -954,6 +1086,14 @@
     }
     send({ cmd: 'set_vpn_adapter_metric', adapter_name: adapter });
   };
+  $('btn-reset-vpn-metric').onclick = () => {
+    const adapter = $('set-vpn-adapter').value;
+    if (!adapter) {
+      showToast('Pilih VPN Adapter terlebih dahulu');
+      return;
+    }
+    send({ cmd: 'reset_vpn_adapter_metric', adapter_name: adapter });
+  };
   $('btn-clear-profile-data').onclick = () => {
     const prof = getActiveProfile();
     if (!prof) return;
@@ -975,6 +1115,11 @@
       }
       if (state.blockerOpen) {
         closeBlockerPanel();
+        return;
+      }
+      const nm = $('network-menu-popover');
+      if (nm && !nm.classList.contains('hidden')) {
+        closeNetworkMenu();
         return;
       }
       if (state.overlay) {

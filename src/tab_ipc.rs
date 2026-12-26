@@ -152,6 +152,32 @@ impl BrowserApp {
                     );
                 }
             }
+            "copy_image_rgba" => {
+                let width = val.get("width").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                let height = val.get("height").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                let b64 = val.get("data_b64").and_then(|v| v.as_str()).unwrap_or("");
+                use base64::Engine;
+                if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64) {
+                    if crate::native_menu::set_clipboard_rgba(&bytes, width, height) {
+                        self.push_event(
+                            shell_wv,
+                            json!({ "type": "toast", "message": "🖼️ Gambar disalin ke clipboard!" }),
+                        );
+                    } else {
+                        self.push_event(
+                            shell_wv,
+                            json!({ "type": "toast", "message": "Gagal menyalin gambar ke clipboard" }),
+                        );
+                    }
+                }
+            }
+            "copy_image_err" => {
+                let msg = val
+                    .get("message")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("Gagal menyalin gambar");
+                self.push_event(shell_wv, json!({ "type": "toast", "message": msg }));
+            }
             "video_state" => {
                 let playing = val.get("playing").and_then(|v| v.as_bool()).unwrap_or(false);
                 let in_pip = val.get("in_pip").and_then(|v| v.as_bool()).unwrap_or(false);

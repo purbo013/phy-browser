@@ -126,6 +126,76 @@ pub fn set_clipboard_text(text: &str) {
     }
 }
 
+pub fn set_clipboard_rgba(rgba: &[u8], width: u32, height: u32) -> bool {
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Graphics::Gdi::{BITMAPINFOHEADER, BI_RGB};
+    use windows::Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+    };
+    use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+
+    if width == 0 || height == 0 {
+        return false;
+    }
+    let expected = (width as usize)
+        .saturating_mul(height as usize)
+        .saturating_mul(4);
+    if rgba.len() < expected {
+        return false;
+    }
+
+    let hdr_size = std::mem::size_of::<BITMAPINFOHEADER>();
+    let total_size = hdr_size + expected;
+    let hdr = BITMAPINFOHEADER {
+        biSize: hdr_size as u32,
+        biWidth: width as i32,
+        biHeight: height as i32, // positive = bottom-up DIB
+        biPlanes: 1,
+        biBitCount: 32,
+        biCompression: BI_RGB.0,
+        biSizeImage: expected as u32,
+        biXPelsPerMeter: 0,
+        biYPelsPerMeter: 0,
+        biClrUsed: 0,
+        biClrImportant: 0,
+    };
+
+    unsafe {
+        if OpenClipboard(None).is_err() {
+            return false;
+        }
+        let _ = EmptyClipboard();
+        let Ok(hmem) = GlobalAlloc(GMEM_MOVEABLE, total_size) else {
+            let _ = CloseClipboard();
+            return false;
+        };
+        let ptr = GlobalLock(hmem) as *mut u8;
+        if ptr.is_null() {
+            let _ = CloseClipboard();
+            return false;
+        }
+        std::ptr::copy_nonoverlapping(&hdr as *const BITMAPINFOHEADER as *const u8, ptr, hdr_size);
+        let dst = ptr.add(hdr_size);
+        let stride = (width as usize) * 4;
+        for y in 0..(height as usize) {
+            let src_row = &rgba[((height as usize - 1 - y) * stride)..((height as usize - y) * stride)];
+            let dst_row = std::slice::from_raw_parts_mut(dst.add(y * stride), stride);
+            for x in (0..stride).step_by(4) {
+                // RGBA -> BGRA
+                dst_row[x] = src_row[x + 2];
+                dst_row[x + 1] = src_row[x + 1];
+                dst_row[x + 2] = src_row[x];
+                dst_row[x + 3] = src_row[x + 3];
+            }
+        }
+        let _ = GlobalUnlock(hmem);
+        const CF_DIB: u32 = 8;
+        let ok = SetClipboardData(CF_DIB, HANDLE(hmem.0)).is_ok();
+        let _ = CloseClipboard();
+        ok
+    }
+}
+
 pub fn show_native_bookmark_menu(hwnd_raw: isize) -> u32 {
     use windows::core::w;
     use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
