@@ -456,7 +456,9 @@ pub fn attach_webview_adblocker(wv: &WebView) {
         ICoreWebView2_2, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
     };
-    use webview2_com::{take_pwstr, WebResourceRequestedEventHandler};
+    use webview2_com::{
+        take_pwstr, WebResourceRequestedEventHandler, WebResourceResponseReceivedEventHandler,
+    };
     use windows::core::{w, Interface};
 
     unsafe {
@@ -474,9 +476,6 @@ pub fn attach_webview_adblocker(wv: &WebView) {
 
         let mut token = std::mem::zeroed();
         let handler = WebResourceRequestedEventHandler::create(Box::new(move |_, args| {
-            if !is_enabled() {
-                return Ok(());
-            }
             let Some(args) = args else {
                 return Ok(());
             };
@@ -494,7 +493,7 @@ pub fn attach_webview_adblocker(wv: &WebView) {
                 return Ok(());
             }
             let uri = take_pwstr(uri_pw);
-            if should_block_url(&uri) {
+            if is_enabled() && should_block_url(&uri) {
                 record_blocked();
                 if let Ok(resp) = env.CreateWebResourceResponse(
                     None,
@@ -504,10 +503,71 @@ pub fn attach_webview_adblocker(wv: &WebView) {
                 ) {
                     let _ = args.SetResponse(&resp);
                 }
+                return Ok(());
             }
+            let referer = req
+                .Headers()
+                .ok()
+                .and_then(|hdrs| {
+                    let mut ref_pw = windows::core::PWSTR::null();
+                    hdrs.GetHeader(w!("Referer"), &mut ref_pw)
+                        .ok()
+                        .map(|_| take_pwstr(ref_pw))
+                })
+                .unwrap_or_default();
+            crate::download_bridge::record_sniffed_media(&uri, "", &referer);
             Ok(())
         }));
         let _ = core.add_WebResourceRequested(&handler, &mut token);
+
+        // Also inspect response Content-Type to catch obfuscated HLS/DASH/MP4 streams (e.g. voe.sx, filemoon)
+        let mut resp_token = std::mem::zeroed();
+        let resp_handler = WebResourceResponseReceivedEventHandler::create(Box::new(move |_, args| {
+            let Some(args) = args else {
+                return Ok(());
+            };
+            let Ok(resp) = args.Response() else {
+                return Ok(());
+            };
+            let Ok(hdrs) = resp.Headers() else {
+                return Ok(());
+            };
+            let mut ct_pw = windows::core::PWSTR::null();
+            if hdrs.GetHeader(w!("Content-Type"), &mut ct_pw).is_err() {
+                return Ok(());
+            }
+            let ct = take_pwstr(ct_pw).to_ascii_lowercase();
+            let kind = if ct.contains("mpegurl") {
+                Some("HLS")
+            } else if ct.contains("dash+xml") {
+                Some("DASH")
+            } else if ct.starts_with("video/") && !ct.contains("mp2t") {
+                Some("MP4")
+            } else {
+                None
+            };
+            if let Some(k) = kind {
+                if let Ok(req) = args.Request() {
+                    let mut uri_pw = windows::core::PWSTR::null();
+                    if req.Uri(&mut uri_pw).is_ok() {
+                        let uri = take_pwstr(uri_pw);
+                        let referer = req
+                            .Headers()
+                            .ok()
+                            .and_then(|rh| {
+                                let mut ref_pw = windows::core::PWSTR::null();
+                                rh.GetHeader(w!("Referer"), &mut ref_pw)
+                                    .ok()
+                                    .map(|_| take_pwstr(ref_pw))
+                            })
+                            .unwrap_or_default();
+                        crate::download_bridge::record_sniffed_media_with_kind(&uri, "", &referer, k);
+                    }
+                }
+            }
+            Ok(())
+        }));
+        let _ = core2.add_WebResourceResponseReceived(&resp_handler, &mut resp_token);
     }
 }
 

@@ -42,21 +42,32 @@ struct ManifestContentScript {
 }
 
 #[derive(Debug, Serialize)]
-struct InjectedRule<'a> {
+struct InjectedRuleMeta<'a> {
     id: &'a str,
     name: &'a str,
     matches: Vec<String>,
     css: String,
-    js: String,
     run_at: String,
 }
 
 pub fn load_extensions(base_dir: &Path) -> Vec<InstalledExtension> {
     let path = base_dir.join("extensions.json");
-    fs::read_to_string(&path)
+    let mut exts: Vec<InstalledExtension> = fs::read_to_string(&path)
         .ok()
         .and_then(|raw| serde_json::from_str(&raw).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+
+    // Standalone PhyBrowser now has its own native video grabber & downloader built-in;
+    // remove any previously auto-registered external PhyDM extension to avoid duplicate pills.
+    let before = exts.len();
+    exts.retain(|e| {
+        !(e.name.to_ascii_lowercase().contains("phy download")
+            || e.folder_path.to_ascii_lowercase().contains("phydownloadmanager"))
+    });
+    if exts.len() != before {
+        save_extensions(base_dir, &exts);
+    }
+    exts
 }
 
 pub fn save_extensions(base_dir: &Path, exts: &[InstalledExtension]) {
@@ -141,6 +152,32 @@ pub fn load_unpacked_from_folder(folder: &Path) -> Result<InstalledExtension, St
 pub fn build_extensions_init_script(exts: &[InstalledExtension]) -> String {
     let mut rules_js_entries: Vec<String> = Vec::new();
 
+    let push_rule = |entries: &mut Vec<String>,
+                     id: &str,
+                     name: &str,
+                     matches: Vec<String>,
+                     css: String,
+                     js: String,
+                     run_at: String| {
+        let meta = InjectedRuleMeta {
+            id,
+            name,
+            matches,
+            css,
+            run_at,
+        };
+        if let Ok(meta_json) = serde_json::to_string(&meta) {
+            let fn_src = if js.trim().is_empty() {
+                "null".to_string()
+            } else {
+                // Embed directly as a closure inside the WebView2 init script so page CSP
+                // without 'unsafe-eval' never blocks extension execution via new Function().
+                format!("function() {{\n{js}\n}}")
+            };
+            entries.push(format!("Object.assign({meta_json}, {{ fn: {fn_src} }})"));
+        }
+    };
+
     for ext in exts {
         if !ext.enabled {
             continue;
@@ -152,21 +189,19 @@ pub fn build_extensions_init_script(exts: &[InstalledExtension]) -> String {
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
                 .collect();
-            let rule = InjectedRule {
-                id: &ext.id,
-                name: &ext.name,
-                matches: if matches.is_empty() {
+            push_rule(
+                &mut rules_js_entries,
+                &ext.id,
+                &ext.name,
+                if matches.is_empty() {
                     vec!["*://*/*".to_string()]
                 } else {
                     matches
                 },
-                css: ext.custom_css.clone(),
-                js: ext.custom_js.clone(),
-                run_at: "document_idle".to_string(),
-            };
-            if let Ok(json) = serde_json::to_string(&rule) {
-                rules_js_entries.push(json);
-            }
+                ext.custom_css.clone(),
+                ext.custom_js.clone(),
+                "document_idle".to_string(),
+            );
         } else if ext.kind == "unpacked" && !ext.folder_path.is_empty() {
             let folder = Path::new(&ext.folder_path);
             let manifest_path = folder.join("manifest.json");
@@ -187,25 +222,23 @@ pub fn build_extensions_init_script(exts: &[InstalledExtension]) -> String {
                                 js_buf.push_str("\n;\n");
                             }
                         }
-                        let rule = InjectedRule {
-                            id: &ext.id,
-                            name: &ext.name,
-                            matches: if cs.matches.is_empty() {
+                        push_rule(
+                            &mut rules_js_entries,
+                            &ext.id,
+                            &ext.name,
+                            if cs.matches.is_empty() {
                                 vec!["*://*/*".to_string()]
                             } else {
                                 cs.matches
                             },
-                            css: css_buf,
-                            js: js_buf,
-                            run_at: if cs.run_at.is_empty() {
+                            css_buf,
+                            js_buf,
+                            if cs.run_at.is_empty() {
                                 "document_idle".to_string()
                             } else {
                                 cs.run_at
                             },
-                        };
-                        if let Ok(json) = serde_json::to_string(&rule) {
-                            rules_js_entries.push(json);
-                        }
+                        );
                     }
                 }
             }
@@ -289,9 +322,8 @@ pub fn build_extensions_init_script(exts: &[InstalledExtension]) -> String {
           st.textContent = r.css;
           (document.head || document.documentElement).appendChild(st);
         }}
-        if (r.js && r.js.trim()) {{
-          const fn = new Function(r.js);
-          fn();
+        if (typeof r.fn === 'function') {{
+          r.fn();
         }}
       }} catch (err) {{
         console.warn('[PhyBrowser Ext]', r.name, err);

@@ -733,7 +733,7 @@
   }
 
   function renderOverlays() {
-    const views = ['view-newtab', 'view-vault', 'view-bookmarks', 'view-history', 'view-notes', 'view-favbooks', 'view-lan', 'view-settings', 'view-profile-modal', 'view-cmd-palette', 'view-bookmark-modal', 'view-delete-profile-modal', 'view-switch-profile-modal', 'view-vault-unlock-modal', 'view-web-panel-modal', 'view-tab-group-modal'];
+    const views = ['view-newtab', 'view-vault', 'view-bookmarks', 'view-history', 'view-downloads', 'view-notes', 'view-favbooks', 'view-lan', 'view-settings', 'view-profile-modal', 'view-cmd-palette', 'view-bookmark-modal', 'view-delete-profile-modal', 'view-switch-profile-modal', 'view-vault-unlock-modal', 'view-web-panel-modal', 'view-tab-group-modal'];
     for (const v of views) $(v).classList.add('hidden');
 
     // Rail active states
@@ -744,6 +744,7 @@
     $('btn-open-vault').classList.toggle('active', state.overlay === 'vault');
     $('btn-open-bookmarks').classList.toggle('active', state.overlay === 'bookmarks');
     $('btn-open-history').classList.toggle('active', state.overlay === 'history');
+    if ($('btn-open-downloads')) $('btn-open-downloads').classList.toggle('active', state.overlay === 'downloads');
     $('btn-open-settings').classList.toggle('active', state.overlay === 'settings');
 
     if (state.overlay === 'notes') {
@@ -766,6 +767,10 @@
     } else if (state.overlay === 'history') {
       $('view-history').classList.remove('hidden');
       renderHistory();
+    } else if (state.overlay === 'downloads') {
+      $('view-downloads').classList.remove('hidden');
+      renderDownloads();
+      startDownloadsPolling();
     } else if (state.overlay === 'settings') {
       $('view-settings').classList.remove('hidden');
       renderSettings();

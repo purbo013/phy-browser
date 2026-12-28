@@ -106,7 +106,15 @@
       openOverlay('tab-group-modal');
       setTimeout(() => $('tgm-name') && $('tgm-name').focus(), 20);
     } else if (event.type === 'ram_stats') {
-      if ($('phydm-dot')) $('phydm-dot').classList.toggle('online', !!event.phy_dm_active);
+      if (event.active_downloads !== undefined && $('dl-active-badge')) {
+        const cnt = Number(event.active_downloads || 0);
+        if (cnt > 0) {
+          $('dl-active-badge').textContent = String(cnt);
+          $('dl-active-badge').classList.remove('hidden');
+        } else {
+          $('dl-active-badge').classList.add('hidden');
+        }
+      }
       if (event.adblock_blocked !== undefined) {
         state.adblock_blocked = event.adblock_blocked || 0;
         renderQuickMenu();
@@ -237,6 +245,9 @@
           setFavBookModalThumb(smallUrl);
         });
       }
+    } else if (event.type === 'downloads_list') {
+      state.downloads = event.items || [];
+      renderDownloads();
     } else if (event.type === 'recheck_ip') {
       if (typeof checkPublicIp === 'function') checkPublicIp(true);
     } else if (event.type === 'toast') {

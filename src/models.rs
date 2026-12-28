@@ -579,6 +579,28 @@ pub enum ShellCommand {
         group_color: String,
     },
     TriggerPhyDmGrab,
+    // Standalone Downloads
+    ListDownloads,
+    PauseDownload {
+        download_id: String,
+    },
+    ResumeDownload {
+        download_id: String,
+    },
+    StopDownload {
+        download_id: String,
+    },
+    DeleteDownload {
+        download_id: String,
+    },
+    OpenDownloadFile {
+        download_id: String,
+    },
+    OpenDownloadFolder {
+        #[serde(default)]
+        download_id: String,
+    },
+    ClearFinishedDownloads,
     // Passwords
     SavePassword {
         id: Option<String>,

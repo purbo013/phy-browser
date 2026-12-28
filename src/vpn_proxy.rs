@@ -377,8 +377,13 @@ fn resolve_active_adapter(query: &str) -> Option<(u32, Ipv4Addr)> {
     Some((found.index, ip))
 }
 
+static SPLIT_STATUS_CACHE: Mutex<Option<(String, Instant, SplitTunnelStatus)>> = Mutex::new(None);
+
 pub fn clear_adapter_cache() {
     if let Ok(mut guard) = ADAPTER_CACHE.lock() {
+        *guard = None;
+    }
+    if let Ok(mut guard) = SPLIT_STATUS_CACHE.lock() {
         *guard = None;
     }
 }
@@ -862,6 +867,13 @@ pub fn get_split_tunnel_status(selected_adapter: &str) -> SplitTunnelStatus {
         };
     }
     let target_lower = target.to_ascii_lowercase();
+    if let Ok(guard) = SPLIT_STATUS_CACHE.lock() {
+        if let Some((cached_target, ts, status)) = guard.as_ref() {
+            if cached_target == &target_lower && ts.elapsed() < Duration::from_secs(10) {
+                return status.clone();
+            }
+        }
+    }
     let adapters = list_adapters();
     let vpn = adapters.iter().find(|a| {
         a.name.eq_ignore_ascii_case(target)
@@ -887,7 +899,7 @@ pub fn get_split_tunnel_status(selected_adapter: &str) -> SplitTunnelStatus {
     let outside_normal =
         metric_500_active && !has_slash1_routes && !normal_name.is_empty() && normal_metric < vpn_metric;
 
-    SplitTunnelStatus {
+    let status = SplitTunnelStatus {
         configured: true,
         vpn_up,
         vpn_name: vpn_name_matched,
@@ -898,5 +910,9 @@ pub fn get_split_tunnel_status(selected_adapter: &str) -> SplitTunnelStatus {
         metric_500_active,
         has_slash1_routes,
         outside_normal,
+    };
+    if let Ok(mut guard) = SPLIT_STATUS_CACHE.lock() {
+        *guard = Some((target_lower, Instant::now(), status.clone()));
     }
+    status
 }
