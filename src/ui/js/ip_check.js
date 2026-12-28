@@ -197,9 +197,21 @@
     e.stopPropagation();
     closeQuickMenu();
     closeBlockerPanel();
+    closeExtMenu();
     const nm = $('network-menu-popover');
     if (!nm) return;
     const willOpen = nm.classList.contains('hidden');
+    if (willOpen) {
+      const r = $('btn-ip-check').getBoundingClientRect();
+      const topPx = Math.round(r.bottom + 6);
+      const rightPx = Math.max(12, Math.round(window.innerWidth - r.right));
+      const maxH = Math.max(240, window.innerHeight - topPx - 16);
+      nm.style.top = `${topPx}px`;
+      nm.style.right = `${rightPx}px`;
+      nm.style.maxHeight = `${maxH}px`;
+      const body = nm.querySelector('.qm-body');
+      if (body) body.style.maxHeight = `${Math.max(170, maxH - 64)}px`;
+    }
     nm.classList.toggle('hidden', !willOpen);
     $('btn-ip-check').classList.toggle('active', willOpen);
     if (willOpen) {

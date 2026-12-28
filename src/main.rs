@@ -16,12 +16,13 @@ mod shell_commands;
 mod storage;
 mod tab_ipc;
 mod vpn_proxy;
+mod webview_helpers;
 mod win32_layout;
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use chrono::Utc;
@@ -51,6 +52,11 @@ use crate::models::{
 use crate::native_menu::{attach_webview_context_menu, set_clipboard_text};
 use crate::scripts::{build_autofill_script, tab_init_script};
 use crate::storage::Storage;
+use crate::webview_helpers::{
+    apply_cookies_to_webview, attach_webview_audio_listener, attach_webview_nav_guard,
+    capture_bookmark_preview_jpeg, capture_tab_preview_jpeg, copy_cookies_for_panel,
+    is_foreground_other_process,
+};
 use crate::win32_layout::{
     apply_webview_physical_bounds, apply_webview_region, compute_content_physical_bounds,
     ensure_clipsiblings, load_window_icon, shell_bg_for_theme, sync_shell_webview_bounds,
@@ -62,6 +68,7 @@ pub(crate) enum UserEvent {
     ShellIpc(String),
     TabIpc(String),
     TabTitleChanged { tab_id: String, title: String },
+    TabNavigating { tab_id: String, url: String },
     TabNewWindow { tab_id: String, url: String },
     LanEvent(LanEvent),
     WebContextAction {
@@ -107,6 +114,8 @@ pub(crate) enum UserEvent {
         tab_id: String,
         is_playing: bool,
     },
+    RamStatsReady(Value),
+    NetworkAdaptersReady(Vec<vpn_proxy::AdapterInfo>),
 }
 
 #[derive(Debug, Clone)]
@@ -148,8 +157,11 @@ struct BrowserApp {
     session_lru: Vec<String>,
     // Active (non-sleeping) child WebViews keyed by tab_id
     tab_webviews: HashMap<String, WebView>,
+    applied_bounds_cache: Option<(String, i32, i32, i32, i32)>,
+    applied_visible_tabs: HashMap<String, bool>,
     last_sleep_check: Instant,
     last_ram_check: Instant,
+    ram_probe_in_flight: Arc<AtomicBool>,
     vpn_adapter_shared: Arc<RwLock<String>>,
     local_proxy_port: Option<u16>,
     dns_proxies: HashMap<String, u16>,
@@ -214,8 +226,11 @@ impl BrowserApp {
             web_contexts: HashMap::new(),
             session_lru: Vec::new(),
             tab_webviews: HashMap::new(),
+            applied_bounds_cache: None,
+            applied_visible_tabs: HashMap::new(),
             last_sleep_check: Instant::now(),
             last_ram_check: Instant::now() - Duration::from_secs(10),
+            ram_probe_in_flight: Arc::new(AtomicBool::new(false)),
             vpn_adapter_shared,
             local_proxy_port,
             dns_proxies: HashMap::new(),
@@ -269,6 +284,16 @@ impl BrowserApp {
         self.effective_proxy_server()
     }
 
+    fn profile_blocker_enabled(&self, tab_id: &str) -> bool {
+        self.state
+            .tabs
+            .iter()
+            .find(|t| t.id == tab_id)
+            .and_then(|t| self.state.profiles.iter().find(|p| p.id == t.profile_id))
+            .map(|p| p.blocker_enabled)
+            .unwrap_or(true)
+    }
+
     fn enforce_blocker_for_tab(
         &mut self,
         window: &Window,
@@ -277,31 +302,11 @@ impl BrowserApp {
         tab_id: &str,
         url: &str,
     ) -> bool {
-        if is_system_url(url) {
-            return false;
-        }
-        let profile_blocker_on = self
-            .state
-            .tabs
-            .iter()
-            .find(|t| t.id == tab_id)
-            .and_then(|t| self.state.profiles.iter().find(|p| p.id == t.profile_id))
-            .map(|p| p.blocker_enabled)
-            .unwrap_or(true);
-        if !profile_blocker_on {
+        if is_system_url(url) || !self.profile_blocker_enabled(tab_id) {
             return false;
         }
         match self.blocker.check_url(url) {
             BlockDecision::Blocked(reason) => {
-                if let Some(wv) = self.tab_webviews.get(tab_id) {
-                    if webview_can_go_back(wv) && webview_go_back(wv) {
-                        self.push_event(
-                            shell_wv,
-                            json!({ "type": "toast", "message": format!("↩️ Diblokir oleh Blocker ({reason}) — kembali ke halaman sebelumnya") }),
-                        );
-                        return true;
-                    }
-                }
                 self.close_tab(window, proxy, tab_id);
                 self.push_event(
                     shell_wv,
@@ -311,6 +316,29 @@ impl BrowserApp {
             }
             BlockDecision::Pending | BlockDecision::Allow => false,
         }
+    }
+
+    fn enforce_blocker_on_navigation(
+        &mut self,
+        window: &Window,
+        proxy: &EventLoopProxy<UserEvent>,
+        shell_wv: &WebView,
+        tab_id: &str,
+        url: &str,
+    ) -> bool {
+        if is_system_url(url) || !self.profile_blocker_enabled(tab_id) {
+            return false;
+        }
+        if let BlockDecision::Blocked(reason) = self.blocker.check_blocked_only(url) {
+            self.close_tab(window, proxy, tab_id);
+            self.push_state(shell_wv);
+            self.push_event(
+                shell_wv,
+                json!({ "type": "toast", "message": format!("🚫 Tab ditutup oleh Blocker ({reason})") }),
+            );
+            return true;
+        }
+        false
     }
 
     fn sweep_open_tabs_against_blocker(
@@ -353,6 +381,20 @@ impl BrowserApp {
 
     fn mark_dirty(&mut self) {
         self.state_dirty = true;
+    }
+
+    pub(crate) fn sort_pinned_tabs_first(&mut self) {
+        let mut pinned = Vec::with_capacity(self.state.tabs.len());
+        let mut normal = Vec::new();
+        for t in self.state.tabs.drain(..) {
+            if t.is_pinned {
+                pinned.push(t);
+            } else {
+                normal.push(t);
+            }
+        }
+        pinned.extend(normal);
+        self.state.tabs = pinned;
     }
 
     fn apply_rename_tab(&mut self, shell_wv: &WebView, tab_id: &str, title: &str) {
@@ -614,25 +656,34 @@ impl BrowserApp {
         );
     }
 
-    fn push_ram_stats(&mut self, shell_wv: &WebView, force: bool) {
+    fn push_ram_stats(&mut self, proxy: &EventLoopProxy<UserEvent>, force: bool) {
         if !force && self.last_ram_check.elapsed() < Duration::from_secs(8) {
             return;
         }
+        if self.ram_probe_in_flight.swap(true, Ordering::AcqRel) {
+            return;
+        }
         self.last_ram_check = Instant::now();
-        let stats = crate::ram::measure_browser_ram();
-        self.push_event(
-            shell_wv,
-            json!({
+        let in_flight = Arc::clone(&self.ram_probe_in_flight);
+        let vpn_adapter = self.state.settings.vpn_adapter.clone();
+        let p = proxy.clone();
+        std::thread::spawn(move || {
+            let stats = crate::ram::measure_browser_ram();
+            let split_status = vpn_proxy::get_split_tunnel_status(&vpn_adapter);
+            let phy_dm_active = download_bridge::is_phydm_online();
+            let payload = json!({
                 "type": "ram_stats",
                 "total_mb": stats.total_mb,
                 "shell_mb": stats.shell_mb,
                 "webview_mb": stats.webview_mb,
                 "process_count": stats.process_count,
                 "adblock_blocked": adblock::blocked_count(),
-                "vpn_split_status": vpn_proxy::get_split_tunnel_status(&self.state.settings.vpn_adapter),
-                "phy_dm_active": download_bridge::is_phydm_online(),
-            }),
-        );
+                "vpn_split_status": split_status,
+                "phy_dm_active": phy_dm_active,
+            });
+            in_flight.store(false, Ordering::Release);
+            let _ = p.send_event(UserEvent::RamStatsReady(payload));
+        });
     }
 
     fn resolve_url(&self, raw: &str) -> String {
@@ -853,6 +904,7 @@ impl BrowserApp {
             self.state.settings.adblock_enabled,
             self.state.settings.adblock_level,
             &self.state.settings.region,
+            self.state.settings.floating_video_grab,
         );
         let ext_js = build_extensions_init_script(&self.extensions);
         if !ext_js.is_empty() {
@@ -944,11 +996,13 @@ impl BrowserApp {
             }
             let _ = wv.zoom(tab.zoom_level);
             attach_webview_context_menu(&wv, tab.id.clone(), proxy.clone());
-            attach_webview_nav_guard(&wv, proxy.clone());
+            attach_webview_nav_guard(&wv, tab.id.clone(), proxy.clone());
             attach_webview_audio_listener(&wv, tab.id.clone(), proxy.clone());
             adblock::attach_webview_adblocker(&wv);
             download_bridge::attach_webview_download_handler(&wv, proxy.clone(), effective_proxy.clone());
             self.tab_webviews.insert(tab.id.clone(), wv);
+            self.applied_bounds_cache = None;
+            self.applied_visible_tabs.remove(&tab.id);
             if let Some(t) = self.state.tabs.iter_mut().find(|x| x.id == tab_id) {
                 t.is_sleeping = false;
                 t.last_active_at = Utc::now().timestamp();
@@ -1038,19 +1092,32 @@ impl BrowserApp {
         for (tid, wv) in &self.tab_webviews {
             let show = self.layout.content_visible && Some(tid.as_str()) == active_id.as_deref();
             if show {
-                let _ = wv.set_memory_usage_level(MemoryUsageLevel::Normal);
-                let _ = wv.set_visible(true);
                 if let Some((x, y, w, h)) = phys_bounds {
-                    let hwnd_top = windows::Win32::UI::WindowsAndMessaging::HWND_TOP;
-                    apply_webview_physical_bounds(wv, x, y, w, h, Some(hwnd_top));
+                    let next_key = (tid.clone(), x, y, w, h);
+                    if self.applied_bounds_cache.as_ref() != Some(&next_key) {
+                        let hwnd_top = windows::Win32::UI::WindowsAndMessaging::HWND_TOP;
+                        apply_webview_physical_bounds(wv, x, y, w, h, Some(hwnd_top));
+                        self.applied_bounds_cache = Some(next_key);
+                    }
                     apply_webview_region(wv, w, h, &cutouts, corner_radius);
                 }
-            } else {
+                if self.applied_visible_tabs.get(tid).copied() != Some(true) {
+                    let _ = wv.set_memory_usage_level(MemoryUsageLevel::Normal);
+                    let _ = wv.set_visible(true);
+                    self.applied_visible_tabs.insert(tid.clone(), true);
+                }
+            } else if self.applied_visible_tabs.get(tid).copied() != Some(false) {
                 let _ = wv.set_visible(false);
                 if !self.pip_active_tabs.contains(tid) && !self.pip_playing_tabs.contains(tid) {
                     let _ = wv.set_memory_usage_level(MemoryUsageLevel::Low);
                 }
+                self.applied_visible_tabs.insert(tid.clone(), false);
             }
+        }
+        self.applied_visible_tabs
+            .retain(|tid, _| self.tab_webviews.contains_key(tid));
+        if !self.layout.content_visible {
+            self.applied_bounds_cache = None;
         }
 
         if let Some(ref pid) = self.active_web_panel_id.clone() {
@@ -1497,38 +1564,27 @@ fn main() -> wry::Result<()> {
     let mut last_state_save = Instant::now();
     let mut last_blocker_save = Instant::now();
 
-    let heartbeat = Arc::new(AtomicU64::new(
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs(),
-    ));
+    let startup_instant = Instant::now();
+    let heartbeat_ms = Arc::new(AtomicU64::new(0));
     let last_op = Arc::new(Mutex::new(String::from("startup")));
     {
-        let hb = Arc::clone(&heartbeat);
+        let hb = Arc::clone(&heartbeat_ms);
         let op = Arc::clone(&last_op);
         std::thread::spawn(move || loop {
             std::thread::sleep(Duration::from_secs(6));
-            let now = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_secs();
-            let prev = hb.load(Ordering::Relaxed);
-            if now.saturating_sub(prev) >= 12 {
+            let now_ms = startup_instant.elapsed().as_millis() as u64;
+            let prev_ms = hb.load(Ordering::Relaxed);
+            if now_ms.saturating_sub(prev_ms) >= 12_000 {
                 let what = op.lock().map(|g| g.clone()).unwrap_or_default();
-                logger::log_error("MAIN_THREAD_STALL", &format!("Event loop stalled >=12s at: {what}"));
+                if what != "idle" {
+                    logger::log_error("MAIN_THREAD_STALL", &format!("Event loop stalled >=12s at: {what}"));
+                }
             }
         });
     }
 
     event_loop.run(move |event, _, control_flow| {
-        heartbeat.store(
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_secs(),
-            Ordering::Relaxed,
-        );
+        heartbeat_ms.store(startup_instant.elapsed().as_millis() as u64, Ordering::Relaxed);
         if let Ok(mut g) = last_op.lock() {
             *g = match &event {
                 Event::UserEvent(UserEvent::ShellIpc(body)) => {
@@ -1540,6 +1596,7 @@ fn main() -> wry::Result<()> {
                 }
                 Event::UserEvent(UserEvent::TabIpc(_)) => "TabIpc".to_string(),
                 Event::UserEvent(UserEvent::TabTitleChanged { .. }) => "TabTitleChanged".to_string(),
+                Event::UserEvent(UserEvent::TabNavigating { .. }) => "TabNavigating".to_string(),
                 Event::UserEvent(UserEvent::TabNewWindow { .. }) => "TabNewWindow".to_string(),
                 Event::UserEvent(UserEvent::LanEvent(_)) => "LanEvent".to_string(),
                 Event::UserEvent(UserEvent::WebContextAction { action, .. }) => format!("WebCtxAction:{action}"),
@@ -1565,7 +1622,7 @@ fn main() -> wry::Result<()> {
         match event {
             Event::NewEvents(StartCause::ResumeTimeReached { .. }) => {
                 app.check_auto_sleep(&shell_wv);
-                app.push_ram_stats(&shell_wv, false);
+                app.push_ram_stats(&proxy, false);
                 if last_state_save.elapsed() >= Duration::from_secs(15) {
                     app.save_if_dirty();
                     last_state_save = Instant::now();
@@ -1607,6 +1664,9 @@ fn main() -> wry::Result<()> {
                         }
                     }
                 }
+                UserEvent::TabNavigating { tab_id, url } => {
+                    let _ = app.enforce_blocker_on_navigation(&window, &proxy, &shell_wv, &tab_id, &url);
+                }
                 UserEvent::TabNewWindow { tab_id, url } => {
                     if adblock::is_enabled()
                         && adblock::get_level() >= 2
@@ -1627,7 +1687,8 @@ fn main() -> wry::Result<()> {
                         .find(|t| t.id == tab_id)
                         .map(|t| (Some(t.profile_id.clone()), Some(t.session_id.clone())))
                         .unwrap_or((None, None));
-                    let _ = app.create_tab(&window, &proxy, pid, Some(url), None, sid);
+                    let tid = app.create_tab(&window, &proxy, pid, Some(url.clone()), None, sid);
+                    let _ = app.enforce_blocker_for_tab(&window, &proxy, &shell_wv, &tid, &url);
                     app.push_state(&shell_wv);
                 }
                 UserEvent::LanEvent(ev) => match ev {
@@ -2040,6 +2101,7 @@ fn main() -> wry::Result<()> {
                                                 url: tab.url,
                                                 profile_id: tab.profile_id,
                                                 favicon: tab.favicon,
+                                                folder: None,
                                             },
                                             &window,
                                             &shell_wv,
@@ -2223,6 +2285,15 @@ fn main() -> wry::Result<()> {
                             }),
                         );
                     }
+                }
+                UserEvent::RamStatsReady(payload) => {
+                    app.push_event(&shell_wv, payload);
+                }
+                UserEvent::NetworkAdaptersReady(adapters) => {
+                    app.push_event(
+                        &shell_wv,
+                        json!({ "type": "network_adapters", "adapters": adapters }),
+                    );
                 }
                 UserEvent::FloatIpc(raw) => {
                     if let Ok(val) = serde_json::from_str::<Value>(&raw) {
@@ -2436,331 +2507,8 @@ fn main() -> wry::Result<()> {
             }
             _ => {}
         }
+        if let Ok(mut g) = last_op.lock() {
+            *g = String::from("idle");
+        }
     });
-}
-
-fn webview_can_go_back(wv: &WebView) -> bool {
-    unsafe {
-        let Ok(core) = wv.controller().CoreWebView2() else {
-            return false;
-        };
-        let mut can = windows::Win32::Foundation::BOOL(0);
-        core.CanGoBack(&mut can).is_ok() && can.as_bool()
-    }
-}
-
-fn webview_go_back(wv: &WebView) -> bool {
-    unsafe {
-        let Ok(core) = wv.controller().CoreWebView2() else {
-            return false;
-        };
-        core.GoBack().is_ok()
-    }
-}
-
-fn copy_cookies_for_panel(
-    src_wv: &WebView,
-    panel_id: String,
-    target_url: String,
-    proxy: EventLoopProxy<UserEvent>,
-) {
-    use webview2_com::Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2_2, COREWEBVIEW2_COOKIE_SAME_SITE_KIND,
-    };
-    use webview2_com::{take_pwstr, GetCookiesCompletedHandler};
-    use windows::core::{Interface, HSTRING, PWSTR};
-    use windows::Win32::Foundation::BOOL;
-
-    unsafe {
-        let Ok(core) = src_wv.controller().CoreWebView2() else {
-            return;
-        };
-        let Ok(core2) = core.cast::<ICoreWebView2_2>() else {
-            return;
-        };
-        let Ok(cm) = core2.CookieManager() else {
-            return;
-        };
-        let url_for_cb = target_url.clone();
-        let handler = GetCookiesCompletedHandler::create(Box::new(move |err, list| {
-            let mut cookies = Vec::new();
-            if err.is_ok() {
-                if let Some(list) = list {
-                    let mut count = 0u32;
-                    if list.Count(&mut count).is_ok() {
-                        for i in 0..count {
-                            if let Ok(c) = list.GetValueAtIndex(i) {
-                                let mut name_p = PWSTR::null();
-                                let mut val_p = PWSTR::null();
-                                let mut dom_p = PWSTR::null();
-                                let mut path_p = PWSTR::null();
-                                let _ = c.Name(&mut name_p);
-                                let _ = c.Value(&mut val_p);
-                                let _ = c.Domain(&mut dom_p);
-                                let _ = c.Path(&mut path_p);
-                                let name = take_pwstr(name_p);
-                                let value = take_pwstr(val_p);
-                                let domain = take_pwstr(dom_p);
-                                let path = take_pwstr(path_p);
-                                let mut expires = -1.0f64;
-                                let _ = c.Expires(&mut expires);
-                                let mut http_only = BOOL(0);
-                                let _ = c.IsHttpOnly(&mut http_only);
-                                let mut secure = BOOL(0);
-                                let _ = c.IsSecure(&mut secure);
-                                let mut same_site = COREWEBVIEW2_COOKIE_SAME_SITE_KIND(0);
-                                let _ = c.SameSite(&mut same_site);
-                                cookies.push(MigratedCookie {
-                                    name,
-                                    value,
-                                    domain,
-                                    path,
-                                    expires,
-                                    is_http_only: http_only.as_bool(),
-                                    is_secure: secure.as_bool(),
-                                    same_site: same_site.0,
-                                });
-                            }
-                        }
-                    }
-                }
-            }
-            let _ = proxy.send_event(UserEvent::MigratePanelCookies {
-                panel_id,
-                url: url_for_cb,
-                cookies,
-            });
-            Ok(())
-        }));
-        let _ = cm.GetCookies(&HSTRING::from(target_url), &handler);
-    }
-}
-
-fn apply_cookies_to_webview(dst_wv: &WebView, cookies: &[MigratedCookie]) -> usize {
-    use webview2_com::Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2_2, COREWEBVIEW2_COOKIE_SAME_SITE_KIND,
-    };
-    use windows::core::{Interface, HSTRING};
-    use windows::Win32::Foundation::BOOL;
-
-    let mut applied = 0usize;
-    unsafe {
-        let Ok(core) = dst_wv.controller().CoreWebView2() else {
-            return 0;
-        };
-        let Ok(core2) = core.cast::<ICoreWebView2_2>() else {
-            return 0;
-        };
-        let Ok(cm) = core2.CookieManager() else {
-            return 0;
-        };
-        for c in cookies {
-            if let Ok(cookie) = cm.CreateCookie(
-                &HSTRING::from(&c.name),
-                &HSTRING::from(&c.value),
-                &HSTRING::from(&c.domain),
-                &HSTRING::from(&c.path),
-            ) {
-                if c.expires > 0.0 {
-                    let _ = cookie.SetExpires(c.expires);
-                }
-                let _ = cookie.SetIsHttpOnly(BOOL::from(c.is_http_only));
-                let _ = cookie.SetIsSecure(BOOL::from(c.is_secure));
-                let _ = cookie.SetSameSite(COREWEBVIEW2_COOKIE_SAME_SITE_KIND(c.same_site));
-                if cm.AddOrUpdateCookie(&cookie).is_ok() {
-                    applied += 1;
-                }
-            }
-        }
-    }
-    applied
-}
-
-pub(crate) fn capture_tab_preview_jpeg(wv: &WebView, proxy: EventLoopProxy<UserEvent>) {
-    use base64::Engine;
-    use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_JPEG;
-    use webview2_com::CapturePreviewCompletedHandler;
-    use windows::Win32::System::Com::STREAM_SEEK_SET;
-    use windows::Win32::UI::Shell::SHCreateMemStream;
-
-    unsafe {
-        let Ok(core) = wv.controller().CoreWebView2() else {
-            return;
-        };
-        let Some(stream) = SHCreateMemStream(None) else {
-            return;
-        };
-        let stream_clone = stream.clone();
-        let handler = CapturePreviewCompletedHandler::create(Box::new(move |err| {
-            if err.is_ok() && stream_clone.Seek(0, STREAM_SEEK_SET, None).is_ok() {
-                let mut buf = Vec::new();
-                let mut chunk = [0u8; 16384];
-                loop {
-                    let mut read_bytes = 0u32;
-                    let hr = stream_clone.Read(
-                        chunk.as_mut_ptr() as *mut core::ffi::c_void,
-                        chunk.len() as u32,
-                        Some(&mut read_bytes),
-                    );
-                    if hr.is_err() || read_bytes == 0 {
-                        break;
-                    }
-                    buf.extend_from_slice(&chunk[..read_bytes as usize]);
-                    if buf.len() > 4 * 1024 * 1024 {
-                        break;
-                    }
-                }
-                if !buf.is_empty() {
-                    let b64 = base64::engine::general_purpose::STANDARD.encode(&buf);
-                    let data_url = format!("data:image/jpeg;base64,{b64}");
-                    let _ = proxy.send_event(UserEvent::FavBookThumbCaptured { data_url });
-                }
-            }
-            Ok(())
-        }));
-        let _ = core.CapturePreview(
-            COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_JPEG,
-            &stream,
-            &handler,
-        );
-    }
-}
-
-pub(crate) fn capture_bookmark_preview_jpeg(
-    wv: &WebView,
-    bookmark_id: String,
-    proxy: EventLoopProxy<UserEvent>,
-) {
-    use base64::Engine;
-    use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_JPEG;
-    use webview2_com::CapturePreviewCompletedHandler;
-    use windows::Win32::System::Com::STREAM_SEEK_SET;
-    use windows::Win32::UI::Shell::SHCreateMemStream;
-
-    unsafe {
-        let Ok(core) = wv.controller().CoreWebView2() else {
-            return;
-        };
-        let Some(stream) = SHCreateMemStream(None) else {
-            return;
-        };
-        let stream_clone = stream.clone();
-        let handler = CapturePreviewCompletedHandler::create(Box::new(move |err| {
-            if err.is_ok() && stream_clone.Seek(0, STREAM_SEEK_SET, None).is_ok() {
-                let mut buf = Vec::new();
-                let mut chunk = [0u8; 16384];
-                loop {
-                    let mut read_bytes = 0u32;
-                    let hr = stream_clone.Read(
-                        chunk.as_mut_ptr() as *mut core::ffi::c_void,
-                        chunk.len() as u32,
-                        Some(&mut read_bytes),
-                    );
-                    if hr.is_err() || read_bytes == 0 {
-                        break;
-                    }
-                    buf.extend_from_slice(&chunk[..read_bytes as usize]);
-                    if buf.len() > 4 * 1024 * 1024 {
-                        break;
-                    }
-                }
-                if !buf.is_empty() {
-                    let b64 = base64::engine::general_purpose::STANDARD.encode(&buf);
-                    let data_url = format!("data:image/jpeg;base64,{b64}");
-                    let _ = proxy.send_event(UserEvent::BookmarkThumbCaptured {
-                        bookmark_id,
-                        data_url,
-                    });
-                }
-            }
-            Ok(())
-        }));
-        let _ = core.CapturePreview(
-            COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_JPEG,
-            &stream,
-            &handler,
-        );
-    }
-}
-
-fn attach_webview_audio_listener(
-    wv: &WebView,
-    tab_id: String,
-    proxy: EventLoopProxy<UserEvent>,
-) {
-    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_8;
-    use webview2_com::IsDocumentPlayingAudioChangedEventHandler;
-    use windows::core::Interface;
-    use windows::Win32::Foundation::BOOL;
-
-    unsafe {
-        let Ok(core) = wv.controller().CoreWebView2() else {
-            return;
-        };
-        let Ok(core8) = core.cast::<ICoreWebView2_8>() else {
-            return;
-        };
-        let mut token = std::mem::zeroed();
-        let handler = IsDocumentPlayingAudioChangedEventHandler::create(Box::new(move |sender, _| {
-            if let Some(wv_sender) = sender {
-                if let Ok(wv8) = wv_sender.cast::<ICoreWebView2_8>() {
-                    let mut playing = BOOL(0);
-                    let _ = wv8.IsDocumentPlayingAudio(&mut playing);
-                    let _ = proxy.send_event(UserEvent::TabAudioChanged {
-                        tab_id: tab_id.clone(),
-                        is_playing: playing.as_bool(),
-                    });
-                }
-            }
-            Ok(())
-        }));
-        let _ = core8.add_IsDocumentPlayingAudioChanged(&handler, &mut token);
-    }
-}
-
-fn attach_webview_nav_guard(wv: &WebView, proxy: EventLoopProxy<UserEvent>) {
-    use webview2_com::{take_pwstr, NavigationStartingEventHandler};
-    unsafe {
-        let Ok(core) = wv.controller().CoreWebView2() else {
-            return;
-        };
-        let mut token = std::mem::zeroed();
-        let handler = NavigationStartingEventHandler::create(Box::new(move |_, args| {
-            let Some(args) = args else {
-                return Ok(());
-            };
-            if !adblock::is_enabled() || adblock::get_level() < 2 {
-                return Ok(());
-            }
-            let mut uri_pw = windows::core::PWSTR::null();
-            if args.Uri(&mut uri_pw).is_err() {
-                return Ok(());
-            }
-            let uri = take_pwstr(uri_pw);
-            if (uri.starts_with("http://") || uri.starts_with("https://"))
-                && adblock::should_block_url(&uri)
-            {
-                let _ = args.SetCancel(true);
-                adblock::record_blocked();
-                let _ = proxy.send_event(UserEvent::LanEvent(LanEvent::Toast(
-                    "🛡️ Redirect iklan diblokir".to_string(),
-                )));
-            }
-            Ok(())
-        }));
-        let _ = core.add_NavigationStarting(&handler, &mut token);
-    }
-}
-
-fn is_foreground_other_process() -> bool {
-    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
-    unsafe {
-        let fg = GetForegroundWindow();
-        if fg.0.is_null() {
-            return false;
-        }
-        let mut pid: u32 = 0;
-        GetWindowThreadProcessId(fg, Some(&mut pid));
-        pid != 0 && pid != std::process::id()
-    }
 }

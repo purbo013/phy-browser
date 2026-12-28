@@ -12,7 +12,7 @@ use crate::extensions::{load_unpacked_from_folder, pick_folder_dialog, save_exte
 use crate::lan_share::{open_path_in_shell, pick_file_dialog, LanEvent};
 use crate::models::{
     Bookmark, GlobalNote, InstalledExtension, PasswordEntry, PinnedApp, Profile, ShellCommand,
-    TabInfo, ViewportLayout,
+    ViewportLayout,
 };
 use crate::native_menu::{
     show_native_bookmark_menu, show_native_profile_menu, show_native_tab_menu,
@@ -37,7 +37,7 @@ impl BrowserApp {
                 sync_shell_webview_bounds(window, shell_wv);
                 self.push_state(shell_wv);
                 self.sync_webview_visibility_and_bounds(window, proxy);
-                self.push_ram_stats(shell_wv, true);
+                self.push_ram_stats(proxy, true);
                 self.push_lan_state(shell_wv, false);
             }
             ShellCommand::LogJsError {
@@ -555,18 +555,7 @@ impl BrowserApp {
                 if let Some(t) = self.state.tabs.iter_mut().find(|x| x.id == tab_id) {
                     t.is_pinned = !t.is_pinned;
                 }
-                // Keep pinned tabs grouped at the front
-                let mut pinned: Vec<TabInfo> = Vec::new();
-                let mut normal: Vec<TabInfo> = Vec::new();
-                for t in self.state.tabs.drain(..) {
-                    if t.is_pinned {
-                        pinned.push(t);
-                    } else {
-                        normal.push(t);
-                    }
-                }
-                pinned.extend(normal);
-                self.state.tabs = pinned;
+                self.sort_pinned_tabs_first();
                 self.mark_dirty();
                 self.push_tabs_state(shell_wv);
             }
@@ -577,20 +566,9 @@ impl BrowserApp {
                         reordered.push(self.state.tabs.remove(pos));
                     }
                 }
-                // Keep tabs from other profiles intact
                 reordered.append(&mut self.state.tabs);
-                // Ensure pinned tabs always precede unpinned tabs
-                let mut pinned: Vec<TabInfo> = Vec::new();
-                let mut normal: Vec<TabInfo> = Vec::new();
-                for t in reordered {
-                    if t.is_pinned {
-                        pinned.push(t);
-                    } else {
-                        normal.push(t);
-                    }
-                }
-                pinned.extend(normal);
-                self.state.tabs = pinned;
+                self.state.tabs = reordered;
+                self.sort_pinned_tabs_first();
                 self.mark_dirty();
                 self.push_tabs_state(shell_wv);
             }
@@ -608,28 +586,18 @@ impl BrowserApp {
                         if let Some(t) = self.state.tabs.iter_mut().find(|x| x.id == tab_id) {
                             t.is_pinned = !t.is_pinned;
                         }
-                        let mut pinned: Vec<TabInfo> = Vec::new();
-                        let mut normal: Vec<TabInfo> = Vec::new();
-                        for t in self.state.tabs.drain(..) {
-                            if t.is_pinned {
-                                pinned.push(t);
-                            } else {
-                                normal.push(t);
-                            }
-                        }
-                        pinned.extend(normal);
-                        self.state.tabs = pinned;
-                        self.save_all();
-                        self.push_state(shell_wv);
+                        self.sort_pinned_tabs_first();
+                        self.mark_dirty();
+                        self.push_tabs_state(shell_wv);
                     }
                     2 => {
                         self.sleep_tab(&tab_id);
-                        self.save_all();
-                        self.push_state(shell_wv);
+                        self.mark_dirty();
+                        self.push_tabs_state(shell_wv);
                     }
                     3 => {
                         self.close_tab(window, proxy, &tab_id);
-                        self.push_state(shell_wv);
+                        self.push_tabs_state(shell_wv);
                     }
                     4 => {
                         if !is_system_url(&tab.url) {
@@ -686,14 +654,14 @@ impl BrowserApp {
             }
             ShellCommand::SleepTab { tab_id } => {
                 self.sleep_tab(&tab_id);
-                self.save_all();
-                self.push_state(shell_wv);
+                self.mark_dirty();
+                self.push_tabs_state(shell_wv);
             }
             ShellCommand::SleepInactiveTabs => {
                 let count = self.sleep_inactive_tabs();
-                self.save_all();
-                self.push_state(shell_wv);
-                self.push_ram_stats(shell_wv, true);
+                self.mark_dirty();
+                self.push_tabs_state(shell_wv);
+                self.push_ram_stats(proxy, true);
                 let msg = if count > 0 {
                     format!("{count} tab latar belakang ditidurkan — RAM dibebaskan")
                 } else {
@@ -732,7 +700,7 @@ impl BrowserApp {
                 } else {
                     self.layout.content_visible = true;
                     // Push updated URL/loading state before WebView2 creation so shell UI never appears frozen
-                    self.push_state(shell_wv);
+                    self.push_tabs_state(shell_wv);
                     if let Some(wv) = self.tab_webviews.get(&tid) {
                         let _ = wv.load_url(&resolved);
                     } else {
@@ -740,8 +708,8 @@ impl BrowserApp {
                     }
                 }
                 self.sync_webview_visibility_and_bounds(window, proxy);
-                self.save_all();
-                self.push_state(shell_wv);
+                self.mark_dirty();
+                self.push_tabs_state(shell_wv);
             }
             ShellCommand::GoBack => {
                 if let Some(ref tid) = self.state.active_tab_id {
@@ -804,6 +772,7 @@ impl BrowserApp {
                 url,
                 profile_id,
                 favicon,
+                folder,
             } => {
                 if let Some(pos) = self
                     .state
@@ -816,6 +785,12 @@ impl BrowserApp {
                     self.state.bookmarks.remove(pos);
                 } else {
                     let bm_id = Uuid::new_v4().to_string();
+                    let clean_folder = folder
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("General")
+                        .to_string();
                     self.state.bookmarks.insert(
                         0,
                         Bookmark {
@@ -825,7 +800,7 @@ impl BrowserApp {
                             url: url.clone(),
                             favicon,
                             thumbnail: String::new(),
-                            folder: "General".to_string(),
+                            folder: clean_folder,
                             created_at: Utc::now().to_rfc3339(),
                         },
                     );
@@ -846,10 +821,19 @@ impl BrowserApp {
                 bookmark_id,
                 title,
                 url,
+                folder,
             } => {
                 if let Some(bm) = self.state.bookmarks.iter_mut().find(|b| b.id == bookmark_id) {
                     bm.title = title;
                     bm.url = url;
+                    if let Some(f) = folder {
+                        let clean = f.trim();
+                        bm.folder = if clean.is_empty() {
+                            "General".to_string()
+                        } else {
+                            clean.to_string()
+                        };
+                    }
                 }
                 self.save_all();
                 self.push_state(shell_wv);
@@ -1536,6 +1520,8 @@ impl BrowserApp {
                 let vpn_changed = self.state.settings.vpn_adapter != settings.vpn_adapter;
                 let adblock_changed = self.state.settings.adblock_enabled != settings.adblock_enabled
                     || self.state.settings.adblock_level != settings.adblock_level;
+                let grab_changed =
+                    self.state.settings.floating_video_grab != settings.floating_video_grab;
                 let new_region = settings.region.clone();
                 settings.adblock_level = settings.adblock_level.clamp(1, 3);
                 let new_adblock_enabled = settings.adblock_enabled;
@@ -1585,17 +1571,30 @@ impl BrowserApp {
                         let _ = wv.evaluate_script(&ab_js);
                     }
                 }
+                if grab_changed {
+                    let grab_js = format!(
+                        "if(window.__PHY_SET_VIDEO_GRAB__) window.__PHY_SET_VIDEO_GRAB__({});",
+                        if self.state.settings.floating_video_grab {
+                            "true"
+                        } else {
+                            "false"
+                        }
+                    );
+                    for wv in self.tab_webviews.values() {
+                        let _ = wv.evaluate_script(&grab_js);
+                    }
+                }
             }
             ShellCommand::OpenExternalUrl { url } => {
                 let _ = self.create_tab(window, proxy, None, Some(url), None, None);
                 self.push_state(shell_wv);
             }
             ShellCommand::ListNetworkAdapters => {
-                let adapters = vpn_proxy::list_adapters();
-                self.push_event(
-                    shell_wv,
-                    json!({ "type": "network_adapters", "adapters": adapters }),
-                );
+                let p = proxy.clone();
+                std::thread::spawn(move || {
+                    let adapters = vpn_proxy::list_adapters();
+                    let _ = p.send_event(UserEvent::NetworkAdaptersReady(adapters));
+                });
             }
             ShellCommand::SetVpnAdapterMetric { adapter_name } => {
                 vpn_proxy::set_auto_metric_enabled(true);

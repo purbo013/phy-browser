@@ -13,7 +13,31 @@
       return;
     }
 
+    const folderGroups = new Map();
+    const rootBookmarks = [];
     for (const bm of bms) {
+      const fname = (bm.folder || '').trim();
+      if (!fname || fname.toLowerCase() === 'general') {
+        rootBookmarks.push(bm);
+      } else {
+        if (!folderGroups.has(fname)) folderGroups.set(fname, []);
+        folderGroups.get(fname).push(bm);
+      }
+    }
+
+    for (const [fname, folderBms] of folderGroups.entries()) {
+      const fBtn = document.createElement('button');
+      fBtn.className = 'bm-chip bm-folder-chip';
+      fBtn.title = `Folder "${fname}" (${folderBms.length} bookmark)`;
+      fBtn.innerHTML = `<span>📁</span><span class="bm-chip-title">${escapeHtml(fname)}</span><span style="opacity:.65;font-size:10px;">▾</span>`;
+      fBtn.onclick = (e) => {
+        e.stopPropagation();
+        openBmFolderPopover(fBtn, fname, folderBms);
+      };
+      list.appendChild(fBtn);
+    }
+
+    for (const bm of rootBookmarks) {
       const chip = document.createElement('button');
       chip.className = 'bm-chip';
       chip.draggable = true;
@@ -100,27 +124,90 @@
     $('bm-ctx-menu').classList.add('hidden');
   }
 
+  function closeBmFolderPopover() {
+    const pop = $('bm-folder-popover');
+    if (pop && !pop.classList.contains('hidden')) {
+      pop.classList.add('hidden');
+      document.querySelectorAll('.bm-folder-chip.active').forEach((el) => el.classList.remove('active'));
+      scheduleViewportLayoutSync();
+    }
+  }
+
+  function openBmFolderPopover(anchorBtn, folderName, folderBms) {
+    const pop = $('bm-folder-popover');
+    if (!pop) return;
+    const isSame = !pop.classList.contains('hidden') && pop.dataset.folder === folderName;
+    closeBmFolderPopover();
+    if (isSame) return;
+
+    pop.dataset.folder = folderName;
+    pop.innerHTML = `<div class="bm-folder-popover-head"><span>📁 ${escapeHtml(folderName)}</span><span>${folderBms.length}</span></div>`;
+    for (const bm of folderBms) {
+      const row = document.createElement('button');
+      row.className = 'ctx-item';
+      const favSrc = getBookmarkFavicon(bm);
+      row.innerHTML = `<img class="bm-favicon" src="${escapeHtml(favSrc)}" draggable="false" onerror="this.onerror=null;this.src='${APP_ICON_URI}'" /><span class="bm-chip-title" style="flex:1">${escapeHtml(bm.title)}</span>`;
+      row.title = bm.url;
+      row.onclick = () => {
+        closeBmFolderPopover();
+        closeOverlay();
+        send({ cmd: 'new_tab', profile_id: bm.profile_id, url: bm.url, isolated: false });
+      };
+      row.oncontextmenu = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        closeBmFolderPopover();
+        send({ cmd: 'show_bookmark_menu', bookmark_id: bm.id });
+      };
+      pop.appendChild(row);
+    }
+
+    anchorBtn.classList.add('active');
+    const r = anchorBtn.getBoundingClientRect();
+    pop.classList.remove('hidden');
+    pop.style.left = Math.max(8, Math.min(Math.round(r.left), window.innerWidth - 250)) + 'px';
+    pop.style.top = Math.round(r.bottom + 4) + 'px';
+    scheduleViewportLayoutSync();
+  }
+
+  function populateBookmarkFolderDatalist() {
+    const dl = $('bm-folder-suggestions');
+    if (!dl) return;
+    const folders = new Set(['General']);
+    for (const b of state.bookmarks) {
+      const f = (b.folder || '').trim();
+      if (f) folders.add(f);
+    }
+    dl.innerHTML = [...folders].sort().map((f) => `<option value="${escapeHtml(f)}"></option>`).join('');
+  }
+
   function openEditBookmarkModal(bm) {
     if (!bm) return;
     state.editingBookmarkId = bm.id;
+    populateBookmarkFolderDatalist();
     $('bmm-title').value = bm.title || '';
     $('bmm-url').value = bm.url || '';
+    if ($('bmm-folder')) $('bmm-folder').value = (bm.folder || '').trim() || 'General';
     openOverlay('bookmark-modal');
   }
 
   state.bmView = 'grid';
   state.bmSort = 'order';
   state.bmDomainFilter = 'all';
+  state.bmFolderFilter = 'all';
   state.bmPage = 1;
 
   function renderBookmarks() {
     const q = ($('bm-search').value || '').toLowerCase();
     const currentFilter = state.bmFilter || 'all';
     const currentDomain = state.bmDomainFilter || 'all';
+    const currentFolder = state.bmFolderFilter || 'all';
     const visibleProfiles = state.profiles.filter((p) => !p.is_ephemeral);
+    populateBookmarkFolderDatalist();
     renderProfileFilterMenu('bm-profile-menu', state.bookmarks, currentFilter, (id) => {
       state.bmFilter = id;
       state.bmDomainFilter = 'all';
+      state.bmFolderFilter = 'all';
       state.bmPage = 1;
       renderBookmarks();
     });
@@ -131,6 +218,37 @@
       .join('');
 
     const profileScoped = state.bookmarks.filter((b) => currentFilter === 'all' || b.profile_id === currentFilter);
+
+    // Render folder filter chips
+    const folderBar = $('bm-folder-bar');
+    if (folderBar) {
+      const folderCounts = new Map();
+      for (const b of profileScoped) {
+        const f = (b.folder || '').trim() || 'General';
+        folderCounts.set(f, (folderCounts.get(f) || 0) + 1);
+      }
+      const sortedFolders = [...folderCounts.entries()].sort((a, b) => {
+        if (a[0] === 'General') return -1;
+        if (b[0] === 'General') return 1;
+        return a[0].localeCompare(b[0]);
+      });
+      folderBar.innerHTML = '';
+      const mkChip = (label, val, count) => {
+        const chip = document.createElement('button');
+        chip.className = 'notes-tag-chip' + (currentFolder === val ? ' active' : '');
+        chip.textContent = `${label} (${count})`;
+        chip.onclick = () => {
+          state.bmFolderFilter = val;
+          state.bmPage = 1;
+          renderBookmarks();
+        };
+        folderBar.appendChild(chip);
+      };
+      mkChip('📁 Semua Folder', 'all', profileScoped.length);
+      for (const [fname, cnt] of sortedFolders) {
+        mkChip(`📁 ${fname}`, fname, cnt);
+      }
+    }
 
     if (typeof renderDomainFilterMenu === 'function') {
       renderDomainFilterMenu('bm-domain-menu', profileScoped, (b) => extractDomain(b.url), currentDomain, (dom) => {
@@ -144,12 +262,14 @@
     if ($('btn-bm-view-list')) $('btn-bm-view-list').classList.toggle('active', state.bmView === 'list');
 
     let items = profileScoped.filter((b) => {
+      const bFolder = (b.folder || '').trim() || 'General';
+      if (currentFolder !== 'all' && bFolder !== currentFolder) return false;
       if (currentDomain !== 'all') {
         const d = (extractDomain(b.url) || '').replace(/^www\./i, '').toLowerCase();
         if (d !== currentDomain) return false;
       }
       if (!q) return true;
-      return b.title.toLowerCase().includes(q) || b.url.toLowerCase().includes(q);
+      return b.title.toLowerCase().includes(q) || b.url.toLowerCase().includes(q) || bFolder.toLowerCase().includes(q);
     });
 
     if (state.bmSort === 'title') {
@@ -187,9 +307,11 @@
       card.className = 'note-card favbook-card';
       card.draggable = true;
       card.dataset.bmId = bm.id;
+      const bmFolder = (bm.folder || '').trim() || 'General';
       const profHtml = prof
         ? `<span class="hist-prof-badge" data-bm-prof="${escapeHtml(prof.id)}" title="Filter profil ${escapeHtml(prof.name)}">${getProfileIconHtml(prof)} ${escapeHtml(prof.name)}</span>`
         : '';
+      const folderHtml = `<span class="item-tag hist-dom-badge${currentFolder === bmFolder ? ' active' : ''}" data-bm-folder="${escapeHtml(bmFolder)}" title="Filter folder ${escapeHtml(bmFolder)}">📁 ${escapeHtml(bmFolder)}</span>`;
       const thumbHtml = bm.thumbnail
         ? `<img class="favbook-thumb-img" src="${escapeHtml(bm.thumbnail)}" draggable="false" loading="lazy" />`
         : `<div class="favbook-thumb-placeholder">
@@ -209,6 +331,7 @@
             <div class="favbook-top-left">
               <img class="bm-favicon" src="${escapeHtml(favSrc)}" draggable="false" onerror="this.onerror=null;this.src='${APP_ICON_URI}'" />
               ${dom ? `<span class="item-tag hist-dom-badge${currentDomain === dom ? ' active' : ''}" data-bm-dom="${escapeHtml(dom)}" title="Filter domain ${escapeHtml(dom)}">${escapeHtml(dom)}</span>` : ''}
+              ${folderHtml}
               ${profHtml}
             </div>
           </div>
@@ -241,6 +364,14 @@
         el.onclick = () => {
           const d = el.getAttribute('data-bm-dom');
           state.bmDomainFilter = state.bmDomainFilter === d ? 'all' : d;
+          state.bmPage = 1;
+          renderBookmarks();
+        };
+      });
+      card.querySelectorAll('[data-bm-folder]').forEach((el) => {
+        el.onclick = () => {
+          const f = el.getAttribute('data-bm-folder');
+          state.bmFolderFilter = state.bmFolderFilter === f ? 'all' : f;
           state.bmPage = 1;
           renderBookmarks();
         };
@@ -992,6 +1123,7 @@
     if ($('set-floating-opacity')) $('set-floating-opacity').value = String(floatOp);
     if ($('set-floating-opacity-val')) $('set-floating-opacity-val').textContent = `${floatOp}%`;
     $('set-bookmarks-bar').checked = state.settings.show_bookmarks_bar !== false;
+    if ($('set-floating-video-grab')) $('set-floating-video-grab').checked = state.settings.floating_video_grab !== false;
     $('set-homepage').value = state.settings.homepage || 'phy://newtab';
     const zoomStr = String(state.settings.default_zoom ?? 1);
     $('set-default-zoom').value = ['0.8', '0.9', '1', '1.1', '1.25', '1.5'].includes(zoomStr) ? zoomStr : '1';
@@ -1024,6 +1156,7 @@
       profile_rail_autohide: $('set-profile-rail-autohide').checked,
       floating_opacity: Math.max(40, Math.min(100, parseInt(($('set-floating-opacity') && $('set-floating-opacity').value) || '92', 10))),
       show_bookmarks_bar: $('set-bookmarks-bar').checked,
+      floating_video_grab: $('set-floating-video-grab') ? $('set-floating-video-grab').checked : true,
       homepage: ($('set-homepage').value || '').trim() || 'phy://newtab',
       default_zoom: parseFloat($('set-default-zoom').value || '1') || 1.0,
       region: $('set-region').value || 'auto',

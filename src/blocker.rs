@@ -148,11 +148,64 @@ pub fn normalize_keyword(kw: &str) -> String {
     kw.trim().to_ascii_lowercase()
 }
 
+pub fn extract_host(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let candidate = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        trimmed.to_string()
+    } else {
+        format!("https://{trimmed}")
+    };
+    if let Ok(parsed) = Url::parse(&candidate) {
+        if let Some(host) = parsed.host_str() {
+            return host.to_ascii_lowercase();
+        }
+    }
+    trimmed
+        .trim_start_matches("http://")
+        .trim_start_matches("https://")
+        .split('/')
+        .next()
+        .unwrap_or("")
+        .split(':')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase()
+}
+
+fn lookup_host_idx(map: &HashMap<String, usize>, host: &str) -> Option<usize> {
+    if host.is_empty() {
+        return None;
+    }
+    if let Some(&idx) = map.get(host) {
+        return Some(idx);
+    }
+    let bare = host.strip_prefix("www.").unwrap_or(host);
+    if bare != host {
+        if let Some(&idx) = map.get(bare) {
+            return Some(idx);
+        }
+    }
+    let mut rest = bare;
+    while let Some(pos) = rest.find('.') {
+        let parent = &rest[pos + 1..];
+        if !parent.contains('.') {
+            break;
+        }
+        if let Some(&idx) = map.get(parent) {
+            return Some(idx);
+        }
+        rest = parent;
+    }
+    None
+}
+
 pub struct BlockerEngine {
     pub config: BlockerConfig,
     domain_idx: HashMap<String, usize>,
+    domain_host_idx: HashMap<String, usize>,
     full_idx: HashMap<String, usize>,
     whitelist_idx: HashMap<String, usize>,
+    whitelist_host_idx: HashMap<String, usize>,
     pub dirty: bool,
 }
 
@@ -161,8 +214,10 @@ impl BlockerEngine {
         let mut engine = Self {
             config,
             domain_idx: HashMap::new(),
+            domain_host_idx: HashMap::new(),
             full_idx: HashMap::new(),
             whitelist_idx: HashMap::new(),
+            whitelist_host_idx: HashMap::new(),
             dirty: false,
         };
         engine.rebuild_indexes();
@@ -171,17 +226,33 @@ impl BlockerEngine {
 
     pub fn rebuild_indexes(&mut self) {
         self.domain_idx.clear();
+        self.domain_host_idx.clear();
         self.full_idx.clear();
         self.whitelist_idx.clear();
+        self.whitelist_host_idx.clear();
         for (i, b) in self.config.blocked.iter().enumerate() {
             if b.mode == "domain" {
                 self.domain_idx.entry(b.url.clone()).or_insert(i);
+                let host = extract_host(&b.url);
+                if !host.is_empty() {
+                    self.domain_host_idx.entry(host.clone()).or_insert(i);
+                    if let Some(bare) = host.strip_prefix("www.") {
+                        self.domain_host_idx.entry(bare.to_string()).or_insert(i);
+                    }
+                }
             } else {
                 self.full_idx.entry(b.url.clone()).or_insert(i);
             }
         }
         for (i, w) in self.config.whitelist.iter().enumerate() {
             self.whitelist_idx.entry(w.url.clone()).or_insert(i);
+            let host = extract_host(&w.url);
+            if !host.is_empty() {
+                self.whitelist_host_idx.entry(host.clone()).or_insert(i);
+                if let Some(bare) = host.strip_prefix("www.") {
+                    self.whitelist_host_idx.entry(bare.to_string()).or_insert(i);
+                }
+            }
         }
     }
 
@@ -214,19 +285,12 @@ impl BlockerEngine {
         }
     }
 
-    /// Evaluates a URL using the exact Tab Blocker priority order:
-    /// 1. System URLs -> Allow
-    /// 2. Keyword match -> Blocked (overrides whitelist!)
-    /// 3. Whitelist domain -> Allow
-    /// 4. Domain or Full URL block -> Blocked
-    /// 5. Otherwise -> record in Pending (if not already there)
-    pub fn check_url(&mut self, raw_url: &str) -> BlockDecision {
-        if !self.config.enabled || is_system_url(raw_url) {
-            return BlockDecision::Allow;
-        }
-
-        let normalized = normalize_url(raw_url);
-        let domain = to_domain_url(raw_url);
+    fn eval_rules(
+        &mut self,
+        normalized: &str,
+        domain: &str,
+        host: &str,
+    ) -> Option<BlockDecision> {
         let haystack = normalized.to_ascii_lowercase();
 
         // 2. Keyword blocks (override whitelist)
@@ -241,32 +305,77 @@ impl BlockerEngine {
         }
         if let Some(k) = kw_hit {
             self.dirty = true;
-            return BlockDecision::Blocked(format!("Kata kunci: {k}"));
+            return Some(BlockDecision::Blocked(format!("Kata kunci: {k}")));
         }
 
-        // 3. Whitelist domain (O(1) HashMap lookup)
-        if let Some(&idx) = self.whitelist_idx.get(&domain) {
+        // 3. Whitelist domain (O(1) HashMap lookup + subdomain/www match)
+        if let Some(idx) = self
+            .whitelist_idx
+            .get(domain)
+            .copied()
+            .or_else(|| lookup_host_idx(&self.whitelist_host_idx, host))
+        {
             if let Some(wl) = self.config.whitelist.get_mut(idx) {
                 wl.hits += 1;
                 self.dirty = true;
-                return BlockDecision::Allow;
+                return Some(BlockDecision::Allow);
             }
         }
 
-        // 4. Domain block / Full URL block (O(1) HashMap lookup)
-        if let Some(&idx) = self.domain_idx.get(&domain) {
+        // 4. Domain block (with www/subdomain match) / Full URL block
+        if let Some(idx) = self
+            .domain_idx
+            .get(domain)
+            .copied()
+            .or_else(|| lookup_host_idx(&self.domain_host_idx, host))
+        {
             if let Some(entry) = self.config.blocked.get_mut(idx) {
                 entry.hits += 1;
                 self.dirty = true;
-                return BlockDecision::Blocked(format!("Domain: {}", entry.url));
+                return Some(BlockDecision::Blocked(format!("Domain: {}", entry.url)));
             }
         }
-        if let Some(&idx) = self.full_idx.get(&normalized) {
+        if let Some(&idx) = self.full_idx.get(normalized) {
             if let Some(entry) = self.config.blocked.get_mut(idx) {
                 entry.hits += 1;
                 self.dirty = true;
-                return BlockDecision::Blocked(format!("URL: {}", entry.url));
+                return Some(BlockDecision::Blocked(format!("URL: {}", entry.url)));
             }
+        }
+
+        None
+    }
+
+    /// Checks only active block/whitelist rules without recording unmatched URLs to Pending.
+    /// Ideal for NavigationStarting interception before a page loads.
+    pub fn check_blocked_only(&mut self, raw_url: &str) -> BlockDecision {
+        if !self.config.enabled || is_system_url(raw_url) {
+            return BlockDecision::Allow;
+        }
+        let normalized = normalize_url(raw_url);
+        let domain = to_domain_url(raw_url);
+        let host = extract_host(raw_url);
+        self.eval_rules(&normalized, &domain, &host)
+            .unwrap_or(BlockDecision::Allow)
+    }
+
+    /// Evaluates a URL using the exact Tab Blocker priority order:
+    /// 1. System URLs -> Allow
+    /// 2. Keyword match -> Blocked (overrides whitelist!)
+    /// 3. Whitelist domain -> Allow
+    /// 4. Domain or Full URL block -> Blocked
+    /// 5. Otherwise -> record in Pending (if not already there)
+    pub fn check_url(&mut self, raw_url: &str) -> BlockDecision {
+        if !self.config.enabled || is_system_url(raw_url) {
+            return BlockDecision::Allow;
+        }
+
+        let normalized = normalize_url(raw_url);
+        let domain = to_domain_url(raw_url);
+        let host = extract_host(raw_url);
+
+        if let Some(decision) = self.eval_rules(&normalized, &domain, &host) {
+            return decision;
         }
 
         // 5. Record in Pending ("Tab Baru Terdeteksi")
@@ -496,5 +605,31 @@ mod tests {
             engine.check_url("https://spam1999.example.net/promo"),
             BlockDecision::Blocked(_)
         ));
+    }
+
+    #[test]
+    fn test_subdomain_and_www_blocking() {
+        let mut engine = BlockerEngine::from_config(BlockerConfig::default());
+
+        assert!(engine.add_block("https://www.meta.ai/c/123", "domain"));
+        assert!(matches!(
+            engine.check_blocked_only("https://meta.ai/"),
+            BlockDecision::Blocked(_)
+        ));
+        assert!(matches!(
+            engine.check_blocked_only("https://chat.meta.ai/login"),
+            BlockDecision::Blocked(_)
+        ));
+        assert!(matches!(
+            engine.check_blocked_only("http://www.meta.ai/"),
+            BlockDecision::Blocked(_)
+        ));
+
+        // check_blocked_only should NOT add unmatched URLs to pending
+        assert_eq!(
+            engine.check_blocked_only("https://allowed-site.org/page"),
+            BlockDecision::Allow
+        );
+        assert!(engine.config.pending.is_empty());
     }
 }

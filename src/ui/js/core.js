@@ -242,10 +242,12 @@
       pushRoundedCutout(sb);
     }
     pushRoundedCutout($('network-menu-popover'));
+    pushRoundedCutout($('ext-menu-popover'));
+    pushRoundedCutout($('bm-folder-popover'));
     if (state.overlay && MODAL_OVERLAYS.has(state.overlay)) {
       const mEl = $(`view-${state.overlay}`);
       if (mEl && !mEl.classList.contains('hidden')) {
-        pushRoundedCutout(mEl.querySelector('.modal-card, .palette-card'));
+        pushRoundedCutout(mEl.querySelector('.modal-card, .palette-card, .cmd-card'));
       }
     }
     let panel_rect = null;
@@ -285,7 +287,7 @@
       syncViewportLayout(false);
     });
   }
-  window.__PHY_SYNC_LAYOUT__ = () => scheduleViewportLayoutSync(true);
+  window.__PHY_SYNC_LAYOUT__ = () => scheduleViewportLayoutSync(false);
 
   function openOverlay(name) {
     if (name === 'vault' && state.settings.vault_passcode_hash && !state.vaultUnlocked) {
@@ -487,6 +489,15 @@
     if (nm && !nm.classList.contains('hidden')) {
       nm.classList.add('hidden');
       if ($('btn-ip-check')) $('btn-ip-check').classList.remove('active');
+      scheduleViewportLayoutSync();
+    }
+  }
+
+  function closeExtMenu() {
+    const em = $('ext-menu-popover');
+    if (em && !em.classList.contains('hidden')) {
+      em.classList.add('hidden');
+      if ($('btn-open-ext')) $('btn-open-ext').classList.remove('active');
       scheduleViewportLayoutSync();
     }
   }

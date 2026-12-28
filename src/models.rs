@@ -174,6 +174,8 @@ pub struct BrowserSettings {
     pub lan_pin: String,
     #[serde(default)]
     pub vault_passcode_hash: Option<String>,
+    #[serde(default = "default_true")]
+    pub floating_video_grab: bool,
 }
 
 fn default_theme() -> String {
@@ -242,6 +244,7 @@ impl Default for BrowserSettings {
             lan_device_name: String::new(),
             lan_pin: String::new(),
             vault_passcode_hash: None,
+            floating_video_grab: true,
         }
     }
 }
@@ -483,11 +486,15 @@ pub enum ShellCommand {
         profile_id: String,
         #[serde(default)]
         favicon: String,
+        #[serde(default)]
+        folder: Option<String>,
     },
     UpdateBookmark {
         bookmark_id: String,
         title: String,
         url: String,
+        #[serde(default)]
+        folder: Option<String>,
     },
     DeleteBookmark {
         bookmark_id: String,

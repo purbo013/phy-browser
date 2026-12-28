@@ -9,11 +9,13 @@ pub fn tab_init_script(
     adblock_enabled: bool,
     adblock_level: u8,
     region: &str,
+    floating_video_grab: bool,
 ) -> String {
     let tab_id_json = serde_json::to_string(tab_id).unwrap_or_else(|_| "\"\"".to_string());
     let adblock_flag = if adblock_enabled { "true" } else { "false" };
     let adblock_lvl = adblock_level.clamp(1, 3);
     let region_json = serde_json::to_string(region).unwrap_or_else(|_| "\"auto\"".to_string());
+    let grab_flag = if floating_video_grab { "true" } else { "false" };
 
     format!(
         r#"(function() {{
@@ -22,6 +24,7 @@ pub fn tab_init_script(
   const TAB_ID = {tab_id_json};
   let ADBLOCK = {adblock_flag};
   let ADBLOCK_LEVEL = {adblock_lvl};
+  let FLOATING_VIDEO_GRAB = {grab_flag};
   const INITIAL_REGION = {region_json};
 
   const REGION_PRESETS = {{
@@ -515,12 +518,21 @@ pub fn tab_init_script(
     applyAdblock();
   }};
 
-  // ---- Floating Video Player (Picture-in-Picture & Auto-PiP) ----
+  // ---- Floating Video Player (Picture-in-Picture, Auto-PiP & Grab Video) ----
   let __phyLastVidState = '';
   let __phyActiveVideo = null;
+  let __phyVidBar = null;
   let __phyPipBtn = null;
+  let __phyGrabBtn = null;
   let __phyPipHoverVideo = null;
   let __phyPipHideTimer = 0;
+
+  window.__PHY_SET_VIDEO_GRAB__ = function(on) {{
+    FLOATING_VIDEO_GRAB = !!on;
+    if (__phyGrabBtn) {{
+      __phyGrabBtn.style.display = FLOATING_VIDEO_GRAB ? 'inline-flex' : 'none';
+    }}
+  }};
 
   function collectVideos() {{
     const list = Array.from(document.querySelectorAll('video'));
@@ -596,30 +608,32 @@ pub fn tab_init_script(
   }};
 
   function ensurePipButton() {{
-    if (__phyPipBtn || !document.body) return __phyPipBtn;
+    if (__phyVidBar || !document.body) return __phyVidBar;
+    const bar = document.createElement('div');
+    bar.id = '__phy_pip_bar';
+    bar.style.cssText = [
+      'position:fixed', 'z-index:2147483646', 'display:none',
+      'align-items:center', 'gap:6px', 'pointer-events:auto', 'user-select:none'
+    ].join(';');
+
+    const baseBtnCss = [
+      'display:inline-flex', 'align-items:center', 'gap:5px', 'padding:5px 10px',
+      'border-radius:999px', 'border:1px solid rgba(255,255,255,0.22)',
+      'background:rgba(15,23,42,0.88)', 'color:#f8fafc',
+      'font:600 12px/1.2 system-ui,Segoe UI,sans-serif',
+      'cursor:pointer', 'box-shadow:0 6px 18px rgba(0,0,0,0.45)',
+      'backdrop-filter:blur(8px)', 'transition:background .14s ease, transform .14s ease',
+      'user-select:none'
+    ].join(';');
+
     const btn = document.createElement('button');
     btn.id = '__phy_pip_btn';
     btn.type = 'button';
     btn.textContent = '⧉ Mini Player';
     btn.title = 'Putar video melayang (Picture-in-Picture • Alt+P)';
-    btn.style.cssText = [
-      'position:fixed', 'z-index:2147483646', 'display:none',
-      'align-items:center', 'gap:5px', 'padding:5px 10px',
-      'border-radius:999px', 'border:1px solid rgba(255,255,255,0.22)',
-      'background:rgba(15,23,42,0.86)', 'color:#f8fafc',
-      'font:600 12px/1.2 system-ui,Segoe UI,sans-serif',
-      'cursor:pointer', 'box-shadow:0 6px 18px rgba(0,0,0,0.45)',
-      'backdrop-filter:blur(8px)', 'transition:opacity .14s ease, transform .14s ease',
-      'user-select:none'
-    ].join(';');
-    btn.addEventListener('mouseenter', () => {{
-      if (__phyPipHideTimer) {{ clearTimeout(__phyPipHideTimer); __phyPipHideTimer = 0; }}
-      btn.style.background = 'rgba(99,102,241,0.92)';
-    }});
-    btn.addEventListener('mouseleave', () => {{
-      btn.style.background = 'rgba(15,23,42,0.86)';
-      scheduleHidePipBtn();
-    }});
+    btn.style.cssText = baseBtnCss;
+    btn.addEventListener('mouseenter', () => {{ btn.style.background = 'rgba(99,102,241,0.94)'; }});
+    btn.addEventListener('mouseleave', () => {{ btn.style.background = 'rgba(15,23,42,0.88)'; }});
     btn.addEventListener('click', (e) => {{
       e.preventDefault();
       e.stopPropagation();
@@ -632,32 +646,78 @@ pub fn tab_init_script(
         if (p && typeof p.catch === 'function') p.catch(() => {{}});
       }}
     }});
-    document.body.appendChild(btn);
+
+    const grab = document.createElement('button');
+    grab.id = '__phy_grab_btn';
+    grab.type = 'button';
+    grab.textContent = '⬇ Grab Video';
+    grab.title = 'Unduh video ini lewat Phy Download Manager';
+    grab.style.cssText = baseBtnCss + ';border-color:rgba(16,185,129,0.5);background:rgba(6,78,59,0.90)';
+    grab.style.display = FLOATING_VIDEO_GRAB ? 'inline-flex' : 'none';
+    grab.addEventListener('mouseenter', () => {{ grab.style.background = 'rgba(16,185,129,0.95)'; }});
+    grab.addEventListener('mouseleave', () => {{ grab.style.background = 'rgba(6,78,59,0.90)'; }});
+    grab.addEventListener('click', (e) => {{
+      e.preventDefault();
+      e.stopPropagation();
+      const target = __phyPipHoverVideo || findBestVideo(true) || findBestVideo(false);
+      let direct = '';
+      try {{
+        const s = target ? (target.currentSrc || target.src || '') : '';
+        if (s && (s.startsWith('http://') || s.startsWith('https://'))) direct = s;
+      }} catch (_) {{}}
+      post({{
+        type: 'phydm_grab_video',
+        url: direct || location.href,
+        page_url: location.href,
+        title: document.title || ''
+      }});
+      const prev = grab.textContent;
+      grab.textContent = '✓ Dikirim';
+      setTimeout(() => {{ grab.textContent = prev; }}, 1200);
+    }});
+
+    bar.addEventListener('mouseenter', () => {{
+      if (__phyPipHideTimer) {{ clearTimeout(__phyPipHideTimer); __phyPipHideTimer = 0; }}
+    }});
+    bar.addEventListener('mouseleave', () => {{
+      scheduleHidePipBtn();
+    }});
+
+    bar.appendChild(btn);
+    bar.appendChild(grab);
+    document.body.appendChild(bar);
     __phyPipBtn = btn;
-    return btn;
+    __phyGrabBtn = grab;
+    __phyVidBar = bar;
+    return bar;
   }}
 
-  function scheduleHidePipBtn() {{
+  function scheduleHidePipBtn(delayMs) {{
     if (__phyPipHideTimer) clearTimeout(__phyPipHideTimer);
     __phyPipHideTimer = setTimeout(() => {{
       __phyPipHideTimer = 0;
-      if (__phyPipBtn) __phyPipBtn.style.display = 'none';
-    }}, 900);
+      if (__phyVidBar) __phyVidBar.style.display = 'none';
+    }}, delayMs || 1100);
   }}
 
   function positionPipBtn(video) {{
-    const btn = ensurePipButton();
-    if (!btn || !video) return;
+    const bar = ensurePipButton();
+    if (!bar || !video) return;
     const r = video.getBoundingClientRect();
     if (r.width < 180 || r.height < 110 || r.bottom < 0 || r.top > window.innerHeight) {{
-      btn.style.display = 'none';
+      bar.style.display = 'none';
       return;
     }}
     __phyPipHoverVideo = video;
-    btn.textContent = document.pictureInPictureElement === video ? '✕ Tutup Mini Player' : '⧉ Mini Player';
-    btn.style.left = Math.max(8, Math.min(window.innerWidth - 130, r.left + 12)) + 'px';
-    btn.style.top = Math.max(8, Math.min(window.innerHeight - 40, r.top + 12)) + 'px';
-    btn.style.display = 'inline-flex';
+    if (__phyPipBtn) {{
+      __phyPipBtn.textContent = document.pictureInPictureElement === video ? '✕ Tutup Mini Player' : '⧉ Mini Player';
+    }}
+    if (__phyGrabBtn) {{
+      __phyGrabBtn.style.display = FLOATING_VIDEO_GRAB ? 'inline-flex' : 'none';
+    }}
+    bar.style.left = Math.max(8, Math.min(window.innerWidth - 230, r.left + 12)) + 'px';
+    bar.style.top = Math.max(8, Math.min(window.innerHeight - 40, r.top + 12)) + 'px';
+    bar.style.display = 'inline-flex';
     if (__phyPipHideTimer) {{ clearTimeout(__phyPipHideTimer); __phyPipHideTimer = 0; }}
   }}
 
@@ -681,6 +741,10 @@ pub fn tab_init_script(
         }}
       }} catch (_) {{}}
       reportVideoState();
+      if (FLOATING_VIDEO_GRAB) {{
+        positionPipBtn(e.target);
+        scheduleHidePipBtn(2500);
+      }}
     }}
   }}, true);
   document.addEventListener('playing', (e) => {{
@@ -702,7 +766,7 @@ pub fn tab_init_script(
   let __phyPipLastScan = 0;
   document.addEventListener('mousemove', (e) => {{
     const t = e.target;
-    if (t === __phyPipBtn) return;
+    if (t === __phyVidBar || t === __phyPipBtn || t === __phyGrabBtn) return;
     let vid = (t && t.tagName === 'VIDEO') ? t : null;
     if (!vid) {{
       const now = performance.now();

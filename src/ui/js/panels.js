@@ -417,23 +417,28 @@
     const list = $('ext-list');
     const items = state.extensions || [];
     if (!items.length) {
-      list.innerHTML = '<div class="empty-state">Belum ada extension terpasang.<br/>Klik <strong>"📂 Load Unpacked"</strong> untuk memuat folder extension buatanmu sendiri (berisi <code>manifest.json</code>), atau klik <strong>"+ Userscript"</strong> untuk menambah script JS/CSS kustom.</div>';
+      list.innerHTML = '<div class="qm-card"><div class="qm-desc" style="text-align:center;padding:8px 4px;">Belum ada extension terpasang.<br/>Klik <strong>"📂 Load Unpacked"</strong> (folder <code>manifest.json</code>) atau <strong>"+ Userscript"</strong>.</div></div>';
       return;
     }
     list.innerHTML = '';
     for (const ext of items) {
       const card = document.createElement('div');
-      card.className = 'item-card';
+      card.className = 'qm-card';
       card.innerHTML = `
-        <div class="item-main">
-          <div class="item-title">
-            <span>${ext.kind === 'unpacked' ? '🧩' : '📜'} ${escapeHtml(ext.name)}</span>
-            <span class="item-tag">v${escapeHtml(ext.version || '1.0')}</span>
-            <span class="lan-dir-badge ${ext.enabled ? 'in' : 'out'}">${ext.enabled ? 'Aktif' : 'Nonaktif'}</span>
+        <div class="qm-row" style="align-items:flex-start;">
+          <div class="qm-label-wrap" style="min-width:0;flex:1;">
+            <span class="qm-icon-badge">${ext.kind === 'unpacked' ? '🧩' : '📜'}</span>
+            <div style="min-width:0;">
+              <div class="qm-label" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <span>${escapeHtml(ext.name)}</span>
+                <span class="item-tag">v${escapeHtml(ext.version || '1.0')}</span>
+                <span class="lan-dir-badge ${ext.enabled ? 'in' : 'out'}">${ext.enabled ? 'Aktif' : 'Nonaktif'}</span>
+              </div>
+              <div class="qm-desc" style="word-break:break-word;">${escapeHtml(ext.description || (ext.folder_path || ext.matches || '*://*/*'))}</div>
+            </div>
           </div>
-          <div class="item-sub">${escapeHtml(ext.description || (ext.folder_path || ext.matches || '*://*/*'))}</div>
         </div>
-        <div class="item-actions">
+        <div class="qm-actions-row" style="justify-content:flex-end;gap:6px;flex-wrap:wrap;">
           ${ext.popup_path ? '<button class="btn-ghost-sm act-popup">🪟 Popup</button>' : ''}
           ${ext.kind === 'unpacked' ? '<button class="btn-ghost-sm act-reload" title="Muat ulang manifest & script dari folder">🔄 Reload</button>' : ''}
           <button class="btn-ghost-sm act-toggle">${ext.enabled ? 'Nonaktifkan' : 'Aktifkan'}</button>
@@ -441,7 +446,7 @@
         </div>
       `;
       const popBtn = card.querySelector('.act-popup');
-      if (popBtn) popBtn.onclick = () => { closeOverlay(); send({ cmd: 'ext_open_popup', ext_id: ext.id }); };
+      if (popBtn) popBtn.onclick = () => { closeExtMenu(); send({ cmd: 'ext_open_popup', ext_id: ext.id }); };
       const relBtn = card.querySelector('.act-reload');
       if (relBtn) relBtn.onclick = () => send({ cmd: 'ext_reload', ext_id: ext.id });
       card.querySelector('.act-toggle').onclick = () => send({ cmd: 'ext_toggle', ext_id: ext.id });

@@ -385,6 +385,7 @@
                   <div class="form-grid">
                     <input type="text" id="bm-form-title" placeholder="Judul (misal: Dashboard Kerja)" />
                     <input type="text" id="bm-form-url" placeholder="URL (misal: https://github.com)" />
+                    <input type="text" id="bm-form-folder" list="bm-folder-suggestions" placeholder="Folder (misal: Kerja, Belajar, General)" />
                     <select id="bm-form-profile"></select>
                   </div>
                   <div class="form-actions">
@@ -392,6 +393,7 @@
                     <button class="btn-primary-sm" id="bm-form-save">Simpan Bookmark</button>
                   </div>
                 </div>
+                <div class="notes-tag-bar" id="bm-folder-bar"></div>
                 <div class="notes-container notes-grid" id="bookmarks-list"></div>
                 <div class="hist-pager hidden" id="bm-pagination">
                   <button class="btn-ghost-sm" id="bm-prev">‹ Sebelumnya</button>
@@ -643,37 +645,7 @@
           </div>
         </section>
 
-        <!-- 4c. Extensions & Userscripts View -->
-        <section class="internal-view hidden" id="view-ext">
-          <div class="panel-container">
-            <div class="panel-header">
-              <div>
-                <h2>🧩 Extensions &amp; Userscripts</h2>
-                <p class="panel-sub">Pasang extension buatan sendiri (Unpacked folder <code>manifest.json</code>) atau script JS/CSS kustom</p>
-              </div>
-              <div class="panel-header-actions">
-                <button class="btn-primary" id="btn-ext-load-unpacked">📂 Load Unpacked</button>
-                <button class="btn-ghost" id="btn-ext-add-us">+ Userscript</button>
-                <button class="btn-close-panel" data-close-overlay>✕</button>
-              </div>
-            </div>
-
-            <div class="add-pw-form hidden" id="ext-us-form">
-              <div class="form-grid">
-                <input type="text" id="ext-us-name" placeholder="Nama Script (misal: Auto Dark / Helper)" />
-                <input type="text" id="ext-us-matches" placeholder="URL Pattern (misal: *://*/* atau *://*.google.com/*)" value="*://*/*" />
-              </div>
-              <textarea id="ext-us-js" class="lan-textarea" rows="3" placeholder="JavaScript kustom (opsional)..."></textarea>
-              <textarea id="ext-us-css" class="lan-textarea" rows="2" placeholder="CSS kustom (opsional)..."></textarea>
-              <div class="form-actions">
-                <button class="btn-ghost-sm" id="ext-us-cancel">Batal</button>
-                <button class="btn-primary-sm" id="ext-us-save">Simpan Userscript</button>
-              </div>
-            </div>
-
-            <div class="cards-list" id="ext-list"></div>
-          </div>
-        </section>
+        <!-- 4c. Extensions & Userscripts rendered as Floating Popover (#ext-menu-popover) -->
 
         <!-- 4d. Native Tab Blocker Drawer rendered in Floating Owned WebView -->
 
@@ -756,6 +728,13 @@
                       <div class="setting-desc">Munculkan bilah bookmark cepat di bawah address bar (Ctrl+Shift+B)</div>
                     </div>
                     <label class="switch"><input type="checkbox" id="set-bookmarks-bar" /><span class="slider"></span></label>
+                  </div>
+                  <div class="setting-row">
+                    <div>
+                      <div class="setting-title">Tombol Melayang Grab Video</div>
+                      <div class="setting-desc">Tampilkan tombol melayang <b>⬇ Grab Video</b> di atas pemutar video untuk kirim ke Phy Download Manager</div>
+                    </div>
+                    <label class="switch"><input type="checkbox" id="set-floating-video-grab" /><span class="slider"></span></label>
                   </div>
                   <div class="setting-row">
                     <div>
@@ -1047,6 +1026,9 @@
               <input type="text" id="bmm-title" class="panel-search" placeholder="Judul bookmark..." />
               <label class="field-label">Alamat URL</label>
               <input type="text" id="bmm-url" class="panel-search" placeholder="https://..." />
+              <label class="field-label">Folder</label>
+              <input type="text" id="bmm-folder" class="panel-search" list="bm-folder-suggestions" placeholder="Contoh: Kerja, Belajar, General..." />
+              <datalist id="bm-folder-suggestions"></datalist>
             </div>
             <div class="modal-footer">
               <button class="btn-danger-sm" id="bmm-delete">Hapus</button>
@@ -1302,6 +1284,45 @@
     <div class="ctx-sep"></div>
     <button class="ctx-item danger" id="bm-ctx-delete">🗑️ Hapus</button>
   </div>
+
+  <!-- Extensions & Userscripts Popover (Matched with Quick Menu / Blocker / Network) -->
+  <div class="qm-popover ext-popover hidden" id="ext-menu-popover">
+    <div class="qm-header">
+      <div class="qm-header-left">
+        <span class="qm-header-icon">🧩</span>
+        <div>
+          <div class="qm-title">Extensions &amp; Userscripts</div>
+          <div class="qm-subtitle">Unpacked manifest.json &amp; JS/CSS kustom</div>
+        </div>
+      </div>
+      <button class="btn-close-panel qm-close" id="ext-close" title="Tutup">✕</button>
+    </div>
+
+    <div class="qm-body">
+      <div class="qm-card" style="flex-direction:row;align-items:center;justify-content:space-between;gap:8px;">
+        <button class="btn-primary-sm" id="btn-ext-load-unpacked" style="flex:1">📂 Load Unpacked</button>
+        <button class="btn-ghost-sm" id="btn-ext-add-us" style="flex:1">+ Userscript</button>
+      </div>
+
+      <div class="qm-card hidden" id="ext-us-form">
+        <div class="form-grid" style="grid-template-columns:1fr;">
+          <input type="text" id="ext-us-name" placeholder="Nama Script (misal: Auto Dark / Helper)" />
+          <input type="text" id="ext-us-matches" placeholder="URL Pattern (misal: *://*/*)" value="*://*/*" />
+        </div>
+        <textarea id="ext-us-js" class="lan-textarea" rows="2" placeholder="JavaScript kustom (opsional)..."></textarea>
+        <textarea id="ext-us-css" class="lan-textarea" rows="2" placeholder="CSS kustom (opsional)..."></textarea>
+        <div class="form-actions">
+          <button class="btn-ghost-sm" id="ext-us-cancel">Batal</button>
+          <button class="btn-primary-sm" id="ext-us-save">Simpan</button>
+        </div>
+      </div>
+
+      <div class="ext-popover-list" id="ext-list"></div>
+    </div>
+  </div>
+
+  <!-- Bookmark Folder Dropdown Popover -->
+  <div class="ctx-menu bm-folder-popover hidden" id="bm-folder-popover"></div>
 
   <!-- Toast notification -->
   <div class="toast hidden" id="toast"></div>

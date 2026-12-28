@@ -213,6 +213,33 @@ impl BrowserApp {
                     self.auto_pip_tabs.remove(tab_id);
                 }
             }
+            "phydm_grab_video" => {
+                let raw_url = val.get("url").and_then(|v| v.as_str()).unwrap_or("").trim();
+                let page_url = val.get("page_url").and_then(|v| v.as_str()).unwrap_or("").trim();
+                let tab_info = self.state.tabs.iter().find(|t| t.id == tab_id);
+                let target_url = if !raw_url.is_empty() && !raw_url.starts_with("blob:") {
+                    raw_url.to_string()
+                } else if !page_url.is_empty() && !page_url.starts_with("blob:") {
+                    page_url.to_string()
+                } else {
+                    tab_info.map(|t| t.url.clone()).unwrap_or_default()
+                };
+                if !target_url.is_empty() && !target_url.starts_with("phy://") {
+                    let title = val
+                        .get("title")
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.trim().is_empty())
+                        .map(|s| s.to_string())
+                        .or_else(|| tab_info.map(|t| t.title.clone()))
+                        .unwrap_or_else(|| "Web Video".to_string());
+                    download_bridge::send_media_grab_async(
+                        target_url,
+                        title,
+                        proxy.clone(),
+                        self.effective_proxy_for_tab(tab_id),
+                    );
+                }
+            }
             _ => {}
         }
     }

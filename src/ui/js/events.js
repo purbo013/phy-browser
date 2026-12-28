@@ -261,12 +261,13 @@
     if (!state.editingBookmarkId) return;
     const title = ($('bmm-title').value || '').trim();
     let url = ($('bmm-url').value || '').trim();
+    const folder = ($('bmm-folder') ? $('bmm-folder').value : '').trim() || 'General';
     if (!url) {
       showToast('URL tidak boleh kosong');
       return;
     }
     if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
-    send({ cmd: 'update_bookmark', bookmark_id: state.editingBookmarkId, title: title || url, url });
+    send({ cmd: 'update_bookmark', bookmark_id: state.editingBookmarkId, title: title || url, url, folder });
     state.editingBookmarkId = null;
     closeOverlay();
     showToast('Bookmark diperbarui');
@@ -459,6 +460,8 @@
     }
     hideProfileHoverCard();
     closeQuickMenu();
+    closeNetworkMenu();
+    closeExtMenu();
     state.blockerOpen = true;
     $('btn-open-blocker').classList.add('active');
     const r = $('btn-open-blocker').getBoundingClientRect();
@@ -471,9 +474,32 @@
       payload: buildBlockerPayload(),
     });
   };
-  $('btn-open-ext').onclick = () => {
-    state.overlay === 'ext' ? closeOverlay() : openOverlay('ext');
+  $('btn-open-ext').onclick = (e) => {
+    e.stopPropagation();
+    closeQuickMenu();
+    closeBlockerPanel();
+    closeNetworkMenu();
+    const em = $('ext-menu-popover');
+    if (!em) return;
+    const willOpen = em.classList.contains('hidden');
+    if (willOpen) {
+      const r = $('btn-open-ext').getBoundingClientRect();
+      const topPx = Math.round(r.bottom + 6);
+      const rightPx = Math.max(12, Math.round(window.innerWidth - r.right));
+      const maxH = Math.max(240, window.innerHeight - topPx - 16);
+      em.style.top = `${topPx}px`;
+      em.style.right = `${rightPx}px`;
+      em.style.maxHeight = `${maxH}px`;
+      const body = em.querySelector('.qm-body');
+      if (body) body.style.maxHeight = `${Math.max(170, maxH - 64)}px`;
+      renderExtensionsPanel();
+    }
+    em.classList.toggle('hidden', !willOpen);
+    $('btn-open-ext').classList.toggle('active', willOpen);
+    scheduleViewportLayoutSync();
   };
+  if ($('ext-close')) $('ext-close').onclick = closeExtMenu;
+  if ($('ext-menu-popover')) $('ext-menu-popover').addEventListener('click', (e) => e.stopPropagation());
   $('btn-open-notes').onclick = () => state.overlay === 'notes' ? closeOverlay() : openOverlay('notes');
   $('btn-open-favbooks').onclick = () => state.overlay === 'favbooks' ? closeOverlay() : openOverlay('favbooks');
   $('btn-open-lan').onclick = () => {
@@ -494,6 +520,7 @@
   $('btn-quick-menu').onclick = (e) => {
     e.stopPropagation();
     closeNetworkMenu();
+    closeExtMenu();
     if (state.quickMenuOpen) {
       closeQuickMenu();
       return;
@@ -518,6 +545,8 @@
     closeQuickMenu();
     closeBlockerPanel();
     closeNetworkMenu();
+    closeExtMenu();
+    closeBmFolderPopover();
   });
 
   $('nm-copy-ip').onclick = () => {
@@ -1062,15 +1091,17 @@
   $('bm-form-save').onclick = () => {
     const title = $('bm-form-title').value.trim();
     let url = $('bm-form-url').value.trim();
+    const folder = ($('bm-form-folder') ? $('bm-form-folder').value : '').trim() || 'General';
     const profile_id = $('bm-form-profile').value || state.active_profile_id;
     if (!url) {
       showToast('URL bookmark wajib diisi');
       return;
     }
     if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
-    send({ cmd: 'toggle_bookmark', title: title || url, url, profile_id });
+    send({ cmd: 'toggle_bookmark', title: title || url, url, profile_id, folder });
     $('bm-form-title').value = '';
     $('bm-form-url').value = '';
+    if ($('bm-form-folder')) $('bm-form-folder').value = '';
     $('add-bm-form').classList.add('hidden');
     showToast('Bookmark disimpan!');
   };
@@ -1121,8 +1152,8 @@
       if ($('set-floating-opacity-val')) $('set-floating-opacity-val').textContent = `${v}%`;
     };
   }
-  ['set-theme', 'set-tab-layout', 'set-sidebar-floating', 'set-profile-rail-autohide', 'set-floating-opacity', 'set-bookmarks-bar', 'set-homepage', 'set-default-zoom', 'set-region', 'set-vpn-adapter', 'set-proxy', 'set-search-engine', 'set-adblock', 'set-dnt', 'set-save-pw', 'set-clear-history-exit', 'set-restore', 'set-autosleep', 'set-max-tabs', 'set-max-profiles', 'set-sleep-other-profiles'].forEach((id) => {
-    $(id).onchange = pushSettingsUpdate;
+  ['set-theme', 'set-tab-layout', 'set-sidebar-floating', 'set-profile-rail-autohide', 'set-floating-opacity', 'set-bookmarks-bar', 'set-floating-video-grab', 'set-homepage', 'set-default-zoom', 'set-region', 'set-vpn-adapter', 'set-proxy', 'set-search-engine', 'set-adblock', 'set-dnt', 'set-save-pw', 'set-clear-history-exit', 'set-restore', 'set-autosleep', 'set-max-tabs', 'set-max-profiles', 'set-sleep-other-profiles'].forEach((id) => {
+    if ($(id)) $(id).onchange = pushSettingsUpdate;
   });
   document.querySelectorAll('[data-set-tab]').forEach((btn) => {
     btn.onclick = () => {
@@ -1328,6 +1359,11 @@
       const nm = $('network-menu-popover');
       if (nm && !nm.classList.contains('hidden')) {
         closeNetworkMenu();
+        return;
+      }
+      const em = $('ext-menu-popover');
+      if (em && !em.classList.contains('hidden')) {
+        closeExtMenu();
         return;
       }
       if (state.overlay) {
