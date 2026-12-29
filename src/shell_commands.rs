@@ -253,7 +253,7 @@ impl BrowserApp {
                             title: "Google".to_string(),
                             custom_title: None,
                             url: "https://www.google.com".to_string(),
-                            icon: "ðŸ”".to_string(),
+                            icon: "🔍".to_string(),
                             session_id: format!("app_{}", Uuid::new_v4().simple()),
                         },
                         PinnedApp {
@@ -261,7 +261,7 @@ impl BrowserApp {
                             title: "Gmail".to_string(),
                             custom_title: None,
                             url: "https://mail.google.com".to_string(),
-                            icon: "âœ‰ï¸".to_string(),
+                            icon: "✉️".to_string(),
                             session_id: format!("app_{}", Uuid::new_v4().simple()),
                         },
                     ],
@@ -595,7 +595,7 @@ impl BrowserApp {
                             self.push_state(shell_wv);
                             self.push_event(
                                 shell_wv,
-                                json!({ "type": "toast", "message": "ðŸš« Domain tab diblokir & ditutup!" }),
+                                json!({ "type": "toast", "message": "🚫 Domain tab diblokir & ditutup!" }),
                             );
                         }
                     }
@@ -607,7 +607,7 @@ impl BrowserApp {
                             self.push_state(shell_wv);
                             self.push_event(
                                 shell_wv,
-                                json!({ "type": "toast", "message": "ðŸš« Halaman tab diblokir & ditutup!" }),
+                                json!({ "type": "toast", "message": "🚫 Halaman tab diblokir & ditutup!" }),
                             );
                         }
                     }
@@ -651,7 +651,7 @@ impl BrowserApp {
                 self.push_tabs_state(shell_wv);
                 self.push_ram_stats(proxy, true);
                 let msg = if count > 0 {
-                    format!("{count} tab latar belakang ditidurkan â€” RAM dibebaskan")
+                    format!("{count} tab latar belakang ditidurkan — RAM dibebaskan")
                 } else {
                     "Tidak ada tab latar belakang aktif yang perlu ditidurkan".to_string()
                 };

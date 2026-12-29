@@ -163,7 +163,7 @@ impl BrowserApp {
                 self.close_tab(window, proxy, tab_id);
                 self.push_event(
                     shell_wv,
-                    json!({ "type": "toast", "message": format!("ðŸš« Tab ditutup oleh Blocker ({reason})") }),
+                    json!({ "type": "toast", "message": format!("🚫 Tab ditutup oleh Blocker ({reason})") }),
                 );
                 true
             }
@@ -187,7 +187,7 @@ impl BrowserApp {
             self.push_state(shell_wv);
             self.push_event(
                 shell_wv,
-                json!({ "type": "toast", "message": format!("ðŸš« Tab ditutup oleh Blocker ({reason})") }),
+                json!({ "type": "toast", "message": format!("🚫 Tab ditutup oleh Blocker ({reason})") }),
             );
             return true;
         }
@@ -226,7 +226,7 @@ impl BrowserApp {
         if closed > 0 {
             self.push_event(
                 shell_wv,
-                json!({ "type": "toast", "message": format!("ðŸš« {closed} tab cocok aturan blokir ditutup otomatis") }),
+                json!({ "type": "toast", "message": format!("🚫 {closed} tab cocok aturan blokir ditutup otomatis") }),
             );
         }
         closed

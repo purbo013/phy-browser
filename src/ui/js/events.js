@@ -7,7 +7,7 @@
   $('btn-add-profile').onclick = () => {
     state.editingProfileId = null;
     state.clearingProfilePin = false;
-    state.selectedEmoji = 'ðŸš€';
+    state.selectedEmoji = '🚀';
     state.selectedColor = COLORS[state.profiles.length % COLORS.length];
     $('pm-name').value = '';
     $('pm-emails').value = '';
@@ -113,7 +113,7 @@
     $('spm-pin-error').classList.add('hidden');
     $('spm-pin-error').textContent = '';
     $('spm-pin-input').value = '';
-    $('spm-confirm-btn').textContent = locked ? 'ðŸ”“ Buka Profil' : 'Ya, Pindah Profil';
+    $('spm-confirm-btn').textContent = locked ? '🔓 Buka Profil' : 'Ya, Pindah Profil';
 
     openOverlay('switch-profile-modal');
     if (locked) {
@@ -699,7 +699,7 @@
   };
   function sendBrowserFileToPeer(file, peer) {
     if (file.size > 35 * 1024 * 1024) {
-      showToast('Untuk file > 35 MB, gunakan tombol "ðŸ“Ž Kirim Video / Gambar / File" agar streaming langsung dari disk');
+      showToast('Untuk file > 35 MB, gunakan tombol "📎 Kirim Video / Gambar / File" agar streaming langsung dari disk');
       return;
     }
     const reader = new FileReader();

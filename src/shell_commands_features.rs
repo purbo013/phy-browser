@@ -135,7 +135,7 @@ impl BrowserApp {
                         shell_wv,
                         json!({
                             "type": "toast",
-                            "message": format!("âš ï¸ Link sudah ada di Favorite Book: \"{dup_title}\"")
+                            "message": format!("⚠️ Link sudah ada di Favorite Book: \"{dup_title}\"")
                         }),
                     );
                     return;
@@ -379,19 +379,19 @@ impl BrowserApp {
                             if std::fs::write(&path, bytes).is_ok() {
                                 self.push_event(
                                     shell_wv,
-                                    json!({ "type": "toast", "message": "âœ… Backup berhasil diekspor!" }),
+                                    json!({ "type": "toast", "message": "✅ Backup berhasil diekspor!" }),
                                 );
                             } else {
                                 self.push_event(
                                     shell_wv,
-                                    json!({ "type": "toast", "message": "âš ï¸ Gagal menulis file backup" }),
+                                    json!({ "type": "toast", "message": "⚠️ Gagal menulis file backup" }),
                                 );
                             }
                         }
                         Err(_) => {
                             self.push_event(
                                 shell_wv,
-                                json!({ "type": "toast", "message": "âš ï¸ Gagal membuat data backup" }),
+                                json!({ "type": "toast", "message": "⚠️ Gagal membuat data backup" }),
                             );
                         }
                     }
@@ -444,12 +444,12 @@ impl BrowserApp {
                                 self.push_history_state(shell_wv);
                                 self.push_event(
                                     shell_wv,
-                                    json!({ "type": "toast", "message": "âœ… Backup berhasil dipulihkan!" }),
+                                    json!({ "type": "toast", "message": "✅ Backup berhasil dipulihkan!" }),
                                 );
                             } else {
                                 self.push_event(
                                     shell_wv,
-                                    json!({ "type": "toast", "message": "âš ï¸ Format file backup tidak valid" }),
+                                    json!({ "type": "toast", "message": "⚠️ Format file backup tidak valid" }),
                                 );
                             }
                         }
@@ -529,7 +529,7 @@ impl BrowserApp {
                         self.push_bookmarks_state(shell_wv);
                         self.push_event(
                             shell_wv,
-                            json!({ "type": "toast", "message": format!("âœ… {added} bookmark berhasil diimpor!") }),
+                            json!({ "type": "toast", "message": format!("✅ {added} bookmark berhasil diimpor!") }),
                         );
                     }
                 }
@@ -725,7 +725,7 @@ impl BrowserApp {
                     if cur.is_empty() || hash_vault_passcode(cur) != *expected {
                         self.push_event(
                             shell_wv,
-                            json!({ "type": "toast", "message": "âŒ Passcode lama salah!" }),
+                            json!({ "type": "toast", "message": "❌ Passcode lama salah!" }),
                         );
                         return;
                     }
@@ -743,7 +743,7 @@ impl BrowserApp {
                     if !is_valid_vault_passcode(clean) {
                         self.push_event(
                             shell_wv,
-                            json!({ "type": "toast", "message": "Passcode Vault harus 4â€“7 digit angka" }),
+                            json!({ "type": "toast", "message": "Passcode Vault harus 4–7 digit angka" }),
                         );
                         return;
                     }
@@ -1124,7 +1124,7 @@ impl BrowserApp {
                         self.push_state(shell_wv);
                         self.push_event(
                             shell_wv,
-                            json!({ "type": "toast", "message": "ðŸš« Halaman diblokir & tab ditutup!" }),
+                            json!({ "type": "toast", "message": "🚫 Halaman diblokir & tab ditutup!" }),
                         );
                     }
                 }

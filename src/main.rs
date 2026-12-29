@@ -278,7 +278,7 @@ fn main() -> wry::Result<()> {
     let proxy = event_loop.create_proxy();
 
     let mut win_builder = WindowBuilder::new()
-        .with_title("PhyBrowser â€” Multi-Account Rust Browser")
+        .with_title("PhyBrowser — Multi-Account Rust Browser")
         .with_inner_size(LogicalSize::new(1340.0, 840.0))
         .with_min_inner_size(LogicalSize::new(780.0, 520.0));
     if let Some(icon) = load_window_icon() {
@@ -468,7 +468,7 @@ fn main() -> wry::Result<()> {
                         adblock::record_blocked();
                         app.push_event(
                             &shell_wv,
-                            json!({ "type": "toast", "message": "ðŸ›¡ï¸ Pop-up iklan diblokir" }),
+                            json!({ "type": "toast", "message": "🛡️ Pop-up iklan diblokir" }),
                         );
                         return;
                     }
@@ -493,9 +493,9 @@ fn main() -> wry::Result<()> {
                         app.push_lan_state(&shell_wv, is_incoming);
                         let msg = if is_incoming {
                             if item.kind == "note" {
-                                format!("ðŸ“ Note baru dari {}", item.peer_name)
+                                format!("📝 Note baru dari {}", item.peer_name)
                             } else {
-                                format!("ðŸ“¥ File '{}' diterima dari {}", item.filename, item.peer_name)
+                                format!("📥 File '{}' diterima dari {}", item.filename, item.peer_name)
                             }
                         } else if item.kind == "note" {
                             format!("Note terkirim ke {}", item.peer_name)
@@ -670,7 +670,7 @@ fn main() -> wry::Result<()> {
                                 app.push_state(&shell_wv);
                                 app.push_event(
                                     &shell_wv,
-                                    json!({ "type": "toast", "message": "ðŸš« Halaman diblokir & tab ditutup!" }),
+                                    json!({ "type": "toast", "message": "🚫 Halaman diblokir & tab ditutup!" }),
                                 );
                             }
                         }
@@ -682,7 +682,7 @@ fn main() -> wry::Result<()> {
                                 app.push_state(&shell_wv);
                                 app.push_event(
                                     &shell_wv,
-                                    json!({ "type": "toast", "message": "ðŸš« Domain diblokir & tab ditutup!" }),
+                                    json!({ "type": "toast", "message": "🚫 Domain diblokir & tab ditutup!" }),
                                 );
                             }
                         }
@@ -701,7 +701,7 @@ fn main() -> wry::Result<()> {
                                 app.push_state(&shell_wv);
                                 app.push_event(
                                     &shell_wv,
-                                    json!({ "type": "toast", "message": format!("ðŸ–¼ï¸ Frame diblokir: {dom}") }),
+                                    json!({ "type": "toast", "message": format!("🖼️ Frame diblokir: {dom}") }),
                                 );
                             }
                         }
@@ -712,7 +712,7 @@ fn main() -> wry::Result<()> {
                                 app.push_state(&shell_wv);
                                 app.push_event(
                                     &shell_wv,
-                                    json!({ "type": "toast", "message": "ðŸ”— URL link ditambahkan ke daftar blokir" }),
+                                    json!({ "type": "toast", "message": "🔗 URL link ditambahkan ke daftar blokir" }),
                                 );
                             }
                         }
@@ -722,7 +722,7 @@ fn main() -> wry::Result<()> {
                             app.push_state(&shell_wv);
                             app.push_event(
                                 &shell_wv,
-                                json!({ "type": "toast", "message": format!("ðŸ”¤ Kata kunci diblokir: {}", value.trim()) }),
+                                json!({ "type": "toast", "message": format!("🔤 Kata kunci diblokir: {}", value.trim()) }),
                             );
                         }
                         _ => {}
@@ -913,7 +913,7 @@ fn main() -> wry::Result<()> {
                                 }
                                 "copy_text" => {
                                     set_clipboard_text(&value);
-                                    app.push_event(&shell_wv, json!({ "type": "toast", "message": "ðŸ“‹ Disalin ke clipboard" }));
+                                    app.push_event(&shell_wv, json!({ "type": "toast", "message": "📋 Disalin ke clipboard" }));
                                 }
                                 "paste" => {
                                     if let Some(wv) = app.tab_webviews.get(&tab_id) {
@@ -970,7 +970,7 @@ fn main() -> wry::Result<()> {
                                         if let Some(wv) = app.tab_webviews.get(&tab_id) {
                                             let js = build_autofill_script(&e.username, &e.password);
                                             let _ = wv.evaluate_script(&js);
-                                            app.push_event(&shell_wv, json!({ "type": "toast", "message": format!("ðŸ”‘ Autofill: {}", e.username) }));
+                                            app.push_event(&shell_wv, json!({ "type": "toast", "message": format!("🔑 Autofill: {}", e.username) }));
                                         }
                                     }
                                 }
@@ -985,7 +985,7 @@ fn main() -> wry::Result<()> {
                                         app.blocker.sanitize_pending();
                                         app.blocker.save(app.storage.base_dir());
                                         app.push_state(&shell_wv);
-                                        app.push_event(&shell_wv, json!({ "type": "toast", "message": "âœ… Domain diizinkan (Whitelist)" }));
+                                        app.push_event(&shell_wv, json!({ "type": "toast", "message": "✅ Domain diizinkan (Whitelist)" }));
                                     }
                                 }
                                 other => {
@@ -1032,9 +1032,9 @@ fn main() -> wry::Result<()> {
                         let applied = apply_cookies_to_webview(panel_wv, &cookies);
                         let _ = panel_wv.load_url(&url);
                         let msg = if applied > 0 {
-                            format!("âœ… Dipindahkan ke Web Global ({applied} cookie login dibawa)")
+                            format!("✅ Dipindahkan ke Web Global ({applied} cookie login dibawa)")
                         } else {
-                            "âœ… Dipindahkan ke Web Global".to_string()
+                            "✅ Dipindahkan ke Web Global".to_string()
                         };
                         app.push_event(&shell_wv, json!({ "type": "toast", "message": msg }));
                     }

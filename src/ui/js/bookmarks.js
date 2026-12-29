@@ -8,7 +8,7 @@
     if (!bms.length) {
       const empty = document.createElement('span');
       empty.className = 'bm-bar-empty';
-      empty.textContent = 'Klik â˜† atau seret ðŸ”’ dari address bar ke sini untuk tambah bookmark';
+      empty.textContent = 'Klik ☆ atau seret 🔒 dari address bar ke sini untuk tambah bookmark';
       list.appendChild(empty);
       return;
     }
@@ -29,7 +29,7 @@
       const fBtn = document.createElement('button');
       fBtn.className = 'bm-chip bm-folder-chip';
       fBtn.title = `Folder "${fname}" (${folderBms.length} bookmark)`;
-      fBtn.innerHTML = `<span>ðŸ“</span><span class="bm-chip-title">${escapeHtml(fname)}</span><span style="opacity:.65;font-size:10px;">â–¾</span>`;
+      fBtn.innerHTML = `<span>📁</span><span class="bm-chip-title">${escapeHtml(fname)}</span><span style="opacity:.65;font-size:10px;">▾</span>`;
       fBtn.onclick = (e) => {
         e.stopPropagation();
         openBmFolderPopover(fBtn, fname, folderBms);
@@ -42,7 +42,7 @@
       chip.className = 'bm-chip';
       chip.draggable = true;
       chip.dataset.bmId = bm.id;
-      chip.title = `${bm.title}\n${bm.url}\n(Klik untuk buka di tab baru â€¢ Seret untuk geser â€¢ Klik kanan untuk Edit / Hapus)`;
+      chip.title = `${bm.title}\n${bm.url}\n(Klik untuk buka di tab baru • Seret untuk geser • Klik kanan untuk Edit / Hapus)`;
       const favSrc = getBookmarkFavicon(bm);
       chip.innerHTML = `<img class="bm-favicon" src="${escapeHtml(favSrc)}" draggable="false" onerror="this.onerror=null;this.src='${APP_ICON_URI}'" /><span class="bm-chip-title">${escapeHtml(bm.title)}</span>`;
       chip.onclick = () => {
@@ -141,7 +141,7 @@
     if (isSame) return;
 
     pop.dataset.folder = folderName;
-    pop.innerHTML = `<div class="bm-folder-popover-head"><span>ðŸ“ ${escapeHtml(folderName)}</span><span>${folderBms.length}</span></div>`;
+    pop.innerHTML = `<div class="bm-folder-popover-head"><span>📁 ${escapeHtml(folderName)}</span><span>${folderBms.length}</span></div>`;
     for (const bm of folderBms) {
       const row = document.createElement('button');
       row.className = 'ctx-item';
@@ -244,9 +244,9 @@
         };
         folderBar.appendChild(chip);
       };
-      mkChip('ðŸ“ Semua Folder', 'all', profileScoped.length);
+      mkChip('📁 Semua Folder', 'all', profileScoped.length);
       for (const [fname, cnt] of sortedFolders) {
-        mkChip(`ðŸ“ ${fname}`, fname, cnt);
+        mkChip(`📁 ${fname}`, fname, cnt);
       }
     }
 
@@ -280,7 +280,7 @@
     const pager = $('bm-pagination');
     list.className = 'notes-container ' + (state.bmView === 'list' ? 'notes-list' : 'notes-grid');
     if (!items.length) {
-      list.innerHTML = '<div class="empty-state">Belum ada bookmark. Klik ikon â˜† di address bar atau klik "+ Tambah Bookmark".</div>';
+      list.innerHTML = '<div class="empty-state">Belum ada bookmark. Klik ikon ☆ di address bar atau klik "+ Tambah Bookmark".</div>';
       if (pager) pager.classList.add('hidden');
       return;
     }
@@ -293,7 +293,7 @@
 
     if (pager) {
       pager.classList.remove('hidden');
-      $('bm-page-info').textContent = `Halaman ${state.bmPage} / ${totalPages} â€¢ ${items.length} bookmark`;
+      $('bm-page-info').textContent = `Halaman ${state.bmPage} / ${totalPages} • ${items.length} bookmark`;
       $('bm-prev').disabled = state.bmPage <= 1;
       $('bm-next').disabled = state.bmPage >= totalPages;
     }
@@ -311,7 +311,7 @@
       const profHtml = prof
         ? `<span class="hist-prof-badge" data-bm-prof="${escapeHtml(prof.id)}" title="Filter profil ${escapeHtml(prof.name)}">${getProfileIconHtml(prof)} ${escapeHtml(prof.name)}</span>`
         : '';
-      const folderHtml = `<span class="item-tag hist-dom-badge${currentFolder === bmFolder ? ' active' : ''}" data-bm-folder="${escapeHtml(bmFolder)}" title="Filter folder ${escapeHtml(bmFolder)}">ðŸ“ ${escapeHtml(bmFolder)}</span>`;
+      const folderHtml = `<span class="item-tag hist-dom-badge${currentFolder === bmFolder ? ' active' : ''}" data-bm-folder="${escapeHtml(bmFolder)}" title="Filter folder ${escapeHtml(bmFolder)}">📁 ${escapeHtml(bmFolder)}</span>`;
       const thumbHtml = bm.thumbnail
         ? `<img class="favbook-thumb-img" src="${escapeHtml(bm.thumbnail)}" draggable="false" loading="lazy" />`
         : `<div class="favbook-thumb-placeholder">
@@ -319,11 +319,11 @@
             <span>${escapeHtml(dom || 'Bookmark')}</span>
           </div>`;
       card.innerHTML = `
-        <div class="favbook-thumb-box" title="Klik untuk buka bookmark â€¢ Seret untuk urutkan">
+        <div class="favbook-thumb-box" title="Klik untuk buka bookmark • Seret untuk urutkan">
           ${thumbHtml}
           <div class="favbook-thumb-overlay">
-            <button class="btn-ghost-sm act-edit" title="Edit">âœï¸</button>
-            <button class="btn-danger-sm act-del" title="Hapus">âœ•</button>
+            <button class="btn-ghost-sm act-edit" title="Edit">✏️</button>
+            <button class="btn-danger-sm act-del" title="Hapus">✕</button>
           </div>
         </div>
         <div class="favbook-card-body">
@@ -340,8 +340,8 @@
           <div class="note-card-foot">
             <span class="note-card-meta">${escapeHtml(dom || 'link')}</span>
             <div class="note-card-actions">
-              <button class="btn-ghost-sm act-copy-url" style="padding:3px 8px;font-size:11px;">ðŸ“‹ Salin</button>
-              <button class="btn-primary-sm act-open" style="padding:3px 10px;font-size:11px;">â†—ï¸ Buka</button>
+              <button class="btn-ghost-sm act-copy-url" style="padding:3px 8px;font-size:11px;">📋 Salin</button>
+              <button class="btn-primary-sm act-open" style="padding:3px 10px;font-size:11px;">↗️ Buka</button>
             </div>
           </div>
         </div>
@@ -475,7 +475,7 @@
     const text = ($('note-form-content').value || '');
     const chars = text.length;
     const words = text.trim() ? text.trim().split(/\s+/).length : 0;
-    meta.textContent = `${words} kata â€¢ ${chars} karakter`;
+    meta.textContent = `${words} kata • ${chars} karakter`;
   }
 
   function populateNoteProfileSelect(selectedProfileId) {
@@ -484,12 +484,12 @@
     sel.innerHTML = '';
     const optNone = document.createElement('option');
     optNone.value = '';
-    optNone.textContent = 'ðŸŒ Semua / Tanpa Profil';
+    optNone.textContent = '🌐 Semua / Tanpa Profil';
     sel.appendChild(optNone);
     for (const p of (state.profiles || [])) {
       const opt = document.createElement('option');
       opt.value = p.id;
-      opt.textContent = `${p.icon || 'ðŸ‘¤'} ${p.name}`;
+      opt.textContent = `${p.icon || '👤'} ${p.name}`;
       sel.appendChild(opt);
     }
     sel.value = selectedProfileId || '';

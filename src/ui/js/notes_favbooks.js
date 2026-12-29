@@ -4,7 +4,7 @@
     const pinnedCount = allNotes.filter((n) => n.pinned).length;
     const statsEl = $('notes-stats');
     if (statsEl) {
-      statsEl.textContent = `${allNotes.length} catatan${pinnedCount ? ` â€¢ ${pinnedCount} pin` : ''}`;
+      statsEl.textContent = `${allNotes.length} catatan${pinnedCount ? ` • ${pinnedCount} pin` : ''}`;
     }
 
     if (typeof renderProfileFilterMenu === 'function') {
@@ -113,20 +113,20 @@
       card.innerHTML = `
         <div class="note-card-head">
           <div class="note-card-title">
-            ${n.pinned ? '<span title="Disematkan">ðŸ“Œ</span>' : ''}
+            ${n.pinned ? '<span title="Disematkan">📌</span>' : ''}
             <span>${escapeHtml(n.title || 'Catatan Tanpa Judul')}</span>
           </div>
           <div class="note-card-actions">
-            <button class="btn-ghost-sm act-copy" title="Salin Isi Catatan">ðŸ“‹</button>
-            <button class="btn-ghost-sm act-pin" title="${n.pinned ? 'Lepas Pin' : 'Pin di Atas'}">${n.pinned ? 'ðŸ“Œ' : 'ðŸ“'}</button>
-            <button class="btn-ghost-sm act-edit" title="Edit Catatan">âœï¸</button>
-            <button class="btn-danger-sm act-del" title="Hapus Catatan">âœ•</button>
+            <button class="btn-ghost-sm act-copy" title="Salin Isi Catatan">📋</button>
+            <button class="btn-ghost-sm act-pin" title="${n.pinned ? 'Lepas Pin' : 'Pin di Atas'}">${n.pinned ? '📌' : '📍'}</button>
+            <button class="btn-ghost-sm act-edit" title="Edit Catatan">✏️</button>
+            <button class="btn-danger-sm act-del" title="Hapus Catatan">✕</button>
           </div>
         </div>
         ${(profHtml || tagsHtml) ? `<div class="note-card-tags">${profHtml}${tagsHtml}</div>` : ''}
         <div class="note-card-body clamped" title="Klik untuk perluas / ringkas">${escapeHtml(content)}</div>
         <div class="note-card-foot">
-          <span class="note-card-meta">${escapeHtml(dateStr)}${words ? ` â€¢ ${words} kata` : ''}</span>
+          <span class="note-card-meta">${escapeHtml(dateStr)}${words ? ` • ${words} kata` : ''}</span>
           <span class="note-card-meta">${content.length} kar</span>
         </div>
       `;
@@ -159,7 +159,7 @@
       card.querySelector('.act-edit').onclick = () => {
         state.editingNoteId = n.id;
         state.selectedNoteColor = n.color || '';
-        $('note-modal-title').textContent = 'âœï¸ Edit Catatan';
+        $('note-modal-title').textContent = '✏️ Edit Catatan';
         $('note-form-title').value = n.title || '';
         $('note-form-tags').value = (n.tags || []).join(', ');
         $('note-form-content').value = content;
@@ -231,12 +231,12 @@
     sel.innerHTML = '';
     const optNone = document.createElement('option');
     optNone.value = '';
-    optNone.textContent = 'ðŸŒ Tanpa Profil';
+    optNone.textContent = '🌐 Tanpa Profil';
     sel.appendChild(optNone);
     for (const p of (state.profiles || [])) {
       const opt = document.createElement('option');
       opt.value = p.id;
-      opt.textContent = `${p.icon || 'ðŸ‘¤'} ${p.name}`;
+      opt.textContent = `${p.icon || '👤'} ${p.name}`;
       sel.appendChild(opt);
     }
     sel.value = selectedProfileId || '';
@@ -250,7 +250,7 @@
       ? (item.profile_id || '')
       : ((prefill && prefill.profile_id) || state.active_profile_id || '');
     populateFavBookProfileSelect(targetProfileId);
-    $('favbook-modal-title').textContent = item ? 'âœï¸ Edit Favorite Book' : 'ðŸ“š Simpan ke Favorite Book';
+    $('favbook-modal-title').textContent = item ? '✏️ Edit Favorite Book' : '📚 Simpan ke Favorite Book';
     $('favbook-form-title').value = item ? (item.title || '') : ((prefill && prefill.title) || '');
     $('favbook-form-url').value = item ? (item.url || '') : ((prefill && prefill.url) || '');
     $('favbook-form-artist').value = item ? (item.artist || '') : '';
@@ -270,7 +270,7 @@
     const currentDomain = state.favBookDomainFilter || 'all';
     const pinnedCount = all.filter((f) => f.pinned).length;
     if ($('favbooks-stats')) {
-      $('favbooks-stats').textContent = `${all.length} item${pinnedCount ? ` â€¢ ${pinnedCount} pin` : ''}`;
+      $('favbooks-stats').textContent = `${all.length} item${pinnedCount ? ` • ${pinnedCount} pin` : ''}`;
     }
 
     if (typeof renderProfileFilterMenu === 'function') {
@@ -322,7 +322,7 @@
           renderFavoriteBooks();
         });
         for (const [artist, cnt] of artistCounts.entries()) {
-          mkChip(`ðŸŽ¨ ${artist} (${cnt})`, state.favBookArtistFilter === artist, () => {
+          mkChip(`🎨 ${artist} (${cnt})`, state.favBookArtistFilter === artist, () => {
             state.favBookArtistFilter = state.favBookArtistFilter === artist ? 'all' : artist;
             state.favBookPage = 1;
             renderFavoriteBooks();
@@ -386,7 +386,7 @@
 
     if (pager) {
       pager.classList.remove('hidden');
-      $('favbooks-page-info').textContent = `Halaman ${state.favBookPage} / ${totalPages} â€¢ ${filtered.length} item`;
+      $('favbooks-page-info').textContent = `Halaman ${state.favBookPage} / ${totalPages} • ${filtered.length} item`;
       $('favbooks-prev').disabled = state.favBookPage <= 1;
       $('favbooks-next').disabled = state.favBookPage >= totalPages;
     }
@@ -397,9 +397,9 @@
       card.className = 'note-card favbook-card' + (f.pinned ? ' pinned' : '');
       const favSrc = f.favicon || getBookmarkFavicon({ url: f.url });
       const dom = (extractDomain(f.url) || '').replace(/^www\./i, '').toLowerCase();
-      const domHtml = dom ? `<span class="item-tag hist-dom-badge${currentDomain === dom ? ' active' : ''}" data-fb-dom="${escapeHtml(dom)}" title="Filter domain ${escapeHtml(dom)}">ðŸŒ ${escapeHtml(dom)}</span>` : '';
+      const domHtml = dom ? `<span class="item-tag hist-dom-badge${currentDomain === dom ? ' active' : ''}" data-fb-dom="${escapeHtml(dom)}" title="Filter domain ${escapeHtml(dom)}">🌐 ${escapeHtml(dom)}</span>` : '';
       const tagsHtml = (f.tags || []).map((t) => `<span class="note-tag-pill" data-fb-tag="${escapeHtml(t)}">#${escapeHtml(t)}</span>`).join('');
-      const artistHtml = f.artist ? `<span class="favbook-artist-pill" data-fb-artist="${escapeHtml(f.artist)}">ðŸŽ¨ ${escapeHtml(f.artist)}</span>` : '';
+      const artistHtml = f.artist ? `<span class="favbook-artist-pill" data-fb-artist="${escapeHtml(f.artist)}">🎨 ${escapeHtml(f.artist)}</span>` : '';
       let timeStr = '';
       try {
         timeStr = new Date(f.updated_at).toLocaleString('id-ID', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
@@ -418,9 +418,9 @@
         <div class="favbook-thumb-box" title="Klik untuk buka konten">
           ${thumbHtml}
           <div class="favbook-thumb-overlay">
-            <button class="btn-ghost-sm act-pin" title="${f.pinned ? 'Lepas Pin' : 'Sematkan'}">${f.pinned ? 'ðŸ“Œ' : 'ðŸ“'}</button>
-            <button class="btn-ghost-sm act-edit" title="Edit">âœï¸</button>
-            <button class="btn-danger-sm act-del" title="Hapus">âœ•</button>
+            <button class="btn-ghost-sm act-pin" title="${f.pinned ? 'Lepas Pin' : 'Sematkan'}">${f.pinned ? '📌' : '📍'}</button>
+            <button class="btn-ghost-sm act-edit" title="Edit">✏️</button>
+            <button class="btn-danger-sm act-del" title="Hapus">✕</button>
           </div>
         </div>
         <div class="favbook-card-body">
@@ -438,8 +438,8 @@
           <div class="note-card-foot">
             <span class="note-card-meta">${timeStr || escapeHtml(dom || 'link')}</span>
             <div class="note-card-actions">
-              <button class="btn-ghost-sm act-copy-url" style="padding:3px 8px;font-size:11px;">ðŸ“‹ Salin</button>
-              <button class="btn-primary-sm act-open" style="padding:3px 10px;font-size:11px;" title="Buka di Tab Baru">â†—ï¸ Buka</button>
+              <button class="btn-ghost-sm act-copy-url" style="padding:3px 8px;font-size:11px;">📋 Salin</button>
+              <button class="btn-primary-sm act-open" style="padding:3px 10px;font-size:11px;" title="Buka di Tab Baru">↗️ Buka</button>
             </div>
           </div>
         </div>
@@ -526,7 +526,7 @@
         domCounts.set(d, (domCounts.get(d) || 0) + 1);
       }
       const sortedDomains = [...domCounts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-      domMenu.innerHTML = '<div class="hist-domain-head">ðŸŒ Filter Domain</div>';
+      domMenu.innerHTML = '<div class="hist-domain-head">🌐 Filter Domain</div>';
       const mkDomBtn = (domKey, label, count) => {
         const btn = document.createElement('button');
         btn.className = 'settings-nav-btn' + (currentDomain === domKey ? ' active' : '');
@@ -569,7 +569,7 @@
 
     if (pager) {
       pager.classList.remove('hidden');
-      $('hist-page-info').textContent = `Halaman ${state.histPage} / ${totalPages} â€¢ ${filtered.length} riwayat`;
+      $('hist-page-info').textContent = `Halaman ${state.histPage} / ${totalPages} • ${filtered.length} riwayat`;
       $('hist-prev').disabled = state.histPage <= 1;
       $('hist-next').disabled = state.histPage >= totalPages;
     }
@@ -587,15 +587,15 @@
       card.innerHTML = `
         <div class="item-main">
           <div class="item-title">
-            <span>ðŸŒ ${escapeHtml(h.title || h.url)}</span>
+            <span>🌐 ${escapeHtml(h.title || h.url)}</span>
             ${prof ? `<span class="item-tag">${getProfileIconHtml(prof)} ${escapeHtml(prof.name)}</span>` : ''}
             ${dom ? `<span class="item-tag hist-dom-badge${currentDomain === dom ? ' active' : ''}" title="Filter domain ${escapeHtml(dom)}">${escapeHtml(dom)}</span>` : ''}
           </div>
-          <div class="item-sub">${escapeHtml(h.url)}${timeStr ? ` â€¢ ${timeStr}` : ''}${h.visit_count > 1 ? ` (${h.visit_count}x)` : ''}</div>
+          <div class="item-sub">${escapeHtml(h.url)}${timeStr ? ` • ${timeStr}` : ''}${h.visit_count > 1 ? ` (${h.visit_count}x)` : ''}</div>
         </div>
         <div class="item-actions">
           <button class="btn-ghost-sm act-open">Buka</button>
-          <button class="btn-danger-sm act-del">âœ•</button>
+          <button class="btn-danger-sm act-del">✕</button>
         </div>
       `;
       const domBadge = card.querySelector('.hist-dom-badge');
@@ -644,7 +644,7 @@
     $('set-max-profiles').value = state.settings.max_active_profiles ?? 2;
     $('set-sleep-other-profiles').checked = state.settings.sleep_other_profiles_on_switch !== false;
     const hasVaultPass = !!state.settings.vault_passcode_hash;
-    $('set-vault-status-badge').textContent = hasVaultPass ? 'ðŸ”’ Passcode Aktif' : 'Tanpa Passcode';
+    $('set-vault-status-badge').textContent = hasVaultPass ? '🔒 Passcode Aktif' : 'Tanpa Passcode';
     $('set-vault-cur-pass').classList.toggle('hidden', !hasVaultPass);
     $('btn-clear-vault-pass').classList.toggle('hidden', !hasVaultPass);
     $('btn-save-vault-pass').textContent = hasVaultPass ? 'Ubah Passcode' : 'Simpan Passcode';
@@ -690,7 +690,7 @@
     $('pm-pin-badge').classList.toggle('hidden', !hasPin);
     $('pm-clear-pin').classList.toggle('hidden', !hasPin);
     $('pm-pin').placeholder = hasPin
-      ? 'PIN aktif â€” isi 4 angka untuk ganti'
+      ? 'PIN aktif — isi 4 angka untuk ganti'
       : '4 angka (kosongkan jika tanpa PIN)';
 
     const emojiWrap = $('pm-emojis');
@@ -701,7 +701,7 @@
     const noIconBtn = document.createElement('button');
     noIconBtn.className = 'emoji-opt no-icon' + (state.selectedEmoji === '' ? ' selected' : '');
     noIconBtn.id = 'pm-no-icon-btn';
-    noIconBtn.title = 'Tanpa ikon â€” otomatis ambil 2 huruf depan (contoh: Asuna â†’ As)';
+    noIconBtn.title = 'Tanpa ikon — otomatis ambil 2 huruf depan (contoh: Asuna → As)';
     noIconBtn.innerHTML = `<span id="pm-no-icon-letter" class="mono-badge"><span class="mono-first">${escapeHtml(pFirst)}</span>${pSecond ? `<span class="mono-second">${escapeHtml(pSecond)}</span>` : ''}</span><span>Tanpa Ikon</span>`;
     noIconBtn.onclick = () => { state.selectedEmoji = ''; renderProfileModal(); };
     emojiWrap.appendChild(noIconBtn);
@@ -730,11 +730,11 @@
     const res = $('cmd-results');
     const actions = [];
 
-    actions.push({ icon: 'âž•', title: 'New Tab (Profil Aktif)', sub: 'Ctrl+T', run: () => { closeOverlay(); send({ cmd: 'new_tab', isolated: false }); } });
-    actions.push({ icon: 'â­', title: 'Tampilkan / Sembunyikan Bookmark Bar', sub: 'Ctrl+Shift+B', run: () => { closeOverlay(); toggleBookmarksBar(); } });
-    actions.push({ icon: 'ðŸ”‘', title: 'Buka Password Vault', sub: `${state.passwords.length} tersimpan`, run: () => openOverlay('vault') });
-    actions.push({ icon: 'ðŸ’¤', title: 'Tidurkan Semua Tab Tidak Aktif', sub: 'Hemat RAM', run: () => { closeOverlay(); send({ cmd: 'sleep_inactive_tabs' }); showToast('Tab tidak aktif ditidurkan'); } });
-    actions.push({ icon: 'âš™ï¸', title: 'Buka Pengaturan', sub: 'Settings', run: () => openOverlay('settings') });
+    actions.push({ icon: '➕', title: 'New Tab (Profil Aktif)', sub: 'Ctrl+T', run: () => { closeOverlay(); send({ cmd: 'new_tab', isolated: false }); } });
+    actions.push({ icon: '⭐', title: 'Tampilkan / Sembunyikan Bookmark Bar', sub: 'Ctrl+Shift+B', run: () => { closeOverlay(); toggleBookmarksBar(); } });
+    actions.push({ icon: '🔑', title: 'Buka Password Vault', sub: `${state.passwords.length} tersimpan`, run: () => openOverlay('vault') });
+    actions.push({ icon: '💤', title: 'Tidurkan Semua Tab Tidak Aktif', sub: 'Hemat RAM', run: () => { closeOverlay(); send({ cmd: 'sleep_inactive_tabs' }); showToast('Tab tidak aktif ditidurkan'); } });
+    actions.push({ icon: '⚙️', title: 'Buka Pengaturan', sub: 'Settings', run: () => openOverlay('settings') });
 
     for (const p of state.profiles.filter((pr) => !pr.is_ephemeral)) {
       actions.push({
@@ -749,7 +749,7 @@
     }
     for (const t of state.tabs) {
       actions.push({
-        icon: t.is_isolated ? 'ðŸ”’' : 'ðŸ—‚ï¸',
+        icon: t.is_isolated ? '🔒' : '🗂️',
         title: t.title || 'New Tab',
         sub: extractDomain(t.url) || 'Tab',
         run: () => { closeOverlay(); send({ cmd: 'activate_tab', tab_id: t.id }); },
@@ -758,7 +758,7 @@
 
     for (const wp of (state.web_panels || [])) {
       actions.push({
-        icon: 'ðŸ§©',
+        icon: '🧩',
         title: `Web Panel: ${wp.title || wp.url}`,
         sub: extractDomain(wp.url) || 'Global Panel',
         searchExtra: wp.url || '',
@@ -767,9 +767,9 @@
     }
     for (const bm of (state.bookmarks || [])) {
       actions.push({
-        icon: 'â­',
+        icon: '⭐',
         title: bm.title || bm.url,
-        sub: `Bookmark â€¢ ${extractDomain(bm.url) || ''}`,
+        sub: `Bookmark • ${extractDomain(bm.url) || ''}`,
         searchExtra: bm.url || '',
         run: () => { closeOverlay(); send({ cmd: 'new_tab', profile_id: bm.profile_id, url: bm.url, isolated: false }); },
       });
@@ -777,9 +777,9 @@
     for (const fb of (state.favorite_books || [])) {
       const tagsTxt = (fb.tags || []).map((t) => '#' + t).join(' ');
       actions.push({
-        icon: 'ðŸ“š',
+        icon: '📚',
         title: fb.title || fb.url,
-        sub: `Favorite${fb.artist ? ` â€¢ ${fb.artist}` : ''} â€¢ ${extractDomain(fb.url) || ''}`,
+        sub: `Favorite${fb.artist ? ` • ${fb.artist}` : ''} • ${extractDomain(fb.url) || ''}`,
         searchExtra: `${fb.url || ''} ${fb.artist || ''} ${tagsTxt}`,
         run: () => { closeOverlay(); send({ cmd: 'new_tab', profile_id: fb.profile_id || undefined, url: fb.url, isolated: false }); },
       });

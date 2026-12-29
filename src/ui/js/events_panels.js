@@ -28,7 +28,7 @@
   $('btn-add-note').onclick = () => {
     state.editingNoteId = null;
     state.selectedNoteColor = '';
-    $('note-modal-title').textContent = 'ðŸ“ Tambah Catatan';
+    $('note-modal-title').textContent = '📝 Tambah Catatan';
     $('note-form-title').value = '';
     $('note-form-tags').value = '';
     $('note-form-content').value = '';
@@ -174,7 +174,7 @@
     const normUrl = (u) => String(u || '').trim().replace(/\/+$/, '').toLowerCase();
     const dup = (state.favorite_books || []).find((f) => f.id !== state.editingFavBookId && normUrl(f.url) === normUrl(url));
     if (dup) {
-      showToast(`âš ï¸ Link sudah ada di Favorite Book: "${dup.title || dup.url}"`);
+      showToast(`⚠️ Link sudah ada di Favorite Book: "${dup.title || dup.url}"`);
       $('favbook-form-url').focus();
       $('favbook-form-url').select();
       return;
@@ -421,7 +421,7 @@
   function submitVaultUnlock() {
     const code = ($('vum-pass-input').value || '').trim();
     if (!/^\d{4,7}$/.test(code)) {
-      $('vum-pass-error').textContent = 'Masukkan 4â€“7 digit angka';
+      $('vum-pass-error').textContent = 'Masukkan 4–7 digit angka';
       $('vum-pass-error').classList.remove('hidden');
       $('vum-pass-input').focus();
       return;
@@ -456,7 +456,7 @@
       return;
     }
     if (!/^\d{4,7}$/.test(next)) {
-      showToast('Passcode Vault harus 4â€“7 digit angka');
+      showToast('Passcode Vault harus 4–7 digit angka');
       $('set-vault-new-pass').focus();
       return;
     }
