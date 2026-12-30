@@ -910,6 +910,7 @@ impl BrowserApp {
             .with_visible(false)
             .with_url(&panel.url)
             .with_devtools(true)
+            .with_initialization_script(crate::scripts::panel_init_script())
             .with_additional_browser_args(&browser_args);
 
         if let Ok(wv) = builder.build_as_child(window) {

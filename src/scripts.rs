@@ -326,7 +326,8 @@ pub fn tab_init_script(
     if (ADBLOCK) applyAdblock();
     applyModernScrollbar();
   }});
-  window.addEventListener('load', () => reportMeta(true));
+  if (document.head || document.documentElement) applyModernScrollbar();
+  window.addEventListener('load', () => {{ reportMeta(true); applyModernScrollbar(); }});
   setInterval(() => {{ if (!document.hidden) reportMeta(false); }}, 2500);
 
   // ---- Password Capture (Chrome-style Save Password detection) ----
@@ -1540,41 +1541,94 @@ pub fn tab_init_script(
   function applyModernScrollbar() {{
     try {{
       if (document.getElementById('__phy_scrollbar_css')) return;
+      const mount = document.head || document.documentElement;
+      if (!mount) return;
       const style = document.createElement('style');
       style.id = '__phy_scrollbar_css';
       style.textContent = `
-        ::-webkit-scrollbar {{
-          width: 8px;
-          height: 8px;
+        *, *::before, *::after {{
+          scrollbar-width: auto !important;
+          scrollbar-color: auto !important;
         }}
-        ::-webkit-scrollbar-track {{
-          background: transparent;
+        *::-webkit-scrollbar {{
+          width: 5px !important;
+          height: 5px !important;
         }}
-        ::-webkit-scrollbar-thumb {{
-          background: rgba(130, 140, 160, 0.35);
-          border-radius: 99px;
-          border: 2px solid transparent;
-          background-clip: content-box;
+        *::-webkit-scrollbar-track {{
+          background: transparent !important;
         }}
-        ::-webkit-scrollbar-thumb:hover {{
-          background: rgba(130, 140, 160, 0.65);
-          border: 1px solid transparent;
-          background-clip: content-box;
+        *::-webkit-scrollbar-thumb {{
+          background: rgba(148, 163, 184, 0.34) !important;
+          border-radius: 999px !important;
+          border: none !important;
         }}
-        ::-webkit-scrollbar-corner {{
-          background: transparent;
+        *::-webkit-scrollbar-thumb:hover {{
+          background: rgba(148, 163, 184, 0.62) !important;
         }}
-        ::-webkit-scrollbar-button {{
-          display: none;
-          width: 0;
-          height: 0;
+        *::-webkit-scrollbar-corner {{
+          background: transparent !important;
+        }}
+        *::-webkit-scrollbar-button {{
+          display: none !important;
+          width: 0 !important;
+          height: 0 !important;
         }}
       `;
-      (document.head || document.documentElement).appendChild(style);
+      mount.appendChild(style);
     }} catch (_) {{}}
   }}
 }})();"#
     )
+}
+
+/// Lightweight initialization script for Global Web Panels (applies sleek modern scrollbar).
+pub fn panel_init_script() -> &'static str {
+    r#"(function() {
+  if (window.__PHY_PANEL_INIT__) return;
+  window.__PHY_PANEL_INIT__ = true;
+  function applyModernScrollbar() {
+    try {
+      if (document.getElementById('__phy_scrollbar_css')) return;
+      const mount = document.head || document.documentElement;
+      if (!mount) return;
+      const style = document.createElement('style');
+      style.id = '__phy_scrollbar_css';
+      style.textContent = `
+        *, *::before, *::after {
+          scrollbar-width: auto !important;
+          scrollbar-color: auto !important;
+        }
+        *::-webkit-scrollbar {
+          width: 5px !important;
+          height: 5px !important;
+        }
+        *::-webkit-scrollbar-track {
+          background: transparent !important;
+        }
+        *::-webkit-scrollbar-thumb {
+          background: rgba(148, 163, 184, 0.34) !important;
+          border-radius: 999px !important;
+          border: none !important;
+        }
+        *::-webkit-scrollbar-thumb:hover {
+          background: rgba(148, 163, 184, 0.62) !important;
+        }
+        *::-webkit-scrollbar-corner {
+          background: transparent !important;
+        }
+        *::-webkit-scrollbar-button {
+          display: none !important;
+          width: 0 !important;
+          height: 0 !important;
+        }
+      `;
+      mount.appendChild(style);
+    } catch (_) {}
+  }
+  if (document.head || document.documentElement) applyModernScrollbar();
+  window.addEventListener('DOMContentLoaded', applyModernScrollbar);
+  window.addEventListener('load', applyModernScrollbar);
+})();"#
 }
 
 /// Builds a React/Vue/Angular-compatible autofill script to securely populate
