@@ -25,6 +25,7 @@
     } else if (event.type === 'history_sync') {
       state.history = event.history || [];
       if (state.overlay === 'history') renderHistory();
+      if (window.__PHY_RENDER_OMNIBOX__) window.__PHY_RENDER_OMNIBOX__();
     } else if (event.type === 'favbooks_sync') {
       state.favorite_books = event.favorite_books || [];
       if (state.overlay === 'favbooks') renderFavoriteBooks();
@@ -33,6 +34,7 @@
       state.bookmarks = event.bookmarks || [];
       if (state.overlay === 'bookmarks') renderBookmarks();
       if (state.overlay === 'cmd-palette') renderCmdPalette();
+      if (window.__PHY_RENDER_OMNIBOX__) window.__PHY_RENDER_OMNIBOX__();
     } else if (event.type === 'tab_audio_update') {
       const t = (state.tabs || []).find((x) => x.id === event.tab_id);
       if (t) {

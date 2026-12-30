@@ -244,6 +244,19 @@
     pushRoundedCutout($('network-menu-popover'));
     pushRoundedCutout($('ext-menu-popover'));
     pushRoundedCutout($('bm-folder-popover'));
+    const omniDd = $('omnibox-dropdown');
+    if (omniDd && !omniDd.classList.contains('hidden')) {
+      const omni = $('omnibox-wrap');
+      if (omni) {
+        const or = omni.getBoundingClientRect();
+        if (or.width > 0) {
+          omniDd.style.left = `${Math.round(or.left)}px`;
+          omniDd.style.top = `${Math.round(or.bottom + 6)}px`;
+          omniDd.style.width = `${Math.round(or.width)}px`;
+        }
+      }
+      pushRoundedCutout(omniDd);
+    }
     if (state.overlay && MODAL_OVERLAYS.has(state.overlay)) {
       const mEl = $(`view-${state.overlay}`);
       if (mEl && !mEl.classList.contains('hidden')) {
