@@ -989,6 +989,12 @@ impl BrowserApp {
                 if let Some((x, y, w, h)) = panel_bounds {
                     let hwnd_top = windows::Win32::UI::WindowsAndMessaging::HWND_TOP;
                     apply_webview_physical_bounds(wv, x, y, w, h, Some(hwnd_top));
+                    let panel_cutouts = if self.layout_pending_resize {
+                        Vec::new()
+                    } else {
+                        self.content_physical_cutouts(window, x, y)
+                    };
+                    apply_webview_region(wv, w, h, &panel_cutouts, corner_radius);
                 }
             } else {
                 let _ = wv.set_visible(false);
