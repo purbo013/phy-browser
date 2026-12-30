@@ -804,7 +804,7 @@ impl BrowserApp {
         let tid_newwin = tab.id.clone();
 
         let mut browser_args = String::from(
-            "--disable-gpu-shader-disk-cache --disk-cache-size=33554432 --media-cache-size=16777216 --renderer-process-limit=4 --enable-features=AutoPictureInPictureForVideoPlayback --autoplay-policy=no-user-gesture-required",
+            "--disable-gpu-shader-disk-cache --disk-cache-size=33554432 --media-cache-size=16777216 --renderer-process-limit=4 --enable-features=AutoPictureInPictureForVideoPlayback,FluentOverlayScrollbar,OverlayScrollbar --autoplay-policy=no-user-gesture-required",
         );
         if let Some(ref proxy_val) = effective_proxy {
             browser_args.push_str(&format!(" --proxy-server={proxy_val}"));
@@ -900,7 +900,7 @@ impl BrowserApp {
             .or_insert_with(|| WebContext::new(Some(session_dir)));
 
         let mut browser_args = String::from(
-            "--disable-gpu-shader-disk-cache --disk-cache-size=33554432 --media-cache-size=16777216 --renderer-process-limit=4",
+            "--disable-gpu-shader-disk-cache --disk-cache-size=33554432 --media-cache-size=16777216 --renderer-process-limit=4 --enable-features=FluentOverlayScrollbar,OverlayScrollbar",
         );
         if let Some(ref proxy_val) = effective_proxy {
             browser_args.push_str(&format!(" --proxy-server={proxy_val}"));

@@ -1540,40 +1540,49 @@ pub fn tab_init_script(
   // ---- Sleek Modern Scrollbar for Web Pages ----
   function applyModernScrollbar() {{
     try {{
-      if (document.getElementById('__phy_scrollbar_css')) return;
-      const mount = document.head || document.documentElement;
-      if (!mount) return;
-      const style = document.createElement('style');
-      style.id = '__phy_scrollbar_css';
-      style.textContent = `
+      const css = `
         *, *::before, *::after {{
           scrollbar-width: auto !important;
           scrollbar-color: auto !important;
         }}
-        *::-webkit-scrollbar {{
+        ::-webkit-scrollbar, *::-webkit-scrollbar {{
           width: 5px !important;
           height: 5px !important;
         }}
-        *::-webkit-scrollbar-track {{
+        ::-webkit-scrollbar-track, *::-webkit-scrollbar-track {{
           background: transparent !important;
         }}
-        *::-webkit-scrollbar-thumb {{
+        ::-webkit-scrollbar-thumb, *::-webkit-scrollbar-thumb {{
           background: rgba(148, 163, 184, 0.34) !important;
           border-radius: 999px !important;
           border: none !important;
         }}
-        *::-webkit-scrollbar-thumb:hover {{
+        ::-webkit-scrollbar-thumb:hover, *::-webkit-scrollbar-thumb:hover {{
           background: rgba(148, 163, 184, 0.62) !important;
         }}
-        *::-webkit-scrollbar-corner {{
+        ::-webkit-scrollbar-corner, *::-webkit-scrollbar-corner {{
           background: transparent !important;
         }}
-        *::-webkit-scrollbar-button {{
+        ::-webkit-scrollbar-button, *::-webkit-scrollbar-button {{
           display: none !important;
           width: 0 !important;
           height: 0 !important;
         }}
       `;
+      if (!window.__PHY_SB_SHEET__ && typeof CSSStyleSheet !== 'undefined' && document.adoptedStyleSheets) {{
+        try {{
+          const sheet = new CSSStyleSheet();
+          sheet.replaceSync(css);
+          document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+          window.__PHY_SB_SHEET__ = true;
+        }} catch (_) {{}}
+      }}
+      if (document.getElementById('__phy_scrollbar_css')) return;
+      const mount = document.head || document.documentElement;
+      if (!mount) return;
+      const style = document.createElement('style');
+      style.id = '__phy_scrollbar_css';
+      style.textContent = css;
       mount.appendChild(style);
     }} catch (_) {{}}
   }}
@@ -1588,40 +1597,49 @@ pub fn panel_init_script() -> &'static str {
   window.__PHY_PANEL_INIT__ = true;
   function applyModernScrollbar() {
     try {
-      if (document.getElementById('__phy_scrollbar_css')) return;
-      const mount = document.head || document.documentElement;
-      if (!mount) return;
-      const style = document.createElement('style');
-      style.id = '__phy_scrollbar_css';
-      style.textContent = `
+      const css = `
         *, *::before, *::after {
           scrollbar-width: auto !important;
           scrollbar-color: auto !important;
         }
-        *::-webkit-scrollbar {
+        ::-webkit-scrollbar, *::-webkit-scrollbar {
           width: 5px !important;
           height: 5px !important;
         }
-        *::-webkit-scrollbar-track {
+        ::-webkit-scrollbar-track, *::-webkit-scrollbar-track {
           background: transparent !important;
         }
-        *::-webkit-scrollbar-thumb {
+        ::-webkit-scrollbar-thumb, *::-webkit-scrollbar-thumb {
           background: rgba(148, 163, 184, 0.34) !important;
           border-radius: 999px !important;
           border: none !important;
         }
-        *::-webkit-scrollbar-thumb:hover {
+        ::-webkit-scrollbar-thumb:hover, *::-webkit-scrollbar-thumb:hover {
           background: rgba(148, 163, 184, 0.62) !important;
         }
-        *::-webkit-scrollbar-corner {
+        ::-webkit-scrollbar-corner, *::-webkit-scrollbar-corner {
           background: transparent !important;
         }
-        *::-webkit-scrollbar-button {
+        ::-webkit-scrollbar-button, *::-webkit-scrollbar-button {
           display: none !important;
           width: 0 !important;
           height: 0 !important;
         }
       `;
+      if (!window.__PHY_SB_SHEET__ && typeof CSSStyleSheet !== 'undefined' && document.adoptedStyleSheets) {
+        try {
+          const sheet = new CSSStyleSheet();
+          sheet.replaceSync(css);
+          document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+          window.__PHY_SB_SHEET__ = true;
+        } catch (_) {}
+      }
+      if (document.getElementById('__phy_scrollbar_css')) return;
+      const mount = document.head || document.documentElement;
+      if (!mount) return;
+      const style = document.createElement('style');
+      style.id = '__phy_scrollbar_css';
+      style.textContent = css;
       mount.appendChild(style);
     } catch (_) {}
   }
