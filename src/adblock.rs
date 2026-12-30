@@ -190,6 +190,36 @@ fn blocked_domains() -> &'static HashSet<&'static str> {
             "sc-static.net",
             "ads.yahoo.com",
             "gemini.yahoo.com",
+            // Video & Streaming Pre-roll / VAST / VPAID Ad Networks (always blocked)
+            "imasdk.googleapis.com",
+            "2mdn.net",
+            "s0.2mdn.net",
+            "fwmrm.net",
+            "spotx.tv",
+            "tremorhub.com",
+            "vidible.tv",
+            "aniview.com",
+            "brid.tv",
+            "connatix.com",
+            "primis.tech",
+            "vidoomy.com",
+            "jwpltx.com",
+            "stickyadstv.com",
+            "lkqd.net",
+            "lkqd.com",
+            "telaria.com",
+            "unrulymedia.com",
+            "extremereach.io",
+            "extreme-reach.io",
+            "flashtalking.com",
+            "sizmek.com",
+            "tidaltv.com",
+            "beachfront.com",
+            "emxdgt.com",
+            "adswizz.com",
+            "vlitag.com",
+            "adrise.tv",
+            "freewheel.tv",
             // Ad Verification & Fraud Trackers
             "moatads.com",
             "doubleverify.com",
@@ -209,20 +239,6 @@ fn blocked_domains() -> &'static HashSet<&'static str> {
 fn aggressive_domains() -> &'static HashSet<&'static str> {
     AGGRESSIVE_DOMAINS.get_or_init(|| {
         [
-            // Video & Streaming Pre-roll / VAST / VPAID Ad Networks
-            "imasdk.googleapis.com",
-            "2mdn.net",
-            "s0.2mdn.net",
-            "fwmrm.net",
-            "spotx.tv",
-            "tremorhub.com",
-            "vidible.tv",
-            "aniview.com",
-            "brid.tv",
-            "connatix.com",
-            "primis.tech",
-            "vidoomy.com",
-            "jwpltx.com",
             // Aggressive Banner, Sidebar, Popunder & Adult Ad Servers
             "exdynsrv.com",
             "magsrv.com",
@@ -367,16 +383,36 @@ pub fn should_block_url_at_level(uri: &str, level: u8) -> bool {
     if host_matches_set(&host, blocked_domains()) {
         return true;
     }
+    let lower_uri = to_ascii_lower_cow(uri);
+    const VIDEO_AD_PATTERNS: &[&str] = &[
+        "/vast",
+        "/vpaid",
+        "/vmap",
+        "/preroll",
+        "/midroll",
+        "/postroll",
+        "vast.xml",
+        "vmap.xml",
+        "ad_tag=",
+        "adtag=",
+        "ima3.js",
+        "vast.js",
+        "vpaid.js",
+        "/api/stats/ads",
+        "/get_midroll_info",
+        "/player/ad_break",
+        "/ptracking",
+        "/video-ads",
+        "/rest/2.0/pcs/adx",
+    ];
+    if VIDEO_AD_PATTERNS.iter().any(|p| lower_uri.contains(p)) {
+        return true;
+    }
     if level >= 2 {
         if host_matches_set(&host, aggressive_domains()) {
             return true;
         }
-        let lower_uri = to_ascii_lower_cow(uri);
         const L2_PATTERNS: &[&str] = &[
-            "/vast",
-            "/vpaid",
-            "/preroll",
-            "/midroll",
             "/adserver",
             "/ad-banner",
             "/popunder",
@@ -385,9 +421,6 @@ pub fn should_block_url_at_level(uri: &str, level: u8) -> bool {
             "/adframe",
             "/adrotate",
             "/pagead/",
-            "vast.xml",
-            "ad_tag=",
-            "adtag=",
             "exoclick",
             "trafficjunky",
             "juicyads",
@@ -582,13 +615,14 @@ mod tests {
         assert!(!should_block_url_at_level("https://r1---sn.googlevideo.com/videoplayback", 3));
         assert!(!should_block_url_at_level("https://challenges.cloudflare.com/cdn-cgi/challenge", 3));
 
-        // Level 1: Standard blocks core ad domains
+        // Level 1: Standard blocks core ad domains & video VAST/preroll/IMA SDK
         assert!(should_block_url_at_level("https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js", 1));
-        assert!(!should_block_url_at_level("https://cdn.example.com/vast/preroll.xml", 1));
+        assert!(should_block_url_at_level("https://cdn.example.com/vast/preroll.xml", 1));
+        assert!(should_block_url_at_level("https://imasdk.googleapis.com/js/sdkloader/ima3.js", 1));
+        assert!(should_block_url_at_level("https://www.youtube.com/youtubei/v1/player/ad_break", 1));
 
-        // Level 2: Aggressive blocks video VAST/preroll & expanded ad networks
-        assert!(should_block_url_at_level("https://cdn.example.com/vast/preroll.xml", 2));
-        assert!(should_block_url_at_level("https://imasdk.googleapis.com/js/sdkloader/ima3.js", 2));
+        // Level 2: Aggressive blocks expanded ad networks & banner/pop paths
+        assert!(should_block_url_at_level("https://cdn.example.com/adserver/banner.js", 2));
         assert!(!should_block_url_at_level("https://ads.randomsite.com/img.png", 2));
 
         // Level 3: Strict blocks ads./tracker./banner. subdomains & promo paths

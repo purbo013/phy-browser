@@ -247,6 +247,18 @@
     if (state.overlay && MODAL_OVERLAYS.has(state.overlay)) {
       const mEl = $(`view-${state.overlay}`);
       if (mEl && !mEl.classList.contains('hidden')) {
+        if (state.overlay === 'cmd-palette') {
+          const omni = $('omnibox-wrap');
+          const card = mEl.querySelector('.cmd-card');
+          if (omni && card) {
+            const or = omni.getBoundingClientRect();
+            if (or.width > 0) {
+              card.style.left = `${Math.round(or.left)}px`;
+              card.style.top = `${Math.round(or.bottom + 6)}px`;
+              card.style.width = `${Math.round(or.width)}px`;
+            }
+          }
+        }
         pushRoundedCutout(mEl.querySelector('.modal-card, .palette-card, .cmd-card'));
       }
     }
@@ -316,6 +328,7 @@
     }
     renderOverlays();
     syncViewportLayout();
+    setTimeout(() => scheduleViewportLayoutSync(false), 240);
   }
 
   function closeOverlay() {

@@ -426,7 +426,7 @@ pub fn tab_init_script(
   let __phyAdSweepTimer = 0;
   const __origWinOpen = window.open;
 
-  const __adDomainRx = /(doubleclick|googlesyndication|adnxs|exoclick|exosrv|realsrv|exdynsrv|magsrv|adsterra|taboola|outbrain|trafficjunky|juicyads|tsyndicate|adtng|popads|propeller|adcash|hilltopads|clickadu|plugrush|trafficstars|adskeeper|mgid|traffichaus|thaudray|xlirdr|xlivrdr|mnaspm|contentabc|mbsrv2|twinrdsrv|crakrevenue|awempire|bngpt|stripst|jerkmate|chaturbate|stripchat|bongacams|livejasmin|cam4|streamate)/i;
+  const __adDomainRx = /(doubleclick|googlesyndication|imasdk\.googleapis\.com|2mdn\.net|fwmrm\.net|spotx|aniview|connatix|primis\.tech|vidoomy|stickyadstv|lkqd|adnxs|exoclick|exosrv|realsrv|exdynsrv|magsrv|adsterra|taboola|outbrain|trafficjunky|juicyads|tsyndicate|adtng|popads|propeller|adcash|hilltopads|clickadu|plugrush|trafficstars|adskeeper|mgid|traffichaus|thaudray|xlirdr|xlivrdr|mnaspm|contentabc|mbsrv2|twinrdsrv|crakrevenue|awempire|bngpt|stripst|jerkmate|chaturbate|stripchat|bongacams|livejasmin|cam4|streamate)/i;
 
   window.open = function(url, name, specs) {{
     if (ADBLOCK && ADBLOCK_LEVEL >= 2) {{
@@ -457,21 +457,35 @@ pub fn tab_init_script(
   }}
 
   function sweepDynamicAds() {{
-    if (!ADBLOCK || ADBLOCK_LEVEL < 2) return;
+    if (!ADBLOCK) return;
     try {{
-      // 1. Auto-click video ad skip buttons
+      // 1. Auto-skip / fast-forward video ads (YouTube & generic HTML5 video ad players)
+      const adPlayer = document.querySelector('#movie_player.ad-showing, .html5-video-player.ad-showing, .html5-video-player.ad-interrupting');
+      if (adPlayer) {{
+        const adVid = adPlayer.querySelector('video');
+        if (adVid) {{
+          try {{
+            adVid.muted = true;
+            if (Number.isFinite(adVid.duration) && adVid.duration > 0) {{
+              adVid.currentTime = adVid.duration;
+            }}
+            adVid.playbackRate = 16;
+          }} catch (_) {{}}
+        }}
+      }}
       const skipBtns = document.querySelectorAll(
-        '.ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, [class*="skip-ad" i], [class*="skipAd" i], #skip-ad, .ad-skip'
+        '.ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-ad-overlay-close-button, [class*="skip-ad" i], [class*="skipAd" i], #skip-ad, .ad-skip'
       );
       skipBtns.forEach((b) => {{ try {{ if (b.offsetParent !== null) b.click(); }} catch (_) {{}} }});
 
-      // 2. Hide ad iframes (by ad domain OR standard IAB banner size)
+      // 2. Hide ad iframes (by ad domain OR standard IAB banner size at level >= 2)
       document.querySelectorAll('iframe').forEach((f) => {{
         const s = (f.src || '') + ' ' + (f.id || '') + ' ' + (f.className || '') + ' ' + (f.name || '');
         if (__adDomainRx.test(s)) {{
           hideAdNode(f);
           return;
         }}
+        if (ADBLOCK_LEVEL < 2) return;
         const r = f.getBoundingClientRect();
         const key = `${{Math.round(r.width)}}x${{Math.round(r.height)}}`;
         if (IAB_SIZES.has(key)) {{
@@ -484,6 +498,7 @@ pub fn tab_init_script(
       }});
 
       // 3. Neutralize transparent click-hijack ad links/overlays safely (never touch video/player controls)
+      if (ADBLOCK_LEVEL < 2) return;
       document.querySelectorAll('a[href]').forEach((a) => {{
         const href = a.href || '';
         const clsId = ((a.className || '') + ' ' + (a.id || '')).toLowerCase();
@@ -561,7 +576,9 @@ pub fn tab_init_script(
         div[id^="google_ads_iframe"],
         div[data-ad-slot],
         [id^="taboola-"], [id^="outbrain_widget"],
-        .ad-banner, .ad-container, .sponsored-ad
+        .ad-banner, .ad-container, .sponsored-ad,
+        .video-ad, .video-ads, .ytp-ad-module, .ytp-ad-overlay-container,
+        .vjs-ad-playing .vjs-ad-overlay, .ima-ad-container
       `;
       const l2 = `
         , iframe[src*="exosrv"], iframe[src*="realsrv"], iframe[src*="exdynsrv"],
@@ -585,8 +602,6 @@ pub fn tab_init_script(
         .ads-box, .ads-container, .ads-wrapper, .ads-sidebar, .ads-banner,
         .advertising, .advertisement, .remove-ads,
         .sidebar-ad, .side-ad, [class*="ad-sidebar"], [id*="ad-sidebar"],
-        .video-ad, .video-ads, .ytp-ad-module, .ytp-ad-overlay-container,
-        .vjs-ad-playing .vjs-ad-overlay, .ima-ad-container,
         .ad-overlay, .ad-sticky, .sticky-ad, .floating-ad, .ad-popup
       `;
       const l3 = `
@@ -624,22 +639,17 @@ pub fn tab_init_script(
       const mount = document.head || document.documentElement;
       if (!existing && mount) mount.appendChild(style);
 
-      if (ADBLOCK_LEVEL >= 2) {{
-        sweepDynamicAds();
-        const obsRoot = document.body || document.documentElement;
-        if (!__phyAdObserver && obsRoot) {{
-          __phyAdObserver = new MutationObserver(() => {{
-            if (document.hidden || __phyAdSweepTimer) return;
-            __phyAdSweepTimer = setTimeout(() => {{
-              __phyAdSweepTimer = 0;
-              if (!document.hidden) sweepDynamicAds();
-            }}, 400);
-          }});
-          __phyAdObserver.observe(obsRoot, {{ childList: true, subtree: true }});
-        }}
-      }} else if (__phyAdObserver) {{
-        __phyAdObserver.disconnect();
-        __phyAdObserver = null;
+      sweepDynamicAds();
+      const obsRoot = document.body || document.documentElement;
+      if (!__phyAdObserver && obsRoot) {{
+        __phyAdObserver = new MutationObserver(() => {{
+          if (document.hidden || __phyAdSweepTimer) return;
+          __phyAdSweepTimer = setTimeout(() => {{
+            __phyAdSweepTimer = 0;
+            if (!document.hidden) sweepDynamicAds();
+          }}, 250);
+        }});
+        __phyAdObserver.observe(obsRoot, {{ childList: true, subtree: true }});
       }}
     }} catch (_) {{}}
   }}

@@ -256,7 +256,7 @@ pub(crate) fn attach_webview_nav_guard(
             if !uri.starts_with("http://") && !uri.starts_with("https://") {
                 return Ok(());
             }
-            if adblock::is_enabled() && adblock::get_level() >= 2 && adblock::should_block_url(&uri)
+            if adblock::is_enabled() && adblock::should_block_url(&uri)
             {
                 let _ = args.SetCancel(true);
                 adblock::record_blocked();
