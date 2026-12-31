@@ -305,8 +305,15 @@
 
   let _layoutRaf = 0;
   function scheduleViewportLayoutSync(force) {
-    syncViewportLayout(force);
-    if (_layoutRaf) cancelAnimationFrame(_layoutRaf);
+    if (force) {
+      if (_layoutRaf) {
+        cancelAnimationFrame(_layoutRaf);
+        _layoutRaf = 0;
+      }
+      syncViewportLayout(true);
+      return;
+    }
+    if (_layoutRaf) return;
     _layoutRaf = requestAnimationFrame(() => {
       _layoutRaf = 0;
       syncViewportLayout(false);
