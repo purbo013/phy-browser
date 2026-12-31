@@ -361,6 +361,48 @@
     send({ cmd: 'delete_bookmark', bookmark_id: bm.id });
     showToast('Bookmark dihapus');
   };
+  if ($('bmf-save')) {
+    const saveBmFolder = () => {
+      const meta = state.bmFolderModal || { mode: 'new', oldPath: '', profileId: state.active_profile_id };
+      const raw = ($('bmf-name-input') ? $('bmf-name-input').value : '').trim();
+      const norm = window.__PHY_NORM_BM_FOLDER__ ? window.__PHY_NORM_BM_FOLDER__(raw) : raw;
+      if (!norm) {
+        showToast('Nama folder tidak boleh kosong');
+        return;
+      }
+      const pid = meta.profileId || state.active_profile_id;
+      if (meta.mode === 'rename' && meta.oldPath) {
+        if (norm !== meta.oldPath) {
+          const affected = (state.bookmarks || []).filter((b) => {
+            if (b.profile_id !== pid) return false;
+            const bf = window.__PHY_NORM_BM_FOLDER__ ? window.__PHY_NORM_BM_FOLDER__(b.folder) : (b.folder || '');
+            return bf === meta.oldPath || bf.startsWith(meta.oldPath + '/');
+          });
+          for (const b of affected) {
+            const bf = window.__PHY_NORM_BM_FOLDER__ ? window.__PHY_NORM_BM_FOLDER__(b.folder) : (b.folder || '');
+            const nextFolder = bf === meta.oldPath ? norm : `${norm}/${bf.slice(meta.oldPath.length + 1)}`;
+            send({ cmd: 'update_bookmark', bookmark_id: b.id, title: b.title, url: b.url, folder: nextFolder });
+          }
+          if (window.__PHY_RENAME_EMPTY_BM_FOLDER__) window.__PHY_RENAME_EMPTY_BM_FOLDER__(meta.oldPath, norm, pid);
+          showToast(`Folder diubah menjadi "${norm}"`);
+        }
+      } else {
+        if (window.__PHY_ADD_EMPTY_BM_FOLDER__) window.__PHY_ADD_EMPTY_BM_FOLDER__(norm, pid);
+        showToast(`Folder "${norm}" dibuat`);
+      }
+      closeOverlay();
+      renderBookmarksBar(getActiveProfile());
+    };
+    $('bmf-save').onclick = saveBmFolder;
+    if ($('bmf-name-input')) {
+      $('bmf-name-input').addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          saveBmFolder();
+        }
+      });
+    }
+  }
   $('bmm-save').onclick = () => {
     if (!state.editingBookmarkId) return;
     const title = ($('bmm-title').value || '').trim();

@@ -199,6 +199,7 @@
     'profile-modal',
     'cmd-palette',
     'bookmark-modal',
+    'bm-folder-modal',
     'delete-profile-modal',
     'switch-profile-modal',
     'vault-unlock-modal',
@@ -244,6 +245,7 @@
     pushRoundedCutout($('network-menu-popover'));
     pushRoundedCutout($('ext-menu-popover'));
     pushRoundedCutout($('bm-folder-popover'));
+    pushRoundedCutout($('bm-ctx-menu'));
     const omniDd = $('omnibox-dropdown');
     if (omniDd && !omniDd.classList.contains('hidden')) {
       const omni = $('omnibox-wrap');

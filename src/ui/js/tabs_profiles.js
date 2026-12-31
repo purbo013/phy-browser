@@ -733,7 +733,7 @@
   }
 
   function renderOverlays() {
-    const views = ['view-newtab', 'view-vault', 'view-bookmarks', 'view-history', 'view-downloads', 'view-notes', 'view-favbooks', 'view-lan', 'view-settings', 'view-profile-modal', 'view-cmd-palette', 'view-bookmark-modal', 'view-delete-profile-modal', 'view-switch-profile-modal', 'view-vault-unlock-modal', 'view-web-panel-modal', 'view-tab-group-modal'];
+    const views = ['view-newtab', 'view-vault', 'view-bookmarks', 'view-history', 'view-downloads', 'view-notes', 'view-favbooks', 'view-lan', 'view-settings', 'view-profile-modal', 'view-cmd-palette', 'view-bookmark-modal', 'view-bm-folder-modal', 'view-delete-profile-modal', 'view-switch-profile-modal', 'view-vault-unlock-modal', 'view-web-panel-modal', 'view-tab-group-modal'];
     for (const v of views) $(v).classList.add('hidden');
 
     // Rail active states
@@ -786,6 +786,9 @@
     } else if (state.overlay === 'bookmark-modal') {
       $('view-bookmark-modal').classList.remove('hidden');
       setTimeout(() => $('bmm-title').focus(), 20);
+    } else if (state.overlay === 'bm-folder-modal') {
+      $('view-bm-folder-modal').classList.remove('hidden');
+      setTimeout(() => $('bmf-name-input').focus(), 20);
     } else if (state.overlay === 'delete-profile-modal') {
       $('view-delete-profile-modal').classList.remove('hidden');
       setTimeout(() => $('dpm-confirm-input').focus(), 20);

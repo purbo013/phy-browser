@@ -1095,6 +1095,25 @@
           </div>
         </section>
 
+        <!-- 8b. Bookmark Folder Modal (New / Subfolder / Rename) -->
+        <section class="internal-view modal-backdrop hidden" id="view-bm-folder-modal">
+          <div class="modal-card" style="width:400px;">
+            <div class="panel-header">
+              <h3 id="bmf-modal-title">📁+ Folder Bookmark Baru</h3>
+              <button class="btn-close-panel" data-close-overlay>✕</button>
+            </div>
+            <div class="modal-body">
+              <label class="field-label" id="bmf-label">Nama / Jalur Folder (gunakan / untuk bertingkat)</label>
+              <input type="text" id="bmf-name-input" class="panel-search" placeholder="Contoh: Kerja/Backend" autocomplete="off" />
+            </div>
+            <div class="modal-footer">
+              <div style="flex:1"></div>
+              <button class="btn-ghost" data-close-overlay>Batal</button>
+              <button class="btn-primary" id="bmf-save">Simpan</button>
+            </div>
+          </div>
+        </section>
+
         <!-- 9. Safety Confirm Delete Profile Modal -->
         <section class="internal-view modal-backdrop hidden" id="view-delete-profile-modal">
           <div class="modal-card danger-modal">

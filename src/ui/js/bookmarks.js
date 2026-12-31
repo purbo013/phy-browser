@@ -10,18 +10,59 @@
   }
   window.__PHY_NORM_BM_FOLDER__ = normalizeBmFolderPath;
 
-  function buildBmFolderTree(bms) {
+  function getEmptyBmFoldersKey(profileId) {
+    return `phy_empty_bm_folders_${profileId || state.active_profile_id || 'default'}`;
+  }
+  function loadEmptyBmFolders(profileId) {
+    try {
+      const raw = localStorage.getItem(getEmptyBmFoldersKey(profileId));
+      const arr = raw ? JSON.parse(raw) : [];
+      return Array.isArray(arr) ? arr.map(normalizeBmFolderPath).filter(Boolean) : [];
+    } catch (_) {
+      return [];
+    }
+  }
+  function saveEmptyBmFolders(folders, profileId) {
+    try {
+      const clean = [...new Set((folders || []).map(normalizeBmFolderPath).filter(Boolean))];
+      localStorage.setItem(getEmptyBmFoldersKey(profileId), JSON.stringify(clean));
+    } catch (_) {}
+  }
+  window.__PHY_ADD_EMPTY_BM_FOLDER__ = (folderPath, profileId) => {
+    const norm = normalizeBmFolderPath(folderPath);
+    if (!norm) return;
+    const list = loadEmptyBmFolders(profileId);
+    if (!list.includes(norm)) {
+      list.push(norm);
+      saveEmptyBmFolders(list, profileId);
+    }
+  };
+  window.__PHY_RENAME_EMPTY_BM_FOLDER__ = (oldPath, newPath, profileId) => {
+    const oldN = normalizeBmFolderPath(oldPath);
+    const newN = normalizeBmFolderPath(newPath);
+    if (!oldN) return;
+    const list = loadEmptyBmFolders(profileId)
+      .map((f) => {
+        if (f === oldN) return newN;
+        if (f.startsWith(oldN + '/')) return newN ? `${newN}/${f.slice(oldN.length + 1)}` : f.slice(oldN.length + 1);
+        return f;
+      })
+      .filter(Boolean);
+    saveEmptyBmFolders(list, profileId);
+  };
+  window.__PHY_REMOVE_EMPTY_BM_FOLDER__ = (folderPath, profileId) => {
+    const norm = normalizeBmFolderPath(folderPath);
+    if (!norm) return;
+    const list = loadEmptyBmFolders(profileId).filter((f) => f !== norm && !f.startsWith(norm + '/'));
+    saveEmptyBmFolders(list, profileId);
+  };
+
+  function buildBmFolderTree(bms, profileId) {
     const root = { name: '', path: '', children: new Map(), bookmarks: [], totalCount: 0 };
-    for (const bm of bms) {
-      const fpath = normalizeBmFolderPath(bm.folder);
-      if (!fpath) {
-        root.bookmarks.push(bm);
-        root.totalCount++;
-        continue;
-      }
+    const ensurePath = (fpath, incCount) => {
       const segs = fpath.split('/');
       let cur = root;
-      cur.totalCount++;
+      if (incCount) cur.totalCount++;
       let acc = '';
       for (const seg of segs) {
         acc = acc ? `${acc}/${seg}` : seg;
@@ -29,8 +70,21 @@
           cur.children.set(seg, { name: seg, path: acc, children: new Map(), bookmarks: [], totalCount: 0 });
         }
         cur = cur.children.get(seg);
-        cur.totalCount++;
+        if (incCount) cur.totalCount++;
       }
+      return cur;
+    };
+    for (const emptyPath of loadEmptyBmFolders(profileId)) {
+      ensurePath(emptyPath, false);
+    }
+    for (const bm of bms) {
+      const fpath = normalizeBmFolderPath(bm.folder);
+      if (!fpath) {
+        root.bookmarks.push(bm);
+        root.totalCount++;
+        continue;
+      }
+      const cur = ensurePath(fpath, true);
       cur.bookmarks.push(bm);
     }
     return root;
@@ -42,7 +96,20 @@
     const profileId = prof ? prof.id : state.active_profile_id;
     const bms = state.bookmarks.filter((b) => b.profile_id === profileId);
 
-    if (!bms.length) {
+    const barEl = $('bookmarks-bar');
+    if (barEl) {
+      barEl.oncontextmenu = (e) => {
+        if (e.target.closest('.bm-chip')) return;
+        e.preventDefault();
+        e.stopPropagation();
+        openBmBarContextMenu(e.clientX, e.clientY, { type: 'bar', profileId });
+      };
+    }
+
+    const tree = buildBmFolderTree(bms, profileId);
+    const rootBookmarks = tree.bookmarks;
+
+    if (!bms.length && !tree.children.size) {
       const empty = document.createElement('span');
       empty.className = 'bm-bar-empty';
       empty.textContent = 'Klik ☆ atau seret 🔒 dari address bar ke sini untuk tambah bookmark';
@@ -50,17 +117,19 @@
       return;
     }
 
-    const tree = buildBmFolderTree(bms);
-    const rootBookmarks = tree.bookmarks;
-
     for (const [fname, node] of tree.children.entries()) {
       const fBtn = document.createElement('button');
       fBtn.className = 'bm-chip bm-folder-chip';
-      fBtn.title = `Folder "${fname}" (${node.totalCount} bookmark)`;
+      fBtn.title = `Folder "${fname}" (${node.totalCount} bookmark) • Klik kanan untuk opsi folder`;
       fBtn.innerHTML = `<span>📁</span><span class="bm-chip-title">${escapeHtml(fname)}</span><span style="opacity:.65;font-size:10px;">▾</span>`;
       fBtn.onclick = (e) => {
         e.stopPropagation();
         openBmFolderPopover(fBtn, node.path, node, tree);
+      };
+      fBtn.oncontextmenu = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        openBmBarContextMenu(e.clientX, e.clientY, { type: 'folder', folderPath: node.path, node, profileId });
       };
       list.appendChild(fBtn);
     }
@@ -89,7 +158,7 @@
       chip.oncontextmenu = (e) => {
         e.preventDefault();
         e.stopPropagation();
-        send({ cmd: 'show_bookmark_menu', bookmark_id: bm.id });
+        openBmBarContextMenu(e.clientX, e.clientY, { type: 'bookmark', bm, profileId });
       };
       chip.addEventListener('dragstart', (e) => {
         draggingBmId = bm.id;
@@ -138,18 +207,168 @@
     }
   }
 
-  function showBmContextMenu(x, y, bm) {
-    state.ctxBookmark = bm;
+  function collectNodeBookmarks(node) {
+    if (!node) return [];
+    let out = [...(node.bookmarks || [])];
+    if (node.children) {
+      for (const child of node.children.values()) {
+        out = out.concat(collectNodeBookmarks(child));
+      }
+    }
+    return out;
+  }
+
+  function openBmFolderModal(mode, initialPath, profileId) {
+    state.bmFolderModal = { mode, oldPath: initialPath || '', profileId: profileId || state.active_profile_id };
+    const titleEl = $('bmf-modal-title');
+    const labelEl = $('bmf-label');
+    const inp = $('bmf-name-input');
+    if (mode === 'rename') {
+      titleEl.textContent = '✏️ Ubah Nama / Jalur Folder';
+      labelEl.textContent = 'Nama / Jalur Folder Baru (gunakan / untuk bertingkat)';
+      inp.value = initialPath || '';
+    } else if (mode === 'subfolder') {
+      titleEl.textContent = '📁+ Buat Subfolder Baru';
+      labelEl.textContent = `Subfolder di dalam "${initialPath}"`;
+      inp.value = initialPath ? `${initialPath}/` : '';
+    } else {
+      titleEl.textContent = '📁+ Folder Bookmark Baru';
+      labelEl.textContent = 'Nama / Jalur Folder (gunakan / untuk bertingkat)';
+      inp.value = '';
+    }
+    openOverlay('bm-folder-modal');
+    setTimeout(() => {
+      inp.focus();
+      if (mode === 'subfolder') inp.setSelectionRange(inp.value.length, inp.value.length);
+      else inp.select();
+    }, 25);
+  }
+  window.__PHY_OPEN_BM_FOLDER_MODAL__ = openBmFolderModal;
+
+  function openBmBarContextMenu(x, y, ctx) {
     const menu = $('bm-ctx-menu');
+    if (!menu) return;
+    closeBmFolderPopover();
+    menu.innerHTML = '';
+
+    const addBtn = (label, onClick, danger) => {
+      const b = document.createElement('button');
+      b.className = 'ctx-item' + (danger ? ' danger' : '');
+      b.textContent = label;
+      b.onclick = (e) => {
+        e.stopPropagation();
+        hideBmContextMenu();
+        onClick();
+      };
+      menu.appendChild(b);
+    };
+    const addSep = () => {
+      const s = document.createElement('div');
+      s.className = 'ctx-sep';
+      menu.appendChild(s);
+    };
+
+    const addCurrentPageTo = (folderPath) => {
+      const tab = getActiveTab();
+      if (!tab || !tab.url || tab.url.startsWith('phy://')) {
+        showToast('Buka halaman web terlebih dahulu untuk di-bookmark');
+        return;
+      }
+      send({
+        cmd: 'toggle_bookmark',
+        title: tab.title || tab.url,
+        url: tab.url,
+        profile_id: ctx.profileId || tab.profile_id || state.active_profile_id,
+        folder: folderPath || 'General',
+        favicon: tab.favicon || '',
+      });
+      showToast(folderPath ? `Disimpan ke folder "${folderPath}"` : 'Bookmark disimpan');
+    };
+
+    if (ctx.type === 'bookmark' && ctx.bm) {
+      const bm = ctx.bm;
+      state.ctxBookmark = bm;
+      addBtn('↗️ Buka di Tab Baru', () => {
+        closeOverlay();
+        send({ cmd: 'new_tab', profile_id: bm.profile_id, url: bm.url, isolated: false });
+      });
+      addBtn('🔗 Salin URL', () => {
+        if (navigator.clipboard) navigator.clipboard.writeText(bm.url).catch(() => {});
+        showToast('URL disalin');
+      });
+      addBtn('✏️ Edit Bookmark', () => openEditBookmarkModal(bm));
+      addBtn('📁 Pindah ke Folder...', () => {
+        openEditBookmarkModal(bm);
+        setTimeout(() => { if ($('bmm-folder')) { $('bmm-folder').focus(); $('bmm-folder').select(); } }, 40);
+      });
+      addSep();
+      addBtn('⭐ Tambah Halaman Ini', () => addCurrentPageTo(normalizeBmFolderPath(bm.folder) || 'General'));
+      addBtn('📁+ Folder Baru...', () => openBmFolderModal('new', '', ctx.profileId));
+      addBtn('📑 Kelola Semua Bookmark', () => openOverlay('bookmarks'));
+      addSep();
+      addBtn('🗑️ Hapus Bookmark', () => {
+        send({ cmd: 'delete_bookmark', bookmark_id: bm.id });
+        showToast('Bookmark dihapus');
+      }, true);
+    } else if (ctx.type === 'folder') {
+      const fpath = ctx.folderPath;
+      const allBms = collectNodeBookmarks(ctx.node);
+      addBtn(`📂 Buka Semua di Tab Baru (${allBms.length})`, () => {
+        if (!allBms.length) { showToast('Folder ini masih kosong'); return; }
+        closeOverlay();
+        allBms.forEach((b) => send({ cmd: 'new_tab', profile_id: b.profile_id, url: b.url, isolated: false }));
+      });
+      addBtn('⭐ Tambah Halaman Ini ke Folder', () => addCurrentPageTo(fpath));
+      addBtn('📁+ Subfolder Baru...', () => openBmFolderModal('subfolder', fpath, ctx.profileId));
+      addBtn('✏️ Ubah Nama / Jalur Folder...', () => openBmFolderModal('rename', fpath, ctx.profileId));
+      addSep();
+      addBtn('📑 Kelola Semua Bookmark', () => {
+        state.bmFolderFilter = fpath;
+        openOverlay('bookmarks');
+      });
+      addBtn('📤 Keluarkan Isi ke Root', () => {
+        allBms.forEach((b) => send({ cmd: 'update_bookmark', bookmark_id: b.id, title: b.title, url: b.url, folder: 'General' }));
+        window.__PHY_REMOVE_EMPTY_BM_FOLDER__(fpath, ctx.profileId);
+        renderBookmarksBar(getActiveProfile());
+        showToast(`Isi folder "${fpath}" dipindahkan ke root`);
+      });
+      addBtn('🗑️ Hapus Folder & Isinya', () => {
+        allBms.forEach((b) => send({ cmd: 'delete_bookmark', bookmark_id: b.id }));
+        window.__PHY_REMOVE_EMPTY_BM_FOLDER__(fpath, ctx.profileId);
+        renderBookmarksBar(getActiveProfile());
+        showToast(`Folder "${fpath}" dihapus`);
+      }, true);
+    } else {
+      addBtn('⭐ Tambah Halaman Ini ke Bookmark', () => addCurrentPageTo('General'));
+      addBtn('➕ Tambah Bookmark Baru...', () => {
+        openOverlay('bookmarks');
+        if ($('add-bm-form')) $('add-bm-form').classList.remove('hidden');
+        setTimeout(() => { if ($('bm-form-title')) $('bm-form-title').focus(); }, 40);
+      });
+      addBtn('📁+ Folder Baru...', () => openBmFolderModal('new', '', ctx.profileId));
+      addSep();
+      addBtn('📑 Kelola Semua Bookmark', () => openOverlay('bookmarks'));
+      addBtn('👁️ Sembunyikan Bookmark Bar', () => toggleBookmarksBar());
+    }
+
     menu.classList.remove('hidden');
-    const maxX = window.innerWidth - 195;
-    const maxY = window.innerHeight - 130;
-    menu.style.left = Math.max(8, Math.min(x, maxX)) + 'px';
-    menu.style.top = Math.max(8, Math.min(y, maxY)) + 'px';
+    const mw = 230;
+    const mh = Math.min(340, menu.scrollHeight || 220);
+    menu.style.left = Math.max(8, Math.min(x, window.innerWidth - mw - 8)) + 'px';
+    menu.style.top = Math.max(8, Math.min(y, window.innerHeight - mh - 8)) + 'px';
+    scheduleViewportLayoutSync();
+  }
+
+  function showBmContextMenu(x, y, bm) {
+    openBmBarContextMenu(x, y, { type: 'bookmark', bm, profileId: bm && bm.profile_id });
   }
 
   function hideBmContextMenu() {
-    $('bm-ctx-menu').classList.add('hidden');
+    const menu = $('bm-ctx-menu');
+    if (menu && !menu.classList.contains('hidden')) {
+      menu.classList.add('hidden');
+      scheduleViewportLayoutSync();
+    }
   }
 
   function closeBmFolderPopover() {
@@ -212,7 +431,20 @@
         e.stopPropagation();
         renderBmFolderPopoverContent(pop, anchorBtn, subNode.path, rootTree);
       };
+      subRow.oncontextmenu = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        closeBmFolderPopover();
+        openBmBarContextMenu(e.clientX, e.clientY, { type: 'folder', folderPath: subNode.path, node: subNode, profileId: state.active_profile_id });
+      };
       pop.appendChild(subRow);
+    }
+
+    if (!node.children.size && !node.bookmarks.length) {
+      const emptyRow = document.createElement('div');
+      emptyRow.style.cssText = 'padding:8px 10px;font-size:11.5px;color:var(--text-muted);text-align:center;';
+      emptyRow.textContent = 'Folder kosong — klik kanan chip folder untuk tambah halaman/subfolder';
+      pop.appendChild(emptyRow);
     }
 
     for (const bm of node.bookmarks) {
@@ -230,7 +462,7 @@
         e.preventDefault();
         e.stopPropagation();
         closeBmFolderPopover();
-        send({ cmd: 'show_bookmark_menu', bookmark_id: bm.id });
+        openBmBarContextMenu(e.clientX, e.clientY, { type: 'bookmark', bm, profileId: bm.profile_id });
       };
       pop.appendChild(row);
     }
@@ -257,6 +489,14 @@
     const dl = $('bm-folder-suggestions');
     if (!dl) return;
     const folders = new Set(['General']);
+    for (const f of loadEmptyBmFolders(state.active_profile_id)) {
+      const segs = f.split('/');
+      let acc = '';
+      for (const s of segs) {
+        acc = acc ? `${acc}/${s}` : s;
+        folders.add(acc);
+      }
+    }
     for (const b of state.bookmarks) {
       const f = normalizeBmFolderPath(b.folder);
       if (f) {
