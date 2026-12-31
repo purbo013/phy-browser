@@ -347,7 +347,8 @@
   $('bm-form-save').onclick = () => {
     const title = $('bm-form-title').value.trim();
     let url = $('bm-form-url').value.trim();
-    const folder = ($('bm-form-folder') ? $('bm-form-folder').value : '').trim() || 'General';
+    const rawFolder = ($('bm-form-folder') ? $('bm-form-folder').value : '').trim();
+    const folder = (window.__PHY_NORM_BM_FOLDER__ ? window.__PHY_NORM_BM_FOLDER__(rawFolder) : rawFolder) || 'General';
     const profile_id = $('bm-form-profile').value || state.active_profile_id;
     if (!url) {
       showToast('URL bookmark wajib diisi');

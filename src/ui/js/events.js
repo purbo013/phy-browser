@@ -365,7 +365,8 @@
     if (!state.editingBookmarkId) return;
     const title = ($('bmm-title').value || '').trim();
     let url = ($('bmm-url').value || '').trim();
-    const folder = ($('bmm-folder') ? $('bmm-folder').value : '').trim() || 'General';
+    const rawFolder = ($('bmm-folder') ? $('bmm-folder').value : '').trim();
+    const folder = (window.__PHY_NORM_BM_FOLDER__ ? window.__PHY_NORM_BM_FOLDER__(rawFolder) : rawFolder) || 'General';
     if (!url) {
       showToast('URL tidak boleh kosong');
       return;

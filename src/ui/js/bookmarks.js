@@ -1,4 +1,41 @@
 ﻿
+  function normalizeBmFolderPath(raw) {
+    const parts = String(raw || '')
+      .split(/[\\/]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (!parts.length) return '';
+    if (parts.length === 1 && parts[0].toLowerCase() === 'general') return '';
+    return parts.join('/');
+  }
+  window.__PHY_NORM_BM_FOLDER__ = normalizeBmFolderPath;
+
+  function buildBmFolderTree(bms) {
+    const root = { name: '', path: '', children: new Map(), bookmarks: [], totalCount: 0 };
+    for (const bm of bms) {
+      const fpath = normalizeBmFolderPath(bm.folder);
+      if (!fpath) {
+        root.bookmarks.push(bm);
+        root.totalCount++;
+        continue;
+      }
+      const segs = fpath.split('/');
+      let cur = root;
+      cur.totalCount++;
+      let acc = '';
+      for (const seg of segs) {
+        acc = acc ? `${acc}/${seg}` : seg;
+        if (!cur.children.has(seg)) {
+          cur.children.set(seg, { name: seg, path: acc, children: new Map(), bookmarks: [], totalCount: 0 });
+        }
+        cur = cur.children.get(seg);
+        cur.totalCount++;
+      }
+      cur.bookmarks.push(bm);
+    }
+    return root;
+  }
+
   function renderBookmarksBar(prof) {
     const list = $('bm-bar-list');
     list.innerHTML = '';
@@ -13,26 +50,17 @@
       return;
     }
 
-    const folderGroups = new Map();
-    const rootBookmarks = [];
-    for (const bm of bms) {
-      const fname = (bm.folder || '').trim();
-      if (!fname || fname.toLowerCase() === 'general') {
-        rootBookmarks.push(bm);
-      } else {
-        if (!folderGroups.has(fname)) folderGroups.set(fname, []);
-        folderGroups.get(fname).push(bm);
-      }
-    }
+    const tree = buildBmFolderTree(bms);
+    const rootBookmarks = tree.bookmarks;
 
-    for (const [fname, folderBms] of folderGroups.entries()) {
+    for (const [fname, node] of tree.children.entries()) {
       const fBtn = document.createElement('button');
       fBtn.className = 'bm-chip bm-folder-chip';
-      fBtn.title = `Folder "${fname}" (${folderBms.length} bookmark)`;
+      fBtn.title = `Folder "${fname}" (${node.totalCount} bookmark)`;
       fBtn.innerHTML = `<span>📁</span><span class="bm-chip-title">${escapeHtml(fname)}</span><span style="opacity:.65;font-size:10px;">▾</span>`;
       fBtn.onclick = (e) => {
         e.stopPropagation();
-        openBmFolderPopover(fBtn, fname, folderBms);
+        openBmFolderPopover(fBtn, node.path, node, tree);
       };
       list.appendChild(fBtn);
     }
@@ -133,16 +161,61 @@
     }
   }
 
-  function openBmFolderPopover(anchorBtn, folderName, folderBms) {
-    const pop = $('bm-folder-popover');
-    if (!pop) return;
-    const isSame = !pop.classList.contains('hidden') && pop.dataset.folder === folderName;
-    closeBmFolderPopover();
-    if (isSame) return;
+  function findBmTreeNode(rootTree, folderPath) {
+    if (!folderPath) return rootTree;
+    let cur = rootTree;
+    for (const seg of folderPath.split('/')) {
+      cur = cur && cur.children ? cur.children.get(seg) : null;
+      if (!cur) return null;
+    }
+    return cur;
+  }
 
-    pop.dataset.folder = folderName;
-    pop.innerHTML = `<div class="bm-folder-popover-head"><span>📁 ${escapeHtml(folderName)}</span><span>${folderBms.length}</span></div>`;
-    for (const bm of folderBms) {
+  function renderBmFolderPopoverContent(pop, anchorBtn, folderPath, rootTree) {
+    const node = findBmTreeNode(rootTree, folderPath);
+    if (!node) {
+      closeBmFolderPopover();
+      return;
+    }
+    pop.dataset.folder = folderPath;
+    pop.innerHTML = '';
+
+    const head = document.createElement('div');
+    head.className = 'bm-folder-popover-head';
+    const segs = folderPath.split('/').filter(Boolean);
+    if (segs.length > 1) {
+      const backBtn = document.createElement('button');
+      backBtn.className = 'bm-folder-back';
+      backBtn.textContent = '‹';
+      backBtn.title = 'Kembali ke folder induk';
+      backBtn.onclick = (e) => {
+        e.stopPropagation();
+        const parentPath = segs.slice(0, -1).join('/');
+        renderBmFolderPopoverContent(pop, anchorBtn, parentPath, rootTree);
+      };
+      head.appendChild(backBtn);
+    }
+    const titleSpan = document.createElement('span');
+    titleSpan.style.cssText = 'flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+    titleSpan.textContent = `📁 ${segs.join(' / ')}`;
+    const countSpan = document.createElement('span');
+    countSpan.textContent = String(node.totalCount);
+    head.appendChild(titleSpan);
+    head.appendChild(countSpan);
+    pop.appendChild(head);
+
+    for (const [subName, subNode] of node.children.entries()) {
+      const subRow = document.createElement('button');
+      subRow.className = 'ctx-item';
+      subRow.innerHTML = `<span>📁</span><span class="bm-chip-title" style="flex:1">${escapeHtml(subName)}</span><span class="bm-sub-count">${subNode.totalCount} ›</span>`;
+      subRow.onclick = (e) => {
+        e.stopPropagation();
+        renderBmFolderPopoverContent(pop, anchorBtn, subNode.path, rootTree);
+      };
+      pop.appendChild(subRow);
+    }
+
+    for (const bm of node.bookmarks) {
       const row = document.createElement('button');
       row.className = 'ctx-item';
       const favSrc = getBookmarkFavicon(bm);
@@ -161,13 +234,23 @@
       };
       pop.appendChild(row);
     }
+    scheduleViewportLayoutSync();
+  }
 
+  function openBmFolderPopover(anchorBtn, folderPath, _node, rootTree) {
+    const pop = $('bm-folder-popover');
+    if (!pop) return;
+    const isSame = !pop.classList.contains('hidden') && pop.dataset.rootFolder === folderPath;
+    closeBmFolderPopover();
+    if (isSame) return;
+
+    pop.dataset.rootFolder = folderPath;
     anchorBtn.classList.add('active');
     const r = anchorBtn.getBoundingClientRect();
     pop.classList.remove('hidden');
     pop.style.left = Math.max(8, Math.min(Math.round(r.left), window.innerWidth - 250)) + 'px';
     pop.style.top = Math.round(r.bottom + 4) + 'px';
-    scheduleViewportLayoutSync();
+    renderBmFolderPopoverContent(pop, anchorBtn, folderPath, rootTree);
   }
 
   function populateBookmarkFolderDatalist() {
@@ -175,8 +258,15 @@
     if (!dl) return;
     const folders = new Set(['General']);
     for (const b of state.bookmarks) {
-      const f = (b.folder || '').trim();
-      if (f) folders.add(f);
+      const f = normalizeBmFolderPath(b.folder);
+      if (f) {
+        const segs = f.split('/');
+        let acc = '';
+        for (const s of segs) {
+          acc = acc ? `${acc}/${s}` : s;
+          folders.add(acc);
+        }
+      }
     }
     dl.innerHTML = [...folders].sort().map((f) => `<option value="${escapeHtml(f)}"></option>`).join('');
   }
@@ -212,13 +302,22 @@
 
     const profileScoped = state.bookmarks.filter((b) => !activeProfId || !b.profile_id || b.profile_id === activeProfId);
 
-    // Render folder filter chips
+    // Render folder filter chips (including nested parent paths)
     const folderBar = $('bm-folder-bar');
     if (folderBar) {
       const folderCounts = new Map();
       for (const b of profileScoped) {
-        const f = (b.folder || '').trim() || 'General';
-        folderCounts.set(f, (folderCounts.get(f) || 0) + 1);
+        const f = normalizeBmFolderPath(b.folder) || 'General';
+        if (f === 'General') {
+          folderCounts.set('General', (folderCounts.get('General') || 0) + 1);
+        } else {
+          const segs = f.split('/');
+          let acc = '';
+          for (const s of segs) {
+            acc = acc ? `${acc}/${s}` : s;
+            folderCounts.set(acc, (folderCounts.get(acc) || 0) + 1);
+          }
+        }
       }
       const sortedFolders = [...folderCounts.entries()].sort((a, b) => {
         if (a[0] === 'General') return -1;
@@ -239,7 +338,7 @@
       };
       mkChip('📁 Semua Folder', 'all', profileScoped.length);
       for (const [fname, cnt] of sortedFolders) {
-        mkChip(`📁 ${fname}`, fname, cnt);
+        mkChip(`📁 ${fname.replace(/\//g, ' / ')}`, fname, cnt);
       }
     }
 
@@ -255,8 +354,14 @@
     if ($('btn-bm-view-list')) $('btn-bm-view-list').classList.toggle('active', state.bmView === 'list');
 
     let items = profileScoped.filter((b) => {
-      const bFolder = (b.folder || '').trim() || 'General';
-      if (currentFolder !== 'all' && bFolder !== currentFolder) return false;
+      const bFolder = normalizeBmFolderPath(b.folder) || 'General';
+      if (
+        currentFolder !== 'all'
+        && bFolder !== currentFolder
+        && !bFolder.startsWith(currentFolder + '/')
+      ) {
+        return false;
+      }
       if (currentDomain !== 'all') {
         const d = (extractDomain(b.url) || '').replace(/^www\./i, '').toLowerCase();
         if (d !== currentDomain) return false;
@@ -300,7 +405,7 @@
       card.className = 'note-card favbook-card';
       card.draggable = true;
       card.dataset.bmId = bm.id;
-      const bmFolder = (bm.folder || '').trim() || 'General';
+      const bmFolder = normalizeBmFolderPath(bm.folder) || 'General';
       const profHtml = prof
         ? `<span class="hist-prof-badge" data-bm-prof="${escapeHtml(prof.id)}" title="Filter profil ${escapeHtml(prof.name)}">${getProfileIconHtml(prof)} ${escapeHtml(prof.name)}</span>`
         : '';
