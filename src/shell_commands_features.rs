@@ -850,6 +850,23 @@ impl BrowserApp {
                     );
                 }
             }
+            ShellCommand::ToggleDisableCache { enabled } => {
+                self.state.settings.disable_cache = enabled;
+                for wv in self.tab_webviews.values() {
+                    crate::webview_helpers::apply_webview_disable_cache(wv, enabled);
+                }
+                for wv in self.panel_webviews.values() {
+                    crate::webview_helpers::apply_webview_disable_cache(wv, enabled);
+                }
+                self.save_all();
+                self.push_state(shell_wv);
+                let msg = if enabled {
+                    "🚫 Disable Cache: ON (cache dinonaktifkan)"
+                } else {
+                    "💾 Disable Cache: OFF (cache aktif)"
+                };
+                self.push_event(shell_wv, json!({ "type": "toast", "message": msg }));
+            }
             ShellCommand::UpdateSettings { mut settings } => {
                 let region_changed = self.state.settings.region != settings.region;
                 let theme_changed = self.state.settings.theme != settings.theme;

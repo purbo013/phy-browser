@@ -561,6 +561,12 @@
   $('btn-forward').onclick = () => send({ cmd: 'go_forward' });
   $('btn-reload').onclick = () => send({ cmd: 'reload' });
   $('btn-devtools').onclick = () => send({ cmd: 'toggle_devtools' });
+  if ($('btn-disable-cache')) {
+    $('btn-disable-cache').onclick = () => {
+      const next = !state.settings.disable_cache;
+      send({ cmd: 'toggle_disable_cache', enabled: next });
+    };
+  }
 
   $('region-select').onchange = (e) => {
     const region = e.target.value || 'auto';

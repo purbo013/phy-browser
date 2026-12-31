@@ -863,6 +863,9 @@ impl BrowserApp {
             attach_webview_audio_listener(&wv, tab.id.clone(), proxy.clone());
             adblock::attach_webview_adblocker(&wv);
             download_bridge::attach_webview_download_handler(&wv, proxy.clone(), effective_proxy.clone());
+            if self.state.settings.disable_cache {
+                crate::webview_helpers::apply_webview_disable_cache(&wv, true);
+            }
             self.tab_webviews.insert(tab.id.clone(), wv);
             self.applied_bounds_cache = None;
             self.applied_visible_tabs.remove(&tab.id);
@@ -929,6 +932,9 @@ impl BrowserApp {
                 apply_webview_physical_bounds(&wv, x, y, w, h, None);
             }
             adblock::attach_webview_adblocker(&wv);
+            if self.state.settings.disable_cache {
+                crate::webview_helpers::apply_webview_disable_cache(&wv, true);
+            }
             self.panel_webviews.insert(panel.id, wv);
         }
     }

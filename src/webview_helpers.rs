@@ -275,6 +275,29 @@ pub(crate) fn attach_webview_nav_guard(
     }
 }
 
+pub(crate) fn apply_webview_disable_cache(wv: &WebView, disabled: bool) {
+    use windows::core::w;
+    unsafe {
+        let Ok(core) = wv.controller().CoreWebView2() else {
+            return;
+        };
+        if disabled {
+            let _ = core.CallDevToolsProtocolMethod(w!("Network.enable"), w!("{}"), None);
+            let _ = core.CallDevToolsProtocolMethod(
+                w!("Network.setCacheDisabled"),
+                w!("{\"cacheDisabled\":true}"),
+                None,
+            );
+        } else {
+            let _ = core.CallDevToolsProtocolMethod(
+                w!("Network.setCacheDisabled"),
+                w!("{\"cacheDisabled\":false}"),
+                None,
+            );
+        }
+    }
+}
+
 pub(crate) fn is_foreground_other_process() -> bool {
     use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
     unsafe {

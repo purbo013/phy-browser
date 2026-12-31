@@ -39,6 +39,7 @@
       profile_rail_autohide: false,
       floating_opacity: 92,
       show_bookmarks_bar: true,
+      disable_cache: false,
       restore_session: true,
       ask_save_password: true,
       isolate_per_tab: false,

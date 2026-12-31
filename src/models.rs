@@ -150,6 +150,8 @@ pub struct BrowserSettings {
     pub floating_opacity: u32,
     #[serde(default = "default_true")]
     pub show_bookmarks_bar: bool,
+    #[serde(default)]
+    pub disable_cache: bool,
     #[serde(default = "default_true")]
     pub restore_session: bool,
     #[serde(default = "default_true")]
@@ -233,6 +235,7 @@ impl Default for BrowserSettings {
             profile_rail_autohide: false,
             floating_opacity: default_floating_opacity(),
             show_bookmarks_bar: true,
+            disable_cache: false,
             restore_session: true,
             ask_save_password: true,
             isolate_per_tab: false,
@@ -644,6 +647,9 @@ pub enum ShellCommand {
     // Settings
     UpdateSettings {
         settings: BrowserSettings,
+    },
+    ToggleDisableCache {
+        enabled: bool,
     },
     // Window controls (if needed)
     OpenExternalUrl {

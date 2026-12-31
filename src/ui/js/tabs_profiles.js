@@ -534,6 +534,16 @@
     const z = tab ? Math.round((tab.zoom_level || 1.0) * 100) : 100;
     if ($('qm-zoom-reset')) $('qm-zoom-reset').textContent = `${z}%`;
 
+    // Disable Cache topbar pill
+    const cacheBtn = $('btn-disable-cache');
+    if (cacheBtn) {
+      const dc = !!state.settings.disable_cache;
+      cacheBtn.classList.toggle('active', dc);
+      cacheBtn.title = dc
+        ? 'Disable Cache: ON (Cache dinonaktifkan — Klik untuk aktifkan kembali)'
+        : 'Disable Cache: OFF (Klik untuk nonaktifkan cache HTTP)';
+    }
+
     // Bookmark star
     const bmBtn = $('btn-bookmark');
     const isBookmarked = tab && state.bookmarks.some((b) => b.url === tab.url && b.profile_id === tab.profile_id);
