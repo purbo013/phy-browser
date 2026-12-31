@@ -320,11 +320,10 @@
               <button class="btn-ghost-sm" id="btn-regen-pw">🔄 Acak Lagi</button>
             </div>
 
-            <div class="history-shell">
-              <nav class="settings-nav" id="vault-profile-menu"></nav>
+            <div class="favbooks-shell">
               <div class="settings-content">
                 <div class="panel-toolbar">
-                  <input type="text" id="vault-search" class="panel-search" placeholder="Cari domain, username, atau profil..." />
+                  <input type="text" id="vault-search" class="panel-search" placeholder="Cari domain atau username..." />
                 </div>
 
                 <div class="add-pw-form hidden" id="add-pw-form">
@@ -332,7 +331,7 @@
                     <input type="text" id="pw-form-domain" placeholder="Domain (misal: github.com)" />
                     <input type="text" id="pw-form-username" placeholder="Username / Email" />
                     <input type="text" id="pw-form-password" placeholder="Password" />
-                    <select id="pw-form-profile"></select>
+                    <select id="pw-form-profile" class="hidden"></select>
                   </div>
                   <div class="form-actions">
                     <button class="btn-ghost-sm" id="pw-form-gen">⚡ Buat Password Kuat</button>
@@ -367,8 +366,7 @@
                 <button class="btn-close-panel" data-close-overlay>✕</button>
               </div>
             </div>
-            <div class="history-shell">
-              <nav class="settings-nav" id="bm-profile-menu"></nav>
+            <div class="favbooks-shell">
               <div class="settings-content">
                 <div class="panel-toolbar notes-toolbar">
                   <input type="text" id="bm-search" class="panel-search" placeholder="Cari judul atau URL bookmark..." />
@@ -386,7 +384,7 @@
                     <input type="text" id="bm-form-title" placeholder="Judul (misal: Dashboard Kerja)" />
                     <input type="text" id="bm-form-url" placeholder="URL (misal: https://github.com)" />
                     <input type="text" id="bm-form-folder" list="bm-folder-suggestions" placeholder="Folder (misal: Kerja, Belajar, General)" />
-                    <select id="bm-form-profile"></select>
+                    <select id="bm-form-profile" class="hidden"></select>
                   </div>
                   <div class="form-actions">
                     <button class="btn-ghost-sm" id="bm-form-cancel">Batal</button>
@@ -412,15 +410,14 @@
             <div class="panel-header">
               <div>
                 <h2>🕘 Riwayat Browsing</h2>
-                <p class="panel-sub">Jejak kunjungan halaman di semua profil</p>
+                <p class="panel-sub">Jejak kunjungan halaman profil aktif</p>
               </div>
               <div class="panel-header-actions">
                 <button class="btn-danger-sm" id="btn-clear-history">Hapus Semua Riwayat</button>
                 <button class="btn-close-panel" data-close-overlay>✕</button>
               </div>
             </div>
-            <div class="history-shell">
-              <nav class="settings-nav" id="hist-profile-menu"></nav>
+            <div class="favbooks-shell">
               <div class="settings-content">
                 <div class="panel-toolbar">
                   <input type="text" id="hist-search" class="panel-search" placeholder="Cari riwayat..." />
@@ -477,8 +474,7 @@
                 <button class="btn-close-panel" data-close-overlay>✕</button>
               </div>
             </div>
-            <div class="history-shell">
-              <aside class="settings-nav hist-profile-menu" id="favbooks-profile-menu"></aside>
+            <div class="favbooks-shell">
               <div class="settings-content">
                 <div class="panel-toolbar notes-toolbar">
                   <input type="text" id="favbooks-search" class="panel-search" placeholder="Cari judul, artist, #tag, URL, atau keterangan..." />
@@ -534,7 +530,7 @@
                 </div>
                 <div class="form-grid">
                   <input type="text" id="favbook-form-tags" class="panel-search" placeholder="Tag (pisah koma, misal: komik, 3d, favorit)" />
-                  <select id="favbook-form-profile" class="panel-select" title="Asal Profil"></select>
+                  <select id="favbook-form-profile" class="panel-select hidden" title="Asal Profil"></select>
                 </div>
                 <textarea id="favbook-form-notes" placeholder="Keterangan, episode/chapter terakhir, atau catatan tambahan..."></textarea>
               </div>

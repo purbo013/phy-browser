@@ -1774,8 +1774,8 @@ html, body {
   display: flex;
   flex-direction: column;
 }
-#view-favbooks .history-shell,
-#view-bookmarks .history-shell {
+#view-favbooks .favbooks-shell,
+#view-bookmarks .favbooks-shell {
   flex: 1;
   min-height: 0;
 }

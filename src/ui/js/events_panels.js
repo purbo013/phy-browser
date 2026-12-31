@@ -189,7 +189,7 @@
       notes,
       favicon: state.favBookPendingFavicon || '',
       thumbnail: state.favBookPendingThumb || '',
-      profile_id: ($('favbook-form-profile') && $('favbook-form-profile').value) || '',
+      profile_id: ($('favbook-form-profile') && $('favbook-form-profile').value) || state.active_profile_id || '',
     });
     state.editingFavBookId = null;
     $('favbook-form').classList.add('hidden');
@@ -264,8 +264,8 @@
   if ($('bm-next')) $('bm-next').onclick = () => { state.bmPage = (state.bmPage || 1) + 1; renderBookmarks(); $('view-bookmarks').scrollTop = 0; };
   if ($('btn-import-bm-html')) {
     $('btn-import-bm-html').onclick = () => {
-      const targetProf = (state.bmFilter && state.bmFilter !== 'all') ? state.bmFilter : state.active_profile_id;
-      send({ cmd: 'import_bookmarks_html', profile_id: targetProf || '' });
+      const targetProf = state.active_profile_id || '';
+      send({ cmd: 'import_bookmarks_html', profile_id: targetProf });
     };
   }
 

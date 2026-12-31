@@ -199,25 +199,18 @@
 
   function renderBookmarks() {
     const q = ($('bm-search').value || '').toLowerCase();
-    const currentFilter = state.bmFilter || 'all';
+    const activeProfId = state.active_profile_id || '';
     const currentDomain = state.bmDomainFilter || 'all';
     const currentFolder = state.bmFolderFilter || 'all';
     const visibleProfiles = state.profiles.filter((p) => !p.is_ephemeral);
     populateBookmarkFolderDatalist();
-    renderProfileFilterMenu('bm-profile-menu', state.bookmarks, currentFilter, (id) => {
-      state.bmFilter = id;
-      state.bmDomainFilter = 'all';
-      state.bmFolderFilter = 'all';
-      state.bmPage = 1;
-      renderBookmarks();
-    });
 
     const formProf = $('bm-form-profile');
     formProf.innerHTML = visibleProfiles
       .map((p) => `<option value="${escapeHtml(p.id)}" ${p.id === state.active_profile_id ? 'selected' : ''}>${escapeHtml(getProfileDisplayIcon(p))} ${escapeHtml(p.name)}</option>`)
       .join('');
 
-    const profileScoped = state.bookmarks.filter((b) => currentFilter === 'all' || b.profile_id === currentFilter);
+    const profileScoped = state.bookmarks.filter((b) => !activeProfId || !b.profile_id || b.profile_id === activeProfId);
 
     // Render folder filter chips
     const folderBar = $('bm-folder-bar');

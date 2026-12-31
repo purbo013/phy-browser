@@ -958,13 +958,6 @@ fn main() -> wry::Result<()> {
                                                     || pw.domain.ends_with(&format!(".{domain}")))
                                         })
                                         .find(|pw| pw.profile_id == tab_prof)
-                                        .or_else(|| {
-                                            app.passwords.iter().find(|pw| {
-                                                !pw.domain.is_empty()
-                                                    && (domain == pw.domain
-                                                        || domain.ends_with(&format!(".{}", pw.domain)))
-                                            })
-                                        })
                                         .cloned();
                                     if let Some(e) = entry {
                                         if let Some(wv) = app.tab_webviews.get(&tab_id) {

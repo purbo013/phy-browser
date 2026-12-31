@@ -422,6 +422,20 @@ pub fn handle_rpc_async(
                     .unwrap_or("");
                 media_engine::open_folder(id)
             }
+            "GET_CLIPBOARD_IMAGE" => {
+                if let Some((mime, b64, w, h)) = crate::native_menu::get_clipboard_image() {
+                    json!({
+                        "success": true,
+                        "has_image": true,
+                        "mime": mime,
+                        "data_url": format!("data:{mime};base64,{b64}"),
+                        "width": w,
+                        "height": h,
+                    })
+                } else {
+                    json!({ "success": true, "has_image": false })
+                }
+            }
             _ => json!({ "success": false }),
         };
         let _ = proxy.send_event(UserEvent::PhyDmRpcReply {

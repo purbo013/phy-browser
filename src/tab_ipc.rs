@@ -162,7 +162,51 @@ impl BrowserApp {
             "phy_dm_rpc" => {
                 let req_id = val.get("req_id").and_then(|v| v.as_str()).unwrap_or("").to_string();
                 let payload = val.get("payload").cloned().unwrap_or_else(|| json!({}));
-                if !req_id.is_empty() {
+                let msg_type = payload.get("type").and_then(|v| v.as_str()).unwrap_or("");
+                if !req_id.is_empty() && msg_type == "GET_SAVED_LOGINS" {
+                    let raw_dom = payload
+                        .get("domain")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .trim()
+                        .to_ascii_lowercase();
+                    let dom = raw_dom.strip_prefix("www.").unwrap_or(&raw_dom);
+                    let tab_prof = self
+                        .state
+                        .tabs
+                        .iter()
+                        .find(|t| t.id == tab_id)
+                        .map(|t| t.profile_id.clone())
+                        .unwrap_or_else(|| self.state.active_profile_id.clone());
+                    let items: Vec<serde_json::Value> = if dom.is_empty() {
+                        Vec::new()
+                    } else {
+                        self.passwords
+                            .iter()
+                            .filter(|pw| pw.profile_id == tab_prof && !pw.domain.is_empty())
+                            .filter(|pw| {
+                                let pd_raw = pw.domain.trim().to_ascii_lowercase();
+                                let pd = pd_raw.strip_prefix("www.").unwrap_or(&pd_raw);
+                                dom == pd
+                                    || dom.ends_with(&format!(".{pd}"))
+                                    || pd.ends_with(&format!(".{dom}"))
+                            })
+                            .map(|pw| {
+                                json!({
+                                    "id": pw.id,
+                                    "domain": pw.domain,
+                                    "username": pw.username,
+                                    "password": pw.password,
+                                })
+                            })
+                            .collect()
+                    };
+                    let _ = proxy.send_event(UserEvent::PhyDmRpcReply {
+                        tab_id: tab_id.to_string(),
+                        req_id,
+                        response_json: json!({ "success": true, "items": items }).to_string(),
+                    });
+                } else if !req_id.is_empty() {
                     download_bridge::handle_rpc_async(
                         tab_id.to_string(),
                         req_id,

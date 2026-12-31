@@ -467,8 +467,11 @@
       }
     }
 
-    // 1. Open tabs
+    const activeProfId = state.active_profile_id || '';
+
+    // 1. Open tabs (active profile only)
     for (const t of (state.tabs || [])) {
+      if (activeProfId && t.profile_id !== activeProfId) continue;
       if (!t.url || t.url.startsWith('phy://')) continue;
       if (!ql || (t.title || '').toLowerCase().includes(ql) || t.url.toLowerCase().includes(ql)) {
         addItem({ kind: 'tab', tabId: t.id, title: t.title || t.url, url: t.url, favicon: t.favicon || '', badge: 'Tab Terbuka', icon: '📑' });
@@ -476,8 +479,9 @@
       if (items.length >= 10) break;
     }
 
-    // 2. Bookmarks
+    // 2. Bookmarks (active profile only)
     for (const b of (state.bookmarks || [])) {
+      if (activeProfId && b.profile_id && b.profile_id !== activeProfId) continue;
       if (!b.url) continue;
       if (!ql || (b.title || '').toLowerCase().includes(ql) || b.url.toLowerCase().includes(ql)) {
         addItem({ kind: 'bookmark', title: b.title || b.url, url: b.url, favicon: b.favicon || '', badge: 'Bookmark', icon: '⭐' });
@@ -485,9 +489,10 @@
       if (items.length >= 10) break;
     }
 
-    // 3. History (newest first)
+    // 3. History (newest first, active profile only)
     const hist = (state.history || []).slice().reverse();
     for (const h of hist) {
+      if (activeProfId && h.profile_id && h.profile_id !== activeProfId) continue;
       if (!h.url || h.url.startsWith('phy://')) continue;
       if (!ql || (h.title || '').toLowerCase().includes(ql) || h.url.toLowerCase().includes(ql)) {
         addItem({ kind: 'history', title: h.title || h.url, url: h.url, favicon: h.favicon || '', badge: 'Riwayat', icon: '🕒' });
@@ -576,9 +581,16 @@
   function tryInlineAutocomplete(typed) {
     if (!typed || /\s/.test(typed) || omniLastKey === 'Backspace' || omniLastKey === 'Delete') return;
     const tl = typed.toLowerCase();
+    const activeProfId = state.active_profile_id || '';
     const candidates = [
-      ...(state.bookmarks || []).map((b) => b.url),
-      ...(state.history || []).slice().reverse().map((h) => h.url),
+      ...(state.bookmarks || [])
+        .filter((b) => !activeProfId || !b.profile_id || b.profile_id === activeProfId)
+        .map((b) => b.url),
+      ...(state.history || [])
+        .slice()
+        .reverse()
+        .filter((h) => !activeProfId || !h.profile_id || h.profile_id === activeProfId)
+        .map((h) => h.url),
     ];
     for (const rawUrl of candidates) {
       if (!rawUrl || rawUrl.startsWith('phy://')) continue;

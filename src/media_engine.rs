@@ -100,9 +100,10 @@ pub fn sanitize_filename(name: &str) -> String {
     let mut last_space = false;
     for ch in name.chars() {
         let mapped = match ch {
-            '\\' | '/' | '*' | '?' | ':' | '"' | '<' | '>' | '|' | '\r' | '\n' | '\t' => '_',
-            c if c.is_control() => continue,
-            c => c,
+            '\\' | '/' | '*' | '?' | ':' | '"' | '<' | '>' | '|' | '%' | '\r' | '\n' | '\t' => '_',
+            '\u{2013}' | '\u{2014}' | '\u{2212}' => '-',
+            c if c.is_ascii_graphic() || c == ' ' => c,
+            _ => continue,
         };
         if mapped == ' ' {
             if !last_space {
@@ -113,11 +114,11 @@ pub fn sanitize_filename(name: &str) -> String {
             out.push(mapped);
             last_space = false;
         }
-        if out.len() >= 110 {
+        if out.len() >= 100 {
             break;
         }
     }
-    let trimmed = out.trim_matches(|c| c == ' ' || c == '.');
+    let trimmed = out.trim_matches(|c| c == ' ' || c == '.' || c == '_');
     if trimmed.is_empty() {
         "Video_Stream".to_string()
     } else {
@@ -446,6 +447,7 @@ fn spawn_ytdlp_worker(
         cmd.args([
             "--newline",
             "--continue",
+            "--windows-filenames",
             "--no-playlist",
             "--no-warnings",
             "--no-check-certificates",
@@ -572,7 +574,13 @@ fn spawn_ytdlp_worker(
                     }
                 } else if let Some(dest) = l.strip_prefix("[download] Destination: ") {
                     let clean_dest = dest.trim();
-                    if !clean_dest.is_empty() {
+                    let lower_dest = clean_dest.to_ascii_lowercase();
+                    let is_intermediate = lower_dest.contains(".faudio")
+                        || lower_dest.contains(".fhls")
+                        || lower_dest.rsplit('.').nth(1).map(|seg| {
+                            seg.starts_with('f') && seg.len() >= 2 && seg[1..].chars().all(|c| c.is_ascii_digit())
+                        }).unwrap_or(false);
+                    if !clean_dest.is_empty() && !is_intermediate {
                         update_task(&id_clone, |t| {
                             t.file_path = clean_dest.to_string();
                             if let Some(name) = Path::new(clean_dest).file_name().and_then(|n| n.to_str()) {
@@ -639,7 +647,18 @@ pub fn start_download(
     let is_audio = format_id.to_ascii_lowercase().starts_with("bestaudio");
     let ext = if is_audio { "mp3" } else { "mp4" };
     let out_dir = output_dir();
-    let unique_base = if out_dir.join(format!("{clean_title}.{ext}")).exists() {
+    let has_collision = fs::read_dir(&out_dir)
+        .ok()
+        .map(|rd| {
+            rd.filter_map(|e| e.ok()).any(|e| {
+                e.file_name()
+                    .to_str()
+                    .map(|n| n.starts_with(&clean_title))
+                    .unwrap_or(false)
+            })
+        })
+        .unwrap_or(false);
+    let unique_base = if has_collision {
         format!("{clean_title}_{}", &dl_id[..6])
     } else {
         clean_title.clone()

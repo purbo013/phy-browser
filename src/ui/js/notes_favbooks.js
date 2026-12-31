@@ -266,23 +266,13 @@
 
   function renderFavoriteBooks() {
     const all = state.favorite_books || [];
-    const currentProfile = state.favBookProfileFilter || 'all';
+    const activeProfId = state.active_profile_id || '';
     const currentDomain = state.favBookDomainFilter || 'all';
-    const pinnedCount = all.filter((f) => f.pinned).length;
+    const profileScoped = all.filter((f) => !activeProfId || !f.profile_id || f.profile_id === activeProfId);
+    const pinnedCount = profileScoped.filter((f) => f.pinned).length;
     if ($('favbooks-stats')) {
-      $('favbooks-stats').textContent = `${all.length} item${pinnedCount ? ` • ${pinnedCount} pin` : ''}`;
+      $('favbooks-stats').textContent = `${profileScoped.length} item${pinnedCount ? ` • ${pinnedCount} pin` : ''}`;
     }
-
-    if (typeof renderProfileFilterMenu === 'function') {
-      renderProfileFilterMenu('favbooks-profile-menu', all, currentProfile, (id) => {
-        state.favBookProfileFilter = id;
-        state.favBookDomainFilter = 'all';
-        state.favBookPage = 1;
-        renderFavoriteBooks();
-      });
-    }
-
-    const profileScoped = all.filter((f) => currentProfile === 'all' || f.profile_id === currentProfile);
 
     if (typeof renderDomainFilterMenu === 'function') {
       renderDomainFilterMenu('favbooks-domain-menu', profileScoped, (f) => extractDomain(f.url), currentDomain, (dom) => {
@@ -505,16 +495,10 @@
 
   function renderHistory() {
     const q = ($('hist-search').value || '').toLowerCase();
-    const currentFilter = state.histFilter || 'all';
+    const activeProfId = state.active_profile_id || '';
     const currentDomain = state.histDomainFilter || 'all';
-    renderProfileFilterMenu('hist-profile-menu', state.history, currentFilter, (id) => {
-      state.histFilter = id;
-      state.histDomainFilter = 'all';
-      state.histPage = 1;
-      renderHistory();
-    });
 
-    const profileScoped = state.history.filter((h) => currentFilter === 'all' || h.profile_id === currentFilter);
+    const profileScoped = state.history.filter((h) => !activeProfId || !h.profile_id || h.profile_id === activeProfId);
 
     // Build right-side clickable domain filter badges
     const domMenu = $('hist-domain-menu');

@@ -369,6 +369,202 @@ pub fn tab_init_script(
     }} catch (_) {{}}
   }}
 
+  // ---- Inline Credential Autocomplete (Profile-Scoped) ----
+  (function() {{
+    let dropdown = null;
+    let activeInput = null;
+    let cachedItems = [];
+    let filteredItems = [];
+    let selIdx = -1;
+    let cachedDomain = '';
+    let cacheTime = 0;
+
+    function isLoginField(el) {{
+      if (!el || el.tagName !== 'INPUT' || el.disabled || el.readOnly) return false;
+      const t = String(el.type || 'text').toLowerCase();
+      if (t === 'password') return true;
+      if (t === 'email') return true;
+      const ac = String(el.getAttribute('autocomplete') || '').toLowerCase();
+      if (ac.includes('username') || ac.includes('email') || ac.includes('current-password')) return true;
+      const hint = (String(el.name || '') + ' ' + String(el.id || '') + ' ' + String(el.placeholder || '')).toLowerCase();
+      if (/(user|mail|login|account|akun|uid|uname|email)/.test(hint)) return true;
+      if (t === 'text') {{
+        const form = el.closest ? el.closest('form') : null;
+        if (form && form.querySelector('input[type="password"]')) return true;
+      }}
+      return false;
+    }}
+
+    function setNativeVal(el, val) {{
+      if (!el) return;
+      try {{
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+        if (setter) setter.call(el, val);
+        else el.value = val;
+        el.dispatchEvent(new Event('input', {{ bubbles: true, composed: true }}));
+        el.dispatchEvent(new Event('change', {{ bubbles: true, composed: true }}));
+      }} catch (_) {{}}
+    }}
+
+    function fillCredential(targetInput, item) {{
+      const scope = (targetInput && targetInput.closest && targetInput.closest('form')) || document;
+      const pw = scope.querySelector('input[type="password"]') || document.querySelector('input[type="password"]');
+      const user = (targetInput && String(targetInput.type || '').toLowerCase() !== 'password')
+        ? targetInput
+        : (scope.querySelector('input[type="email"], input[autocomplete="username"], input[name*="mail" i], input[name*="user" i], input[name*="login" i], input[type="text"]')
+          || document.querySelector('input[type="email"], input[autocomplete="username"], input[name*="mail" i], input[name*="user" i], input[name*="login" i]'));
+      if (user && item.username && item.username !== '(akun)') setNativeVal(user, item.username);
+      if (pw && item.password) setNativeVal(pw, item.password);
+      hideDropdown();
+    }}
+
+    function hideDropdown() {{
+      if (dropdown && dropdown.parentNode) dropdown.parentNode.removeChild(dropdown);
+      dropdown = null;
+      activeInput = null;
+      selIdx = -1;
+    }}
+
+    function renderDropdown(input, items) {{
+      if (!input || !document.body) return;
+      const q = (String(input.type || '').toLowerCase() === 'password') ? '' : String(input.value || '').trim().toLowerCase();
+      filteredItems = items.filter((it) => !q || (it.username || '').toLowerCase().includes(q));
+      if (!filteredItems.length) {{
+        hideDropdown();
+        return;
+      }}
+      if (selIdx >= filteredItems.length) selIdx = 0;
+
+      if (!dropdown) {{
+        dropdown = document.createElement('div');
+        dropdown.id = '__phy_cred_dropdown';
+        dropdown.style.cssText = [
+          'position:fixed', 'z-index:2147483647', 'min-width:230px', 'max-width:340px',
+          'max-height:220px', 'overflow-y:auto', 'background:rgba(15,23,42,0.97)',
+          'backdrop-filter:blur(12px)', '-webkit-backdrop-filter:blur(12px)',
+          'border:1px solid rgba(56,189,248,0.35)', 'border-radius:10px',
+          'box-shadow:0 12px 32px rgba(0,0,0,0.55)', 'padding:4px',
+          'font-family:Inter,-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif',
+          'color:#f1f5f9', 'box-sizing:border-box'
+        ].join(';');
+        document.body.appendChild(dropdown);
+      }}
+
+      const r = input.getBoundingClientRect();
+      const w = Math.max(230, Math.min(340, r.width));
+      const top = (r.bottom + 4 + 180 > window.innerHeight && r.top > 180)
+        ? Math.max(8, r.top - 160)
+        : Math.min(window.innerHeight - 80, r.bottom + 4);
+      dropdown.style.left = Math.max(8, Math.min(window.innerWidth - w - 8, r.left)) + 'px';
+      dropdown.style.top = top + 'px';
+      dropdown.style.width = w + 'px';
+
+      while (dropdown.firstChild) dropdown.removeChild(dropdown.firstChild);
+
+      const hdr = document.createElement('div');
+      hdr.textContent = '🔑 Akun Tersimpan (Profil Ini)';
+      hdr.style.cssText = 'padding:4px 8px 5px;font-size:10.5px;font-weight:700;color:#38bdf8;border-bottom:1px solid rgba(148,163,184,0.14);margin-bottom:3px';
+      dropdown.appendChild(hdr);
+
+      filteredItems.forEach((it, idx) => {{
+        const row = document.createElement('div');
+        row.style.cssText = [
+          'display:flex', 'align-items:center', 'justify-content:space-between', 'gap:8px',
+          'padding:6px 8px', 'border-radius:7px', 'cursor:pointer', 'font-size:12px',
+          'background:' + (idx === selIdx ? 'rgba(2,132,199,0.35)' : 'transparent')
+        ].join(';');
+        row.addEventListener('mouseenter', () => {{
+          selIdx = idx;
+          row.style.background = 'rgba(2,132,199,0.35)';
+        }});
+        row.addEventListener('mouseleave', () => {{
+          if (selIdx !== idx) row.style.background = 'transparent';
+        }});
+        row.addEventListener('mousedown', (ev) => {{
+          ev.preventDefault();
+          ev.stopPropagation();
+          fillCredential(input, it);
+        }});
+
+        const left = document.createElement('div');
+        left.style.cssText = 'display:flex;flex-direction:column;min-width:0';
+        const u = document.createElement('span');
+        u.textContent = it.username || '(akun)';
+        u.style.cssText = 'font-weight:600;color:#f8fafc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
+        const sub = document.createElement('span');
+        sub.textContent = '••••••••  •  ' + (it.domain || '');
+        sub.style.cssText = 'font-size:10.5px;color:#94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
+        left.appendChild(u);
+        left.appendChild(sub);
+
+        const fillTag = document.createElement('span');
+        fillTag.textContent = 'Isi';
+        fillTag.style.cssText = 'flex-shrink:0;font-size:10.5px;font-weight:700;color:#e0f2fe;background:#0284c7;border-radius:999px;padding:2px 8px';
+
+        row.appendChild(left);
+        row.appendChild(fillTag);
+        dropdown.appendChild(row);
+      }});
+    }}
+
+    function queryAndShow(input) {{
+      if (!isLoginField(input)) return;
+      activeInput = input;
+      const dom = location.hostname || location.host || '';
+      if (!dom) return;
+      const now = Date.now();
+      if (dom === cachedDomain && now - cacheTime < 4000) {{
+        if (cachedItems.length) renderDropdown(input, cachedItems);
+        return;
+      }}
+      if (!(window.chrome && window.chrome.runtime && window.chrome.runtime.sendMessage)) return;
+      window.chrome.runtime.sendMessage({{ type: 'GET_SAVED_LOGINS', domain: dom }}, (resp) => {{
+        if (!resp || !resp.success || !Array.isArray(resp.items)) return;
+        cachedDomain = dom;
+        cacheTime = Date.now();
+        cachedItems = resp.items;
+        if (activeInput === input && cachedItems.length > 0) {{
+          renderDropdown(input, cachedItems);
+        }}
+      }});
+    }}
+
+    document.addEventListener('focusin', (e) => {{
+      if (isLoginField(e.target)) queryAndShow(e.target);
+      else if (dropdown && !dropdown.contains(e.target)) hideDropdown();
+    }}, true);
+
+    document.addEventListener('input', (e) => {{
+      if (activeInput && e.target === activeInput && cachedItems.length > 0) {{
+        renderDropdown(activeInput, cachedItems);
+      }}
+    }}, true);
+
+    document.addEventListener('keydown', (e) => {{
+      if (!dropdown || !activeInput || !filteredItems.length) return;
+      if (e.key === 'ArrowDown') {{
+        e.preventDefault();
+        selIdx = (selIdx + 1) % filteredItems.length;
+        renderDropdown(activeInput, cachedItems);
+      }} else if (e.key === 'ArrowUp') {{
+        e.preventDefault();
+        selIdx = (selIdx - 1 + filteredItems.length) % filteredItems.length;
+        renderDropdown(activeInput, cachedItems);
+      }} else if (e.key === 'Enter' && selIdx >= 0 && filteredItems[selIdx]) {{
+        e.preventDefault();
+        fillCredential(activeInput, filteredItems[selIdx]);
+      }} else if (e.key === 'Escape') {{
+        hideDropdown();
+      }}
+    }}, true);
+
+    document.addEventListener('mousedown', (e) => {{
+      if (dropdown && e.target !== activeInput && !dropdown.contains(e.target)) hideDropdown();
+    }}, true);
+    window.addEventListener('scroll', hideDropdown, true);
+    window.addEventListener('resize', hideDropdown);
+  }})();
+
   document.addEventListener('submit', (e) => {{
     maybeCapture(e.target);
   }}, true);
@@ -1586,6 +1782,215 @@ pub fn tab_init_script(
       mount.appendChild(style);
     }} catch (_) {{}}
   }}
+
+  // ---- Compact Clipboard Image Upload Modal (when clicking <input type="file"> with an image in clipboard) ----
+  (function() {{
+    const origInputClick = HTMLInputElement.prototype.click;
+    const bypassSet = new WeakSet();
+    let activeModal = null;
+
+    function acceptsImage(input) {{
+      if (!input || input.tagName !== 'INPUT' || input.type !== 'file') return false;
+      if (input.disabled || input.webkitdirectory) return false;
+      const acc = String(input.getAttribute('accept') || '').trim().toLowerCase();
+      if (!acc || acc.includes('*/*') || acc.includes('image')) return true;
+      return /\.(png|jpe?g|webp|gif|bmp|avif)\b/.test(acc);
+    }}
+
+    function triggerNativePicker(input) {{
+      bypassSet.add(input);
+      try {{
+        origInputClick.call(input);
+      }} finally {{
+        setTimeout(() => bypassSet.delete(input), 120);
+      }}
+    }}
+
+    function closeModal() {{
+      if (activeModal && activeModal.parentNode) {{
+        activeModal.parentNode.removeChild(activeModal);
+      }}
+      activeModal = null;
+    }}
+
+    function injectClipboardImage(input, dataUrl, mime) {{
+      const applyBlob = (blob) => {{
+        try {{
+          if (!blob) {{
+            triggerNativePicker(input);
+            return;
+          }}
+          const file = new File([blob], 'clipboard-' + Date.now() + '.png', {{
+            type: 'image/png',
+            lastModified: Date.now()
+          }});
+          const dt = new DataTransfer();
+          dt.items.add(file);
+          input.files = dt.files;
+          input.dispatchEvent(new Event('input', {{ bubbles: true, composed: true }}));
+          input.dispatchEvent(new Event('change', {{ bubbles: true, composed: true }}));
+        }} catch (_) {{
+          triggerNativePicker(input);
+        }}
+      }};
+
+      if (mime === 'image/png') {{
+        fetch(dataUrl).then((r) => r.blob()).then(applyBlob).catch(() => triggerNativePicker(input));
+        return;
+      }}
+
+      // Convert BMP (CF_DIB) to universal PNG via offscreen canvas
+      const img = new Image();
+      img.onload = () => {{
+        try {{
+          const c = document.createElement('canvas');
+          c.width = img.naturalWidth || img.width || 1;
+          c.height = img.naturalHeight || img.height || 1;
+          const ctx = c.getContext('2d');
+          ctx.drawImage(img, 0, 0);
+          c.toBlob((blob) => applyBlob(blob), 'image/png');
+        }} catch (_) {{
+          triggerNativePicker(input);
+        }}
+      }};
+      img.onerror = () => triggerNativePicker(input);
+      img.src = dataUrl;
+    }}
+
+    function openClipboardUploadModal(input, clip) {{
+      closeModal();
+      const mount = document.body || document.documentElement;
+      if (!mount) {{
+        triggerNativePicker(input);
+        return;
+      }}
+
+      const overlay = document.createElement('div');
+      overlay.id = '__phy_clip_upload_modal';
+      overlay.style.cssText = [
+        'position:fixed', 'inset:0', 'z-index:2147483647',
+        'background:rgba(5,8,16,0.52)', 'backdrop-filter:blur(5px)', '-webkit-backdrop-filter:blur(5px)',
+        'display:flex', 'align-items:center', 'justify-content:center',
+        'font-family:Inter,-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif'
+      ].join(';');
+
+      const card = document.createElement('div');
+      card.style.cssText = [
+        'width:308px', 'max-width:92vw', 'background:rgba(15,23,42,0.97)',
+        'border:1px solid rgba(148,163,184,0.28)', 'border-radius:14px',
+        'box-shadow:0 20px 50px rgba(0,0,0,0.65)', 'color:#f1f5f9',
+        'padding:14px', 'box-sizing:border-box', 'display:flex', 'flex-direction:column', 'gap:10px'
+      ].join(';');
+
+      const head = document.createElement('div');
+      head.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px';
+      const title = document.createElement('div');
+      title.textContent = '📋 Upload Gambar';
+      title.style.cssText = 'font-size:13.5px;font-weight:700;color:#f8fafc';
+      const xBtn = document.createElement('button');
+      xBtn.type = 'button';
+      xBtn.textContent = '×';
+      xBtn.style.cssText = 'width:24px;height:24px;border:none;border-radius:6px;background:rgba(148,163,184,0.14);color:#cbd5e1;font-size:16px;font-weight:700;cursor:pointer;line-height:1';
+      xBtn.onclick = () => closeModal();
+      head.appendChild(title);
+      head.appendChild(xBtn);
+
+      const previewBox = document.createElement('div');
+      previewBox.style.cssText = 'position:relative;width:100%;height:142px;border-radius:10px;background:rgba(2,6,23,0.75);border:1px solid rgba(148,163,184,0.18);display:flex;align-items:center;justify-content:center;overflow:hidden';
+      const previewImg = document.createElement('img');
+      previewImg.src = clip.data_url;
+      previewImg.alt = 'Clipboard preview';
+      previewImg.style.cssText = 'max-width:100%;max-height:100%;object-fit:contain;display:block';
+      previewBox.appendChild(previewImg);
+
+      if (clip.width && clip.height) {{
+        const dim = document.createElement('span');
+        dim.textContent = clip.width + ' × ' + clip.height;
+        dim.style.cssText = 'position:absolute;right:6px;bottom:6px;padding:2px 7px;border-radius:999px;background:rgba(15,23,42,0.85);border:1px solid rgba(148,163,184,0.28);font-size:10px;font-weight:600;color:#38bdf8';
+        previewBox.appendChild(dim);
+      }}
+
+      const btnPaste = document.createElement('button');
+      btnPaste.type = 'button';
+      btnPaste.textContent = '📋 Pakai Gambar Clipboard';
+      btnPaste.style.cssText = 'width:100%;padding:9px 12px;border:none;border-radius:9px;background:linear-gradient(135deg,#0284c7,#2563eb);color:#fff;font-size:12.5px;font-weight:700;cursor:pointer;box-shadow:0 4px 14px rgba(37,99,235,0.35)';
+      btnPaste.onclick = () => {{
+        closeModal();
+        injectClipboardImage(input, clip.data_url, clip.mime || 'image/bmp');
+      }};
+
+      const btnBrowse = document.createElement('button');
+      btnBrowse.type = 'button';
+      btnBrowse.textContent = '📁 Pilih File dari Komputer';
+      btnBrowse.style.cssText = 'width:100%;padding:8px 12px;border:1px solid rgba(148,163,184,0.28);border-radius:9px;background:rgba(30,41,59,0.88);color:#e2e8f0;font-size:12.5px;font-weight:600;cursor:pointer';
+      btnBrowse.onclick = () => {{
+        closeModal();
+        triggerNativePicker(input);
+      }};
+
+      card.appendChild(head);
+      card.appendChild(previewBox);
+      card.appendChild(btnPaste);
+      card.appendChild(btnBrowse);
+      overlay.appendChild(card);
+
+      overlay.addEventListener('click', (ev) => {{
+        if (ev.target === overlay) closeModal();
+      }});
+      const onEsc = (ev) => {{
+        if (ev.key === 'Escape') {{
+          closeModal();
+          document.removeEventListener('keydown', onEsc, true);
+        }}
+      }};
+      document.addEventListener('keydown', onEsc, true);
+
+      mount.appendChild(overlay);
+      activeModal = overlay;
+    }}
+
+    function handleFileInputIntent(input) {{
+      if (!(window.chrome && window.chrome.runtime && window.chrome.runtime.sendMessage)) {{
+        triggerNativePicker(input);
+        return;
+      }}
+      let done = false;
+      const fallbackTimer = setTimeout(() => {{
+        if (!done) {{
+          done = true;
+          triggerNativePicker(input);
+        }}
+      }}, 350);
+      window.chrome.runtime.sendMessage({{ type: 'GET_CLIPBOARD_IMAGE' }}, (resp) => {{
+        if (done) return;
+        done = true;
+        clearTimeout(fallbackTimer);
+        if (resp && resp.success && resp.has_image && resp.data_url) {{
+          openClipboardUploadModal(input, resp);
+        }} else {{
+          triggerNativePicker(input);
+        }}
+      }});
+    }}
+
+    document.addEventListener('click', (e) => {{
+      const t = e.target;
+      if (!t || t.tagName !== 'INPUT' || t.type !== 'file') return;
+      if (bypassSet.has(t)) return;
+      if (!acceptsImage(t)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      handleFileInputIntent(t);
+    }}, true);
+
+    HTMLInputElement.prototype.click = function() {{
+      if (this && this.type === 'file' && !bypassSet.has(this) && acceptsImage(this)) {{
+        handleFileInputIntent(this);
+        return;
+      }}
+      return origInputClick.apply(this, arguments);
+    }};
+  }})();
 }})();"#
     )
 }

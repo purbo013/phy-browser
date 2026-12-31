@@ -87,16 +87,10 @@
 
   function renderVault() {
     const q = ($('vault-search').value || '').toLowerCase();
-    const currentFilter = state.vaultFilter || 'all';
+    const activeProfId = state.active_profile_id || '';
     const currentDomain = state.vaultDomainFilter || 'all';
-    renderProfileFilterMenu('vault-profile-menu', state.passwords, currentFilter, (id) => {
-      state.vaultFilter = id;
-      state.vaultDomainFilter = 'all';
-      state.vaultPage = 1;
-      renderVault();
-    });
 
-    const profileScoped = state.passwords.filter((p) => currentFilter === 'all' || p.profile_id === currentFilter);
+    const profileScoped = state.passwords.filter((p) => !activeProfId || p.profile_id === activeProfId);
     renderDomainFilterMenu('vault-domain-menu', profileScoped, (p) => p.domain || extractDomain(p.url), currentDomain, (dom) => {
       state.vaultDomainFilter = dom;
       state.vaultPage = 1;

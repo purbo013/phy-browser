@@ -196,6 +196,103 @@ pub fn set_clipboard_rgba(rgba: &[u8], width: u32, height: u32) -> bool {
     }
 }
 
+/// Reads an image currently stored in the Windows clipboard (PNG or CF_DIB)
+/// and returns `(mime, base64_data, width, height)` for instant upload modal preview & injection.
+pub fn get_clipboard_image() -> Option<(String, String, u32, u32)> {
+    use base64::Engine;
+    use windows::core::w;
+    use windows::Win32::Foundation::HGLOBAL;
+    use windows::Win32::System::DataExchange::{
+        CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
+        RegisterClipboardFormatW,
+    };
+    use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+
+    const CF_DIB: u32 = 8;
+    const MAX_BYTES: usize = 25 * 1024 * 1024;
+
+    unsafe {
+        let png_fmt = RegisterClipboardFormatW(w!("PNG"));
+        let has_png = png_fmt != 0 && IsClipboardFormatAvailable(png_fmt).is_ok();
+        let has_dib = IsClipboardFormatAvailable(CF_DIB).is_ok();
+        if !has_png && !has_dib {
+            return None;
+        }
+        if OpenClipboard(None).is_err() {
+            return None;
+        }
+
+        let result = (|| -> Option<(String, String, u32, u32)> {
+            if has_png {
+                if let Ok(h) = GetClipboardData(png_fmt) {
+                    let hmem = HGLOBAL(h.0);
+                    let sz = GlobalSize(hmem);
+                    if sz >= 24 && sz <= MAX_BYTES {
+                        let ptr = GlobalLock(hmem) as *const u8;
+                        if !ptr.is_null() {
+                            let bytes = std::slice::from_raw_parts(ptr, sz);
+                            let (w, h) = if bytes.len() >= 24 && &bytes[0..8] == b"\x89PNG\r\n\x1a\n" {
+                                (
+                                    u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]),
+                                    u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]),
+                                )
+                            } else {
+                                (0, 0)
+                            };
+                            let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+                            let _ = GlobalUnlock(hmem);
+                            return Some(("image/png".to_string(), b64, w, h));
+                        }
+                    }
+                }
+            }
+
+            if has_dib {
+                if let Ok(h) = GetClipboardData(CF_DIB) {
+                    let hmem = HGLOBAL(h.0);
+                    let sz = GlobalSize(hmem);
+                    if sz >= 40 && sz <= MAX_BYTES {
+                        let ptr = GlobalLock(hmem) as *const u8;
+                        if !ptr.is_null() {
+                            let dib = std::slice::from_raw_parts(ptr, sz);
+                            let bi_size = u32::from_le_bytes([dib[0], dib[1], dib[2], dib[3]]);
+                            let bi_w = i32::from_le_bytes([dib[4], dib[5], dib[6], dib[7]]).unsigned_abs();
+                            let bi_h = i32::from_le_bytes([dib[8], dib[9], dib[10], dib[11]]).unsigned_abs();
+                            let bi_bit_count = u16::from_le_bytes([dib[14], dib[15]]);
+                            let bi_comp = u32::from_le_bytes([dib[16], dib[17], dib[18], dib[19]]);
+                            let bi_clr_used = u32::from_le_bytes([dib[32], dib[33], dib[34], dib[35]]);
+                            let palette_bytes = if bi_clr_used > 0 {
+                                bi_clr_used.saturating_mul(4)
+                            } else if bi_bit_count <= 8 {
+                                (1u32 << bi_bit_count).saturating_mul(4)
+                            } else if bi_size == 40 && bi_comp == 3 {
+                                12
+                            } else {
+                                0
+                            };
+                            let bf_off = 14u32.saturating_add(bi_size).saturating_add(palette_bytes);
+                            let bf_size = 14u32.saturating_add(dib.len() as u32);
+                            let mut bmp = Vec::with_capacity(14 + dib.len());
+                            bmp.extend_from_slice(b"BM");
+                            bmp.extend_from_slice(&bf_size.to_le_bytes());
+                            bmp.extend_from_slice(&[0u8; 4]);
+                            bmp.extend_from_slice(&bf_off.to_le_bytes());
+                            bmp.extend_from_slice(dib);
+                            let _ = GlobalUnlock(hmem);
+                            let b64 = base64::engine::general_purpose::STANDARD.encode(&bmp);
+                            return Some(("image/bmp".to_string(), b64, bi_w, bi_h));
+                        }
+                    }
+                }
+            }
+            None
+        })();
+
+        let _ = CloseClipboard();
+        result
+    }
+}
+
 pub fn show_native_bookmark_menu(hwnd_raw: isize) -> u32 {
     use windows::core::w;
     use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
