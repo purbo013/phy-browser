@@ -274,7 +274,38 @@ fn build_shell_html() -> String {
 }
 
 
+fn acquire_single_instance_or_focus() -> Option<windows::Win32::Foundation::HANDLE> {
+    use windows::core::w;
+    use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
+    use windows::Win32::System::Threading::CreateMutexW;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        FindWindowW, IsIconic, SetForegroundWindow, ShowWindow, SW_RESTORE,
+    };
+
+    unsafe {
+        let Ok(handle) = CreateMutexW(None, false, w!("Local\\PhyBrowser_SingleInstance_Mutex"))
+        else {
+            return None;
+        };
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            if let Ok(hwnd) = FindWindowW(None, w!("PhyBrowser — Multi-Account Rust Browser")) {
+                if !hwnd.is_invalid() {
+                    if IsIconic(hwnd).as_bool() {
+                        let _ = ShowWindow(hwnd, SW_RESTORE);
+                    }
+                    let _ = SetForegroundWindow(hwnd);
+                }
+            }
+            return None;
+        }
+        Some(handle)
+    }
+}
+
 fn main() -> wry::Result<()> {
+    let Some(_single_instance_guard) = acquire_single_instance_or_focus() else {
+        return Ok(());
+    };
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
 
