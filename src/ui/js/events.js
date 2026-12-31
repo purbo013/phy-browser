@@ -115,6 +115,55 @@
     $('spm-pin-input').value = '';
     $('spm-confirm-btn').textContent = locked ? '🔓 Buka Profil' : 'Ya, Pindah Profil';
 
+    const detailsEl = $('spm-details');
+    if (detailsEl) {
+      const targetTabs = (state.tabs || []).filter((t) => t.profile_id === targetProf.id);
+      const currentTabs = currentProf ? (state.tabs || []).filter((t) => t.profile_id === currentProf.id) : [];
+      const pinnedCount = targetTabs.filter((t) => t.is_pinned).length;
+      const audioCount = targetTabs.filter((t) => t.is_playing_audio).length;
+      const bmCount = (state.bookmarks || []).filter((b) => b.profile_id === targetProf.id).length;
+      const pwCount = (state.passwords || []).filter((p) => p.profile_id === targetProf.id).length;
+      const netParts = [];
+      if (targetProf.dns_provider) netParts.push(`DNS: ${targetProf.dns_provider}`);
+      if (targetProf.proxy_server) netParts.push(`Proxy: ${targetProf.proxy_server}`);
+      const netInfo = netParts.length ? netParts.join(' • ') : 'Global Default';
+      const tabSummary = targetTabs.length
+        ? `${targetTabs.length} tab${pinnedCount ? ` (${pinnedCount} pin)` : ''}${audioCount ? ` • 🔊 ${audioCount}` : ''}`
+        : '1 tab baru akan dibuat';
+      const previewHtml = targetTabs.slice(0, 3).map((t) => {
+        const title = escapeHtml(t.title || t.url || 'Tab Baru');
+        const dot = t.is_pinned ? '📌' : '📄';
+        return `<div class="spm-tab-line">${dot} <span>${title}</span></div>`;
+      }).join('');
+      const moreHtml = targetTabs.length > 3
+        ? `<div class="spm-tab-line" style="color:var(--text-muted)">…dan ${targetTabs.length - 3} tab lainnya</div>`
+        : '';
+
+      detailsEl.innerHTML = `
+        <div class="spm-detail-row">
+          <span class="spm-detail-label">📑 Tab Tujuan</span>
+          <span class="spm-detail-val">${escapeHtml(tabSummary)}</span>
+        </div>
+        <div class="spm-detail-row">
+          <span class="spm-detail-label">💾 Tab Sebelumnya</span>
+          <span class="spm-detail-val">${currentTabs.length} tab disimpan aman</span>
+        </div>
+        <div class="spm-detail-row">
+          <span class="spm-detail-label">📦 Data Tersimpan</span>
+          <span class="spm-detail-val">⭐ ${bmCount} Bookmark • 🔑 ${pwCount} Akun</span>
+        </div>
+        <div class="spm-detail-row">
+          <span class="spm-detail-label">🌐 Jaringan &amp; Isolasi</span>
+          <span class="spm-detail-val">🛡️ Cookie Terpisah • ${escapeHtml(netInfo)}</span>
+        </div>
+        <div class="spm-detail-row">
+          <span class="spm-detail-label">🔐 Keamanan</span>
+          <span class="spm-detail-val">${locked ? '🔒 Terkunci PIN 4 angka' : '🔓 Tanpa PIN'}</span>
+        </div>
+        ${previewHtml ? `<div class="spm-tab-preview">${previewHtml}${moreHtml}</div>` : ''}
+      `;
+    }
+
     openOverlay('switch-profile-modal');
     if (locked) {
       setTimeout(() => $('spm-pin-input').focus(), 30);
