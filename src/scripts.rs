@@ -884,7 +884,23 @@ pub fn tab_init_script(
     }} else if (FLOATING_VIDEO_GRAB) {{
       scanVideoOverlay();
     }}
+    if (window === window.top) {{
+      document.querySelectorAll('iframe').forEach((f) => {{
+        try {{
+          if (f.contentWindow) f.contentWindow.postMessage({{ __phy_set_video_grab: FLOATING_VIDEO_GRAB }}, '*');
+        }} catch (_) {{}}
+      }});
+    }}
   }};
+
+  if (window !== window.top) {{
+    window.addEventListener('message', (e) => {{
+      const d = e && e.data;
+      if (d && typeof d.__phy_set_video_grab === 'boolean') {{
+        window.__PHY_SET_VIDEO_GRAB__(d.__phy_set_video_grab);
+      }}
+    }});
+  }}
 
   if (window === window.top) {{
     window.addEventListener('message', (e) => {{

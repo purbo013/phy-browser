@@ -250,6 +250,26 @@
     } else if (event.type === 'downloads_list') {
       state.downloads = event.items || [];
       renderDownloads();
+    } else if (event.type === 'browser_profiles_scanned') {
+      const sel = $('imp-browser-profile');
+      if (sel) {
+        const items = event.items || [];
+        sel.innerHTML = '';
+        if (!items.length) {
+          const opt = document.createElement('option');
+          opt.value = '';
+          opt.textContent = 'Tidak ada browser lain terdeteksi';
+          sel.appendChild(opt);
+        } else {
+          for (const it of items) {
+            const opt = document.createElement('option');
+            opt.value = it.path;
+            const tags = [it.has_bookmarks ? 'BM' : '', it.has_history ? 'Hist' : ''].filter(Boolean).join('+');
+            opt.textContent = `${it.browser} — ${it.profile_name} (${tags})`;
+            sel.appendChild(opt);
+          }
+        }
+      }
     } else if (event.type === 'recheck_ip') {
       if (typeof checkPublicIp === 'function') checkPublicIp(true);
     } else if (event.type === 'toast') {

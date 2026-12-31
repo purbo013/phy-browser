@@ -753,9 +753,17 @@
                     <label class="switch"><input type="checkbox" id="set-bookmarks-bar" /><span class="slider"></span></label>
                   </div>
                   <div class="setting-row">
-                    <div>
-                      <div class="setting-title">Tombol Melayang Grab Video</div>
-                      <div class="setting-desc">Tampilkan tombol melayang <b>⬇ Grab Video</b> di atas pemutar video untuk kirim ke Phy Download Manager</div>
+                    <div style="flex:1;min-width:220px;">
+                      <div class="setting-title" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                        <span>Tombol Melayang Download Video</span>
+                        <span style="display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:999px;background:rgba(15,23,42,0.92);border:1px solid rgba(56,189,248,0.4);color:#f8fafc;font-size:11px;font-weight:600;vertical-align:middle;">
+                          <span style="color:#64748b;letter-spacing:-1px;">⋮⋮</span>
+                          <svg width="13" height="13" viewBox="0 0 24 24"><path d="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z" fill="#f59e0b"/><circle cx="12" cy="15" r="5" fill="#16a34a"/><path d="M12 12.2v4.6m-2-1.8 2 2 2-2" stroke="#ffffff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>
+                          <span>Download</span>
+                          <span style="color:#64748b;">| ? ×</span>
+                        </span>
+                      </div>
+                      <div class="setting-desc">Tampilkan tombol melayang <b>Download</b> di pojok atas semua pemutar video (termasuk <code>iframe</code>) untuk memilih resolusi dan mengunduh video langsung ke <code>Downloads\PhyBrowser</code></div>
                     </div>
                     <label class="switch"><input type="checkbox" id="set-floating-video-grab" /><span class="slider"></span></label>
                   </div>
@@ -938,6 +946,31 @@
 
                 <!-- 5. Sistem & Data -->
                 <div class="settings-pane settings-grid hidden" id="set-pane-system">
+                  <div class="settings-section-label">Import dari Browser Lain (Masuk ke Profil Aktif)</div>
+                  <div class="setting-row" style="flex-wrap:wrap;gap:10px;">
+                    <div style="min-width:220px;flex:1;">
+                      <div class="setting-title">Auto-Import Bookmarks &amp; History</div>
+                      <div class="setting-desc">Ambil langsung dari profil Chrome, Edge, Brave, atau Opera ke profil PhyBrowser yang sedang aktif</div>
+                      <div style="display:flex;gap:12px;margin-top:8px;font-size:12px;color:var(--text-secondary);">
+                        <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;"><input type="checkbox" id="imp-chk-bm" checked /> ⭐ Bookmarks</label>
+                        <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;"><input type="checkbox" id="imp-chk-hist" checked /> 🕘 History</label>
+                      </div>
+                    </div>
+                    <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                      <select id="imp-browser-profile" class="panel-select" style="max-width:230px;">
+                        <option value="">Memindai browser...</option>
+                      </select>
+                      <button class="btn-ghost-sm" id="btn-rescan-browsers" title="Pindai Ulang Browser">🔄</button>
+                      <button class="btn-primary-sm" id="btn-import-browser">📥 Import</button>
+                    </div>
+                  </div>
+                  <div class="setting-row">
+                    <div>
+                      <div class="setting-title">Import Akun / Password (.csv)</div>
+                      <div class="setting-desc">Import file CSV hasil export Password Manager (Chrome / Edge / Opera / Firefox) ke Password Vault profil aktif</div>
+                    </div>
+                    <button class="btn-primary-sm" id="btn-import-pw-csv">🔑 Pilih File CSV</button>
+                  </div>
                   <div class="settings-section-label">Backup &amp; Pemulihan Data</div>
                   <div class="setting-row">
                     <div>

@@ -573,6 +573,13 @@ pub enum ShellCommand {
     ImportBookmarksHtml {
         profile_id: String,
     },
+    ScanBrowserProfiles,
+    ImportFromBrowser {
+        source_path: String,
+        import_bookmarks: bool,
+        import_history: bool,
+    },
+    ImportPasswordsCsv,
     SetTabGroup {
         tab_id: String,
         group_name: String,

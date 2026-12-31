@@ -533,6 +533,29 @@
   if ($('btn-import-backup')) {
     $('btn-import-backup').onclick = () => send({ cmd: 'import_backup' });
   }
+  if ($('btn-rescan-browsers')) {
+    $('btn-rescan-browsers').onclick = () => send({ cmd: 'scan_browser_profiles' });
+  }
+  if ($('btn-import-browser')) {
+    $('btn-import-browser').onclick = () => {
+      const sel = $('imp-browser-profile');
+      const source_path = sel ? sel.value : '';
+      if (!source_path) {
+        showToast('Pilih profil browser sumber terlebih dahulu');
+        return;
+      }
+      const import_bookmarks = !!($('imp-chk-bm') && $('imp-chk-bm').checked);
+      const import_history = !!($('imp-chk-hist') && $('imp-chk-hist').checked);
+      if (!import_bookmarks && !import_history) {
+        showToast('Centang minimal Bookmarks atau History');
+        return;
+      }
+      send({ cmd: 'import_from_browser', source_path, import_bookmarks, import_history });
+    };
+  }
+  if ($('btn-import-pw-csv')) {
+    $('btn-import-pw-csv').onclick = () => send({ cmd: 'import_passwords_csv' });
+  }
 
   $('cmd-input').oninput = renderCmdPalette;
   $('cmd-input').onkeydown = (e) => {

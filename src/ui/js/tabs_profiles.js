@@ -775,6 +775,7 @@
       $('view-settings').classList.remove('hidden');
       renderSettings();
       send({ cmd: 'list_network_adapters' });
+      send({ cmd: 'scan_browser_profiles' });
     } else if (state.overlay === 'profile-modal') {
       $('view-profile-modal').classList.remove('hidden');
       renderProfileModal();

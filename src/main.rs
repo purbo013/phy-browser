@@ -3,6 +3,7 @@
 mod adblock;
 mod app_state;
 mod blocker;
+mod browser_import;
 mod crypto;
 mod download_bridge;
 mod extensions;

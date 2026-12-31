@@ -439,6 +439,16 @@
             </div>
             <label class="switch"><input type="checkbox" id="qm-bookmarks-bar" /><span class="slider"></span></label>
           </div>
+          <div class="qm-row" style="margin-top:8px;">
+            <div class="qm-label-wrap">
+              <span class="qm-icon-badge">📥</span>
+              <div>
+                <div class="qm-label">Tombol Download Video</div>
+                <div class="qm-hint" style="margin:0;">Pill melayang di pemutar video</div>
+              </div>
+            </div>
+            <label class="switch"><input type="checkbox" id="qm-video-grab" /><span class="slider"></span></label>
+          </div>
         </div>
 
         <div class="qm-card">
@@ -691,6 +701,7 @@
 
         $('qm-zoom-reset').textContent = `${z}%`;
         $('qm-bookmarks-bar').checked = currentSettings.show_bookmarks_bar !== false;
+        if ($('qm-video-grab')) $('qm-video-grab').checked = currentSettings.floating_video_grab !== false;
         $('qm-adblock-toggle').checked = abEnabled;
         $('qm-adblock-levels').classList.toggle('disabled', !abEnabled);
         $('qm-adblock-desc').textContent = abEnabled ? abDescs[abLvl] : 'Ad-Blocker sedang nonaktif.';
@@ -734,6 +745,12 @@
         const next = $('qm-bookmarks-bar').checked;
         sendSettingPatch({ show_bookmarks_bar: next }, next ? 'Bookmark Bar ditampilkan' : 'Bookmark Bar disembunyikan');
       };
+      if ($('qm-video-grab')) {
+        $('qm-video-grab').onchange = () => {
+          const next = $('qm-video-grab').checked;
+          sendSettingPatch({ floating_video_grab: next }, next ? 'Tombol Download Video diaktifkan' : 'Tombol Download Video disembunyikan');
+        };
+      }
       $('qm-adblock-toggle').onchange = () => {
         const next = $('qm-adblock-toggle').checked;
         sendSettingPatch({ adblock_enabled: next }, next ? 'Ad-Blocker diaktifkan' : 'Ad-Blocker dinonaktifkan');

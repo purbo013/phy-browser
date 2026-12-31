@@ -534,6 +534,85 @@ impl BrowserApp {
                     }
                 }
             }
+            ShellCommand::ScanBrowserProfiles => {
+                let profiles = crate::browser_import::scan_chromium_profiles();
+                self.push_event(
+                    shell_wv,
+                    json!({ "type": "browser_profiles_scanned", "items": profiles }),
+                );
+            }
+            ShellCommand::ImportFromBrowser {
+                source_path,
+                import_bookmarks,
+                import_history,
+            } => {
+                let target_prof = self.state.active_profile_id.clone();
+                let src_dir = std::path::PathBuf::from(source_path.trim());
+                let mut bm_added = 0usize;
+                let mut hist_added = 0usize;
+                let mut errs = Vec::new();
+                if import_bookmarks {
+                    match crate::browser_import::import_chromium_bookmarks(
+                        &src_dir,
+                        &target_prof,
+                        &mut self.state.bookmarks,
+                    ) {
+                        Ok(n) => bm_added = n,
+                        Err(e) => errs.push(e),
+                    }
+                }
+                if import_history {
+                    match crate::browser_import::import_chromium_history(
+                        &src_dir,
+                        &target_prof,
+                        &mut self.state.history,
+                    ) {
+                        Ok(n) => hist_added = n,
+                        Err(e) => errs.push(e),
+                    }
+                }
+                if bm_added > 0 || hist_added > 0 {
+                    self.save_all();
+                    self.push_state(shell_wv);
+                    if bm_added > 0 {
+                        self.push_bookmarks_state(shell_wv);
+                    }
+                    if hist_added > 0 {
+                        self.push_history_state(shell_wv);
+                    }
+                }
+                let msg = if !errs.is_empty() && bm_added == 0 && hist_added == 0 {
+                    format!("⚠️ {}", errs.join(" • "))
+                } else {
+                    format!("📥 Diimpor ke profil aktif: {bm_added} bookmark, {hist_added} riwayat")
+                };
+                self.push_event(shell_wv, json!({ "type": "toast", "message": msg }));
+            }
+            ShellCommand::ImportPasswordsCsv => {
+                if let Some(csv_path) = crate::browser_import::pick_open_csv_dialog(window.hwnd()) {
+                    let target_prof = self.state.active_profile_id.clone();
+                    match crate::browser_import::import_passwords_csv(
+                        &csv_path,
+                        &target_prof,
+                        &mut self.passwords,
+                    ) {
+                        Ok(added) => {
+                            let _ = self.storage.save_passwords(&self.passwords);
+                            self.push_state(shell_wv);
+                            self.push_event(
+                                shell_wv,
+                                json!({ "type": "toast", "message": format!("🔑 {added} akun berhasil diimpor ke profil aktif!") }),
+                            );
+                        }
+                        Err(e) => {
+                            self.push_event(
+                                shell_wv,
+                                json!({ "type": "toast", "message": format!("⚠️ {e}") }),
+                            );
+                        }
+                    }
+                }
+            }
             ShellCommand::SetTabGroup {
                 tab_id,
                 group_name,
