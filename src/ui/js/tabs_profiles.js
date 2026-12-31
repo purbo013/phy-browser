@@ -539,6 +539,7 @@
     if (cacheBtn) {
       const dc = !!state.settings.disable_cache;
       cacheBtn.classList.toggle('active', dc);
+      cacheBtn.setAttribute('aria-checked', dc ? 'true' : 'false');
       cacheBtn.title = dc
         ? 'Disable Cache: ON (Cache dinonaktifkan — Klik untuk aktifkan kembali)'
         : 'Disable Cache: OFF (Klik untuk nonaktifkan cache HTTP)';
