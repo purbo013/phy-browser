@@ -445,6 +445,7 @@ impl Storage {
                 pin_hash: None,
                 emails: Vec::new(),
                 dns_provider: String::new(),
+                last_opened_at: Some(now.clone()),
                 created_at: now.clone(),
             },
             Profile {
@@ -483,6 +484,7 @@ impl Storage {
                 pin_hash: None,
                 emails: Vec::new(),
                 dns_provider: String::new(),
+                last_opened_at: None,
                 created_at: now.clone(),
             },
             Profile {
@@ -521,6 +523,7 @@ impl Storage {
                 pin_hash: None,
                 emails: Vec::new(),
                 dns_provider: String::new(),
+                last_opened_at: None,
                 created_at: now.clone(),
             },
         ];

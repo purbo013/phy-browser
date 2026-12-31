@@ -269,6 +269,7 @@ impl BrowserApp {
                     pin_hash,
                     emails: clean_emails,
                     dns_provider,
+                    last_opened_at: Some(Utc::now().to_rfc3339()),
                     created_at: Utc::now().to_rfc3339(),
                 });
                 self.state.active_profile_id = id.clone();
@@ -528,7 +529,10 @@ impl BrowserApp {
                     tab.last_active_at = Utc::now().timestamp();
                     let pid = tab.profile_id.clone();
                     self.state.active_tab_id = Some(tab_id.clone());
-                    self.state.active_profile_id = pid;
+                    self.state.active_profile_id = pid.clone();
+                    if let Some(p) = self.state.profiles.iter_mut().find(|p| p.id == pid) {
+                        p.last_opened_at = Some(Utc::now().to_rfc3339());
+                    }
                     self.exit_auto_pip_for_tab(&tab_id);
                     self.sync_webview_visibility_and_bounds(window, proxy);
                     self.mark_dirty();

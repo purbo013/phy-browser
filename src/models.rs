@@ -30,6 +30,8 @@ pub struct Profile {
     pub emails: Vec<String>,
     #[serde(default)]
     pub dns_provider: String,
+    #[serde(default)]
+    pub last_opened_at: Option<String>,
     pub created_at: String,
 }
 

@@ -312,6 +312,16 @@ impl BrowserApp {
         if let Some(prev_id) = self.state.active_tab_id.clone() {
             self.trigger_auto_pip_for_tab(&prev_id);
         }
+        let now_iso = Utc::now().to_rfc3339();
+        let prev_prof_id = self.state.active_profile_id.clone();
+        if prev_prof_id != profile_id {
+            if let Some(prev_p) = self.state.profiles.iter_mut().find(|p| p.id == prev_prof_id) {
+                prev_p.last_opened_at = Some(now_iso.clone());
+            }
+        }
+        if let Some(target_p) = self.state.profiles.iter_mut().find(|p| p.id == profile_id) {
+            target_p.last_opened_at = Some(now_iso);
+        }
         self.state.active_profile_id = profile_id.to_string();
         let tab_in_profile = self
             .state

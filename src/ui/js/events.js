@@ -96,6 +96,55 @@
     $('pm-pin').value = '';
     closeOverlay();
   };
+  function formatLastOpenedInfo(prof, targetTabs) {
+    let tsMs = 0;
+    if (prof && prof.last_opened_at) {
+      const parsed = Date.parse(prof.last_opened_at);
+      if (!Number.isNaN(parsed)) tsMs = parsed;
+    }
+    if (!tsMs && targetTabs && targetTabs.length) {
+      const maxSec = Math.max(...targetTabs.map((t) => Number(t.last_active_at) || 0));
+      if (maxSec > 0) tsMs = maxSec * 1000;
+    }
+    if (!tsMs) return 'Belum pernah dibuka';
+
+    const d = new Date(tsMs);
+    const dateStr = d.toLocaleString('id-ID', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+
+    const diffSec = Math.max(0, Math.floor((Date.now() - tsMs) / 1000));
+    let rel = 'Baru saja';
+    if (diffSec >= 60) {
+      const mins = Math.floor(diffSec / 60);
+      if (mins < 60) {
+        rel = `${mins} menit yang lalu`;
+      } else {
+        const hrs = Math.floor(mins / 60);
+        if (hrs < 24) {
+          const remMins = mins % 60;
+          rel = remMins > 0 ? `${hrs} jam ${remMins} menit yang lalu` : `${hrs} jam yang lalu`;
+        } else {
+          const days = Math.floor(hrs / 24);
+          if (days < 30) {
+            rel = `${days} hari yang lalu`;
+          } else if (days < 365) {
+            const months = Math.floor(days / 30);
+            rel = `${months} bulan yang lalu`;
+          } else {
+            const years = Math.floor(days / 365);
+            rel = `${years} tahun yang lalu`;
+          }
+        }
+      }
+    }
+    return `${dateStr} (${rel})`;
+  }
+
   function openSwitchProfileModal(targetProf) {
     if (!targetProf) return;
     const currentProf = getActiveProfile();
@@ -139,7 +188,13 @@
         ? `<div class="spm-tab-line" style="color:var(--text-muted)">…dan ${targetTabs.length - 3} tab lainnya</div>`
         : '';
 
+      const lastOpenedText = formatLastOpenedInfo(targetProf, targetTabs);
+
       detailsEl.innerHTML = `
+        <div class="spm-detail-row">
+          <span class="spm-detail-label">🕒 Terakhir Dibuka</span>
+          <span class="spm-detail-val">${escapeHtml(lastOpenedText)}</span>
+        </div>
         <div class="spm-detail-row">
           <span class="spm-detail-label">📑 Tab Tujuan</span>
           <span class="spm-detail-val">${escapeHtml(tabSummary)}</span>
