@@ -113,10 +113,10 @@
       card.innerHTML = `
         <div class="dl-card-top">
           <div class="dl-card-info">
-            <div class="dl-card-title" title="${esc(d.filename || d.title)}">${esc(d.title || d.filename || 'Video')}</div>
-            <div class="dl-card-sub">${esc(d.filename || '')}</div>
+            <div class="dl-card-title" title="${escapeHtml(d.filename || d.title)}">${escapeHtml(d.title || d.filename || 'Video')}</div>
+            <div class="dl-card-sub">${escapeHtml(d.filename || '')}</div>
           </div>
-          <span class="dl-status-badge ${stCls}">${esc(stText)}</span>
+          <span class="dl-status-badge ${stCls}">${escapeHtml(stText)}</span>
         </div>
         <div class="dl-progress-wrap">
           <div class="dl-progress-track">
@@ -125,7 +125,7 @@
           <span class="dl-progress-pct">${Math.round(pct)}%</span>
         </div>
         <div class="dl-card-bottom">
-          <div class="dl-card-meta">${esc(metaParts.join(' • ') || (d.status === 'completed' ? 'Tersimpan di Downloads\\PhyBrowser' : 'Menunggu...'))}</div>
+          <div class="dl-card-meta">${escapeHtml(metaParts.join(' • ') || (d.status === 'completed' ? 'Tersimpan di Downloads\\PhyBrowser' : 'Menunggu...'))}</div>
           <div class="dl-card-actions"></div>
         </div>
       `;

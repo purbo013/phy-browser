@@ -732,7 +732,7 @@ impl BrowserApp {
                             let _ = wv.zoom(t.zoom_level);
                         }
                     }
-                    self.push_state(shell_wv);
+                    self.push_tabs_state(shell_wv);
                 }
             }
             ShellCommand::ToggleDevtools => {
